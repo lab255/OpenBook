@@ -13,6 +13,7 @@ import {closeKitPanel, getKitPanel} from '@/blockeditor/kit/kitPanel';
 // actually reachable at a *.book.cloud address.
 let mockHost: string | null = null;
 let mockSiteVisibility: SiteVisibility | null = null;
+let mockOther: string | null = null;
 let mockWaitsFor: {reason: 'signIn'; account: string | null; id: null} | null = null;
 let mockNeedsTurn: {owner: string | null} | null = null;
 const setSiteVisibility = vi.fn(async () => undefined);
@@ -25,6 +26,7 @@ vi.mock('@/providers', async (orig) => {
         ...actual.useForwarding(),
         supported: true,
         publishedHost: mockHost,
+        otherLibrary: mockOther,
         siteVisibility: mockSiteVisibility,
         siteVisibilityBusy: false,
         setSiteVisibility,
@@ -316,6 +318,23 @@ describe('ShareDialog — per-page Publish affordance (GATE-6)', () => {
     expect(await screen.findByRole('button', {name: 'Serve published pages'})).toBeTruthy();
     // …and the page is NOT advertised as live.
     expect(screen.queryByText('Published at')).toBeNull();
+  });
+
+  it.each([null, 'mira.book.cloud'])('leaves this device’s address (%s) out of a page of another library', async (host) => {
+    mockHost = host;
+    mockSiteVisibility = host ? 'restricted' : null;
+    mockOther = 'https://other.example';
+    try {
+      wrap('public');
+      open();
+      await screen.findByText('Copy link');
+      // It would open this device's address because of a page that isn't there.
+      expect(screen.queryByRole('button', {name: /Serve published pages|Publish this library/})).toBeNull();
+      expect(screen.queryByText(/mira\.book\.cloud/)).toBeNull();
+      expect(screen.queryByLabelText('Who can open this address')).toBeNull();
+    } finally {
+      mockOther = null;
+    }
   });
 
   it('clicking the address fix turns on published-pages (not full public)', async () => {

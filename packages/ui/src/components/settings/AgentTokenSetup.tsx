@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type ReactNode, type Ref} from 'react';
 import {Check, ChevronDown, ChevronRight, Copy, Loader2} from 'lucide-react';
-import type {AgentTokenMeta, CreatedAgentToken, DataClient, SiteVisibility} from '@book.dev/sdk';
+import type {AgentTokenMeta, CreatedAgentToken, SiteVisibility} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useForwarding, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
@@ -29,17 +29,6 @@ export const HELP_AFTER_MS = 120_000;
  */
 export function claudeCodeCommand(endpoint: string, token: string): string {
   return `claude mcp add --transport http --scope user openbook ${endpoint} --header "Authorization: Bearer ${token}"`;
-}
-
-/**
- * The address of the open library when it isn't this computer's own one, else null. A token
- * works only for the library that made it, while the local endpoint and the web address both
- * belong to this computer's library, so neither may be offered for another one. Read from
- * the client, which is what creates the token.
- */
-export function otherLibraryAddress(client: DataClient): string | null {
-  const url = client.connectionBaseUrl;
-  return url && url !== LOCAL_ORIGIN ? url : null;
 }
 
 /** The address apps use over the web, or null while nothing answers there. */

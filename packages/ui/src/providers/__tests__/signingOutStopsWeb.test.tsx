@@ -81,7 +81,7 @@ const localFetch: FetchLike = async (input, init) => {
     return answer(200, []);
   }
   if (input === API.instance && init?.method === 'PUT') {
-    library.off = (JSON.parse(String(init.body)) as {webAddressOff: boolean}).webAddressOff;
+    library.off = (JSON.parse(String(init.body)) as {webAddressOff?: boolean}).webAddressOff ?? library.off;
   }
   return answer(200, {webAddressOff: library.off, ownerSubject: MIRA, claimed: true, you: {verifiedVia: 'jws', subject: MIRA}});
 };

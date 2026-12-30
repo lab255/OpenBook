@@ -69,6 +69,7 @@ export async function saveStoredPageUpdate(
       } catch (error) { merged.destroy(); throw error; }
       doc.destroy();
       doc = merged;
+      if (!__OB_SAFE_EXPORT_VIEWER__) assertStore();
       await client.savePage({id: pageId, name: latest.name, ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {expectedRev: latest.rev}), data: {...latest.data, editor: 'blocks', blockdoc: encodeSnapshot(doc)}});
       assertStore();
       return {doc, page: storedUpdate ? latest : page};

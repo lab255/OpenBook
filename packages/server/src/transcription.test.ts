@@ -160,7 +160,7 @@ describe('transcription contract', () => {
     const app = appWith(service);
     const download = await app.request(API.aiModelDownload, {method: 'POST', headers: {...headers, [LOCAL_OWNER_HEADER]: secret}, body: JSON.stringify({url: WHISPER_MODEL_URL})});
     expect(download.status).toBe(200);
-    await expect.poll(async () => (await service.status()).download?.done).toBe(true);
+    await expect.poll(async () => (await service.status(null)).download?.done).toBe(true);
     expect(await readFile(join(dir, WHISPER_MODEL), 'utf8')).toBe('model bytes');
     expect(JSON.parse(await readFile(join(dir, `${WHISPER_MODEL}.verified.json`), 'utf8')).size).toBe(11);
     expect((await service.getConfig()).model).toBeUndefined();
@@ -292,7 +292,7 @@ describe('transcription contract', () => {
       expect(await response.json()).toEqual({error: 'Invalid model download URL or filename encoding.'});
     }
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect((await ai.status()).download).toBeUndefined();
+    expect((await ai.status(null)).download).toBeUndefined();
   });
 
   it('returns identical 404s for missing, unreadable, unreferenced, and unrelated assets/pages', async () => {

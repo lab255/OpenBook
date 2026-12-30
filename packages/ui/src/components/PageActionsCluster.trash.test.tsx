@@ -8,8 +8,11 @@ const forwarding = vi.hoisted(() => ({}) as {publishedHost?: string; siteVisibil
 vi.mock('@/providers', () => ({
   useNavigation: () => ({pages: [], inWindowTabs: nav.inWindowTabs}), useHud: () => ({setHud: vi.fn()}),
   useForwarding: () => forwarding,
-  useTranslation: () => ({t: (key: string) => key === 'page.saveTrashed' ? en.page.saveTrashed : key}),
+  useTranslation: () => ({t: (key: string, values?: {name: string}) => key === 'page.saveTrashed' ? en.page.saveTrashed : values?.name ? `${key} ${values.name}` : key}),
 }));
+const setActiveAccount = vi.hoisted(() => vi.fn());
+const accounts = vi.hoisted(() => [] as Array<{id: string; subject: string; email: string}>);
+vi.mock('@/providers/AccountProvider', async (original) => ({...await original<typeof import('@/providers/AccountProvider')>(), useOptionalAccount: () => ({accounts, activeAccountId: 'b', setActiveAccount})}));
 const client = vi.hoisted(() => ({getPageVisibility: async () => ({visibility: 'public'})}));
 vi.mock('@/data', () => ({useData: () => client}));
 vi.mock('@/components/NavContextMenu', () => ({default: ({forward}: {forward?: boolean}) => <i data-testid="menu" data-forward={forward} />}));
@@ -53,6 +56,33 @@ test('a save problem has an icon whose menu gives the message and the recovery a
   expect(within(await screen.findByRole('menu')).getByText('page.saveConflict')).toBeTruthy();
   fireEvent.click(screen.getByRole('menuitem', {name: 'page.conflictExport'}));
   expect(exportLocal).toHaveBeenCalledOnce();
+  unregister();
+});
+test.each([['by its address while it is still listed here', true], ['without a name when it isn’t', false]])('changes of another account are said to be its, %s', async (_how, listed) => {
+  accounts.splice(0, 9, ...(listed ? [{id: 'a', subject: 'i#mira', email: 'mira@example.com'}] : []));
+  const reload = vi.fn<(whose?: string) => Promise<void>>(async () => {});
+  const unregister = registerPageDocActions('trash-status', {exportKinds: [], runExport: () => {}, conflict: {exportLocal: async () => {}, reload, confirmLeave: async () => true, typedBy: 'i#mira'}});
+  setPageSaveStatus('trash-status', 'not yours');
+  render(<PageActionsCluster pageId="trash-status" />);
+  const whole = listed ? 'unsaved.byAccount mira@example.com' : 'unsaved.otherAccount';
+  expect(screen.getByText(whole).getAttribute('aria-live')).toBe('polite');
+  expect(document.body.textContent).not.toContain('i#mira');
+  fireEvent.keyDown(screen.getByRole('button', {name: listed ? 'unsaved.shortBy mira@example.com' : 'unsaved.shortOther'}), {key: 'Enter'});
+  const menu = within(await screen.findByRole('menu'));
+  expect(menu.getByText(whole)).toBeTruthy();
+  expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...(listed ? ['account.switcher.switchTo mira@example.com'] : []), 'page.conflictExport', 'unsaved.discard']);
+  fireEvent.click(menu.getByRole('menuitem', {name: 'unsaved.discard'}));
+  await vi.waitFor(() => expect(reload.mock.calls).toEqual([[listed ? 'mira@example.com' : undefined]]));
+  unregister();
+});
+test('leads back to the account the changes are from', async () => {
+  accounts.splice(0, 9, {id: 'a', subject: 'i#mira', email: 'mira@example.com'});
+  const unregister = registerPageDocActions('trash-status', {exportKinds: [], runExport: () => {}, conflict: {exportLocal: async () => {}, reload: async () => {}, confirmLeave: async () => true, typedBy: 'i#mira'}});
+  setPageSaveStatus('trash-status', 'not yours');
+  render(<PageActionsCluster pageId="trash-status" />);
+  fireEvent.keyDown(screen.getByRole('button', {name: 'unsaved.shortBy mira@example.com'}), {key: 'Enter'});
+  fireEvent.click(await screen.findByRole('menuitem', {name: 'account.switcher.switchTo mira@example.com'}));
+  expect(setActiveAccount.mock.calls).toEqual([['a']]);
   unregister();
 });
 test('Share says a page is published, for headers too narrow for the globe button', async () => {

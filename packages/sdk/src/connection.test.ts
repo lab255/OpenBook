@@ -7,7 +7,9 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {getForwardingAudience, setForwardingAudience} from './connection';
+import {
+  getForwardingAudience, getIdentityCredential, getIdentityServer, identityFor, onIdentityChange, setForwardingAudience, setIdentityToken, setServerUrlOverride,
+} from './connection';
 
 const KEY = 'openbook.forwarding.audience';
 
@@ -58,5 +60,45 @@ describe('getForwardingAudience — stale book.pub → book.cloud heal', () => {
     setForwardingAudience(null);
     expect(getForwardingAudience()).toBeNull();
     expect(store.has(KEY)).toBe(false);
+  });
+});
+
+describe('each library gets its own identity', () => {
+  beforeEach(() => void stubLocalStorage());
+  afterEach(() => {
+    setIdentityToken(null);
+    identityFor(null);
+    vi.unstubAllGlobals();
+  });
+  const jws = (client: {getIdentity: () => {jws?: string}}) => client.getIdentity().jws;
+
+  it('so a client presents only the one made for its server, also once another library opens', () => {
+    const one = identityFor('https://one.example');
+    setIdentityToken('for one');
+    expect(jws(one)).toBe('for one');
+    const here = identityFor(null);
+    expect([jws(one), jws(here), getIdentityCredential().jws]).toEqual(['for one', undefined, undefined]);
+    setIdentityToken('for here');
+    expect([jws(one), jws(here), getIdentityCredential().jws]).toEqual([undefined, 'for here', 'for here']);
+  });
+
+  it('and signing out ends it, whichever library is open', () => {
+    const one = identityFor('https://one.example');
+    setIdentityToken('for one');
+    const here = identityFor(null);
+    const heard = vi.fn();
+    const stop = onIdentityChange(heard);
+    setIdentityToken(null);
+    stop();
+    expect([jws(one), jws(here)]).toEqual([undefined, undefined]);
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it('and the library is the one this window opened, not the one another window opened since', () => {
+    const one = identityFor('https://one.example');
+    setServerUrlOverride('https://two.example'); // the storage is shared
+    expect(getIdentityServer()).toBe('https://one.example');
+    setIdentityToken('for one');
+    expect(jws(one)).toBe('for one');
   });
 });

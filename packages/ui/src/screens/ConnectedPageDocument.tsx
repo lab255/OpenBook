@@ -9,7 +9,10 @@ import {ErrorBoundary, ErrorFallback} from '@/components/ErrorBoundary';
 import {HOME_PAGE_ID} from '@/lib/homePage';
 import {markPageCrashed} from '@/lib/crashRecovery';
 import {hydratePageIcons, usePageIcon, writePageIcon} from '@/lib/pageIcon';
-import {conflictedPageIds} from '@/lib/pageDocActions';
+import {conflictedPageIds, keptPageIds} from '@/lib/pageDocActions';
+import {isOwnLibrary} from '@/lib/networkAudience';
+import {lastPerson, watchPerson} from '@/lib/person';
+import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 import {setPageSaveStatus, registerPageSaver, resumePageSaves} from '@/lib/pageSaveStatus';
 import {DatabaseView} from '@/components/database/DatabaseView';
 import BlockPageDocument from './BlockPageDocument';
@@ -78,6 +81,11 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   const lastTitleUpdatedRef = useRef<string>('');
   const lastTitleRevisionRef = useRef<number | undefined>(undefined);
   const titleActiveRef = useRef(false);
+  // A title stays with the person who typed it, like the text. In the library kept on this
+  // device it doesn't matter who is signed in.
+  const own = isOwnLibrary(client, !!usePlatformCapabilities().serverControls);
+  const titleBy = useRef<string | null>(null);
+  const mayRename = useCallback(() => own || titleBy.current === null || titleBy.current === lastPerson(), [own]);
   const versionRef = useRef(0);
 
   const applyPage = useCallback(
@@ -131,7 +139,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     }
     if (renameFlight.current) return renameFlight.current;
     // Trying again can't help where the library is view only; the document keeps the title.
-    if (!hasPendingRenameRef.current || disposedRef.current || isNetworkViewOnly(client)) return Promise.resolve();
+    if (!hasPendingRenameRef.current || disposedRef.current || isNetworkViewOnly(client) || !mayRename()) return Promise.resolve();
     if (renameBlocked.current) {
       const delay = renameProbeAt.current - Date.now();
       if (delay > 0) {
@@ -175,7 +183,13 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       });
     renameFlight.current = flight;
     return flight;
-  }, [client, pageId]);
+  }, [client, pageId, mayRename]);
+
+  useEffect(() => watchPerson(() => {
+    if (!hasPendingRenameRef.current) return;
+    titleBy.current ??= lastPerson(); // who signs in after typing goes on with it
+    if (!renameTimer.current && !renameFlight.current) void commitRename(); // they are back
+  }), [commitRename]);
 
   useEffect(() => registerPageSaver(pageId, {
     async flush() {
@@ -195,12 +209,12 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       if (renameBlocked.current) void commitRename();
     },
     leave() {
-      if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current || isNetworkViewOnly(client)) return;
+      if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current || isNetworkViewOnly(client) || !mayRename()) return;
       if (renameFlight.current && sentName.current === nameRef.current) return; // It arrives without us.
       void client.renamePage(pageId, nameRef.current).catch(() => undefined);
     },
     hasUnsavedEdits: () => hasPendingRenameRef.current,
-  }), [client, pageId, commitRename]);
+  }), [client, pageId, commitRename, mayRename]);
 
   // Seed title/icon and reset live state on every page switch.
   useEffect(() => {
@@ -228,7 +242,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       setPageSaveStatus(pageId, null, 'title');
       if (renameTimer.current) clearTimeout(renameTimer.current);
       const depart = () => {
-        if (hasPendingRenameRef.current && !isNetworkViewOnly(client)) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
+        if (hasPendingRenameRef.current && !isNetworkViewOnly(client) && mayRename()) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
       };
       if (renameFlight.current || renameBlocked.current) depart();
     };
@@ -314,12 +328,25 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       setTitle(next);
       nameRef.current = next.trim().length > 0 ? next : null;
       hasPendingRenameRef.current = true;
+      titleBy.current = lastPerson();
       setPageHint(pageId, nameRef.current);
       if (renameTimer.current) clearTimeout(renameTimer.current);
       renameTimer.current = setTimeout(commitRename, renameBlocked.current ? Math.max(0, renameProbeAt.current - Date.now()) : 600);
     },
     [pageId, setPageHint, commitRename],
   );
+
+  const onDiscard = useCallback((page: StoredPage | null) => {
+    if (renameTimer.current) clearTimeout(renameTimer.current);
+    renameTimer.current = null;
+    renameError.current = undefined;
+    hasPendingRenameRef.current = false;
+    setPageSaveStatus(pageId, 'saved', 'title');
+    if (!page) { closePage(pageId); return; }
+    nameRef.current = page.name ?? null;
+    setTitle(page.name ?? '');
+    setPageHint(pageId, page.name);
+  }, [pageId, setPageHint, closePage]);
 
   const onIconChange = useCallback(
     (emoji: string) => {
@@ -364,7 +391,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       // pages are also covered by the list stream; this additionally handles
       // subpages (database rows), which never appear in the page list.
       // Not one that holds the only copy of what was typed: it says so, and leaving it asks.
-      onDeleted: () => { if (!isNetworkViewOnly(client) || !conflictedPageIds().includes(pageId)) closePage(pageId); },
+      onDeleted: () => { if (!(isNetworkViewOnly(client) ? conflictedPageIds() : keptPageIds()).includes(pageId)) closePage(pageId); },
     });
   }, [client, pageId, applyPage, closePage]);
 
@@ -405,6 +432,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         icon={icon}
         incoming={incoming}
         onTitleChange={onTitleChange}
+        onDiscard={onDiscard}
         onTitleActiveChange={onTitleActiveChange}
         onIconChange={onIconChange}
         onDelete={onDelete}

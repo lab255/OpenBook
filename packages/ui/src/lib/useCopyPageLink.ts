@@ -1,5 +1,6 @@
 import {useCallback} from 'react';
-import {useForwarding, useHud, useTranslation} from '@/providers';
+import {useHud, useTranslation} from '@/providers';
+import {useOpenAddress} from '@/lib/useOpenAddress';
 import {copyGroupLink, copyPageLink, copyRowLink} from '@/lib/pageActions';
 import {showToast} from '@/components/ui/toast';
 
@@ -18,7 +19,7 @@ export type CopyLinkAnchor = {row?: string; group?: string};
  * normal forwarded/absolute link is copied exactly as before.
  */
 export function useCopyPageLink(): (pageId: string, anchor?: CopyLinkAnchor) => void {
-  const {supported: canPublish, publishedHost} = useForwarding();
+  const {supported: canPublish, publishedHost} = useOpenAddress();
   const {setHud} = useHud();
   const {t} = useTranslation();
   // Desktop can publish but currently isn't — the only case where the copied

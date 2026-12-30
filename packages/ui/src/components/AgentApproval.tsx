@@ -43,7 +43,7 @@ export function ApprovalCard({title, allowLabel, disabled, onAnswer, outcome, re
   );
 }
 
-const COLUMN_TYPE: Partial<Record<AgentColumn['type'], TKey>> = {
+export const COLUMN_TYPE: Partial<Record<AgentColumn['type'], TKey>> = {
   text: 'database.formView.types.text',
   number: 'database.formView.types.number',
   rating: 'database.formView.types.rating',
@@ -94,8 +94,9 @@ function describe(change: AgentChange, t: Translate): {text: string; details: st
       text: t('agent.change.columnOptions', {column: named(change.column), database: named(change.database)}),
       details: [
         ...(change.options.length ? [t('agent.change.optionsAfter', {options: list(change.options)})] : []),
-        ...(change.removed.length ? [t('agent.change.optionsRemoved', {options: change.removed.map(({name, rows}) => {
+        ...(change.removed.length ? [t('agent.change.optionsRemoved', {options: change.removed.map(({name, rows, unseen}) => {
           const option = named(name);
+          if (unseen) return rows === 0 ? t('agent.change.optionUnseen', {option}) : rows === 1 ? t('agent.change.optionRowUnseen', {option}) : t('agent.change.optionRowsUnseen', {option, count: rows});
           return rows === 0 ? t('agent.change.optionUnused', {option}) : rows === 1 ? t('agent.change.optionRow', {option}) : t('agent.change.optionRows', {option, count: rows});
         }).join(', ')})] : []),
       ],
@@ -121,7 +122,7 @@ function describe(change: AgentChange, t: Translate): {text: string; details: st
 /** How many lines a change shows before the rest is folded. */
 const SHOWN = 4;
 
-function Fold({open, onToggle, more}: {open: boolean; onToggle: (open: boolean) => void; more: string}) {
+export function Fold({open, onToggle, more}: {open: boolean; onToggle: (open: boolean) => void; more: string}) {
   const {t} = useTranslation();
   return (
     <button type="button" aria-expanded={open} onClick={() => onToggle(!open)} className={cn('rounded-md py-1 font-medium text-foreground underline-offset-2 hover:underline', APP_FOLD)}>
@@ -131,7 +132,7 @@ function Fold({open, onToggle, more}: {open: boolean; onToggle: (open: boolean) 
 }
 
 /** What a new page would say: its start, and all of it on request. */
-function NewText({text}: {text: string}) {
+export function NewText({text}: {text: string}) {
   const {t} = useTranslation();
   const [open, setOpen] = useState(false);
   const lines = text.split(/\r\n|[\r\n\u2028\u2029]/);
@@ -166,7 +167,7 @@ export function ChangeList({changes}: {changes: AgentChange[]}) {
   const {t} = useTranslation();
   const trashes = (change: AgentChange) => change.op === 'trash_rows';
   /** Takes something away that is in use. */
-  const loses = (change: AgentChange) => trashes(change) || (change.op === 'column_options' && change.removed.some(({rows}) => rows > 0));
+  const loses = (change: AgentChange) => trashes(change) || (change.op === 'column_options' && change.removed.some(({rows, unseen}) => rows > 0 || unseen));
   return (
     <ul className="flex flex-col gap-1.5">
       {[...changes.filter(trashes), ...changes.filter((change) => !trashes(change))].map((change, i) => {

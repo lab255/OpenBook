@@ -89,14 +89,46 @@ export const en = {
     page: string;
     accepted: string;
     rejected: string;
-    nothing: string;
-    removed: string;
     accept: string;
     reject: string;
     discuss: string;
     one: string;
     many: string;
     showRow: string;
+    block: string;
+    changeText: string;
+    addBlocks: string;
+    moveBlock: string;
+    removeBlock: string;
+    changeBlock: string;
+    changeTable: string;
+    changeLook: string;
+    changeDetails: string;
+    changeRow: string;
+    changeColumn: string;
+    changeColumns: string;
+    createDatabase: string;
+    columnType: string;
+    columnOptions: string;
+    placeAfter: string;
+    placeFirst: string;
+    placeIn: string;
+    elsewhere: string;
+    noChange: string;
+    unknown: string;
+    wrote: string;
+    mention: string;
+    optionName: string;
+    removesOption: string;
+    renamesOption: string;
+    optionColor: string;
+    dismiss: string;
+    dismissSuggestion: string;
+    addedAfter: string;
+    addedFirst: string;
+    addedLast: string;
+    addedIn: string;
+    changedSince: string;
   }} : {
     review: {
       noPage: 'No page selected',
@@ -128,14 +160,46 @@ export const en = {
       page: 'Page change',
       accepted: 'Accepted',
       rejected: 'Rejected',
-      nothing: '- (nothing)',
-      removed: '+ (removed)',
       accept: 'Accept',
       reject: 'Reject',
       discuss: 'Discuss',
       one: '{count} comment',
       many: '{count} comments',
       showRow: 'Make this row visible to everyone who can see its database.',
+      block: 'Block change',
+      changeText: 'Change text in “{page}”',
+      addBlocks: 'Add to “{page}”',
+      moveBlock: 'Move something within “{page}”',
+      removeBlock: 'Remove from “{page}”',
+      changeBlock: 'Change a block in “{page}”',
+      changeTable: 'Change a table in “{page}”',
+      changeLook: 'Change how “{page}” looks',
+      changeDetails: 'Change the details of “{page}”',
+      changeRow: 'Change the row “{row}” in “{database}”',
+      changeColumn: 'Change the column “{column}” in “{database}”',
+      changeColumns: 'Change the columns of “{database}”',
+      createDatabase: 'Create the database “{name}” in “{page}”',
+      columnType: 'Type',
+      columnOptions: 'Options',
+      placeAfter: '“{block}” after “{previous}”',
+      placeFirst: '“{block}” at the start',
+      placeIn: '“{block}” at the start of “{container}”',
+      elsewhere: 'This suggestion is about something that isn’t on this page, so it can’t be accepted.',
+      noChange: 'There is nothing left here for it to change.',
+      unknown: 'Couldn’t find out what this would change.',
+      wrote: '{name} wrote:',
+      mention: '{page} (page)',
+      optionName: '“{option}”',
+      removesOption: 'Removes the option {option}',
+      renamesOption: 'The option {from} becomes {to}',
+      optionColor: 'Colour of {option}',
+      dismiss: 'Dismiss',
+      dismissSuggestion: 'Dismiss suggestion',
+      addedAfter: 'After “{previous}”',
+      addedFirst: 'At the start of the page',
+      addedLast: 'At the end of the page',
+      addedIn: 'At the start of “{container}”',
+      changedSince: 'This has changed since you last looked. Check it, then accept.',
     },
   }),
   common: {
@@ -1258,7 +1322,7 @@ export const en = {
     permissionDeclined: 'Kept the review flow.',
     permissionGrantedMsg: 'Yes — you may apply changes directly, without the review step.',
     permissionDeniedMsg: 'No — please keep proposing changes for me to review.',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeTitle: string; changesTitle: string; appliedOne: string; changesPartial: string; changesAllow: string; changesAllowed: string; changesDeclined: string; changesAllowedMsg: string; changesDeniedMsg: string; changesUnavailable: string; changesAnswered: string; changesBusy: string; change: {trashRow: string; trashRows: string; trashRowPage: string; trashRowPages: string; trashRowsPage: string; trashRowsPages: string; subpage: string; subpages: string; rowName: string; rowWas: string; lineWas: string; databaseWas: string; optionUnused: string; optionRow: string; optionRows: string; showAll: string; fewer: string; addColumn: string; renameColumn: string; columnOptions: string; optionsAfter: string; optionsRemoved: string; renameDatabase: string; createDatabase: string; createPage: string; moveInto: string; moveIntoBefore: string; moveTop: string; moveTopBefore: string; moveBefore: string; moveLast: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeTitle: string; changesTitle: string; appliedOne: string; changesPartial: string; changesAllow: string; changesAllowed: string; changesDeclined: string; changesAllowedMsg: string; changesDeniedMsg: string; changesUnavailable: string; changesAnswered: string; changesBusy: string; change: {trashRow: string; trashRows: string; trashRowPage: string; trashRowPages: string; trashRowsPage: string; trashRowsPages: string; subpage: string; subpages: string; rowName: string; rowWas: string; lineWas: string; databaseWas: string; optionUnused: string; optionRow: string; optionRows: string; optionUnseen: string; optionRowUnseen: string; optionRowsUnseen: string; showAll: string; fewer: string; addColumn: string; renameColumn: string; columnOptions: string; optionsAfter: string; optionsRemoved: string; renameDatabase: string; createDatabase: string; createPage: string; moveInto: string; moveIntoBefore: string; moveTop: string; moveTopBefore: string; moveBefore: string; moveLast: string}} : {
       changeTitle: 'Make this change?',
       changesTitle: 'Make these {count} changes?',
       appliedOne: 'Applied 1 change.',
@@ -1287,6 +1351,9 @@ export const en = {
         optionUnused: '{option} (not used)',
         optionRow: '{option} (in 1 row)',
         optionRows: '{option} (in {count} rows)',
+        optionUnseen: '{option} (in rows you can’t see)',
+        optionRowUnseen: '{option} (in 1 row, and in rows you can’t see)',
+        optionRowsUnseen: '{option} (in {count} rows, and in rows you can’t see)',
         showAll: 'Show all',
         fewer: 'Show fewer',
         addColumn: 'Add the column “{column}” to “{database}”',
@@ -1457,6 +1524,41 @@ export const en = {
     transcribed: 'Transcribed',
     retryTranscription: 'Retry transcription',
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {signInWait: {title: string; text: string; outTitle: string; outText: string}} : {signInWait: {
+    title: 'Waiting for your sign-in',
+    text: 'Your page opens when it arrives.',
+    outTitle: 'You’re signed out',
+    outText: 'Sign in again to open your page.',
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+    otherAccount: 'Not saved: these changes are from another account and can only be saved with that one',
+    byAccount: 'Not saved: these changes are from {name} and can only be saved with that account',
+    shortOther: 'Not saved: changes from another account',
+    shortBy: 'Not saved: changes from {name}',
+    recording: 'Not saved: a recording from another account',
+    discard: 'Discard and open the saved page',
+    discardTitleBy: 'Discard the changes from {name}?',
+    discardTitle: 'Discard these changes?',
+    discardBody: 'The unsaved changes are deleted. The page opens as it was last saved. This can’t be undone.',
+    discardClose: 'The unsaved changes are deleted and the page closes. This can’t be undone.',
+    discardChanges: 'Discard changes',
+    coverTitle: 'Unsaved changes from another account',
+    coverTitleBy: 'Unsaved changes from {name}',
+    coverText: 'To save them and open the page, use that account.',
+    changes: 'Unsaved changes',
+    discardConfirm: 'Discard',
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {otherAddress: {title: string; offer: string; accept: string; accepted: string; refused: string; failed: string; stays: string; appsTitle: string; apps: {mac: string; computer: string}}} : {otherAddress: {
+    title: 'This library isn’t accepting your sign-in',
+    offer: 'It only accepts sign-ins for a different web address. Accepting yours turns that rule off for everyone.',
+    accept: 'Accept my sign-in',
+    accepted: 'The library accepts your sign-in now.',
+    refused: 'Only its owner can change that, on the computer that holds the library.',
+    failed: 'That didn’t work. Check your connection and try again.',
+    stays: 'It only accepts sign-ins for a different web address, and that can only be changed on the computer that holds the library.',
+    appsTitle: 'This address is only for apps',
+    apps: {mac: 'If it belongs to this Mac, choose this Mac’s library in the library menu.', computer: 'If it belongs to this computer, choose this computer’s library in the library menu.'},
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkView: {bar: string; notSaved: string; mark: string; unsaved: string; noPages: string; form: string; comment: string; everyPage: string; everyPageButOne: string; everyPageBut: string; oneRow: string; rows: string; withRows: string; willOpen: string; opens: string; because: string; becauseEdit: string; nothing: string; linkPages: string; webSignsIn: string}} : {networkView: {
     bar: 'View only on this network. To edit or comment, ask the owner for the web address.',
     notSaved: 'Not saved. On this network the library can only be viewed.',
@@ -2975,7 +3077,7 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   },
   forwarding: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
       waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
       waitsForOwner: 'The web address is off. This library belongs to an account that isn’t signed in {here}. Sign in with it to turn the address on again.',
       waitsHere: {mac: 'on this Mac', computer: 'on this computer'},
@@ -2995,6 +3097,9 @@ export const en = {
       turnWith: 'The web address is off. To turn it on with {account}, turn “{toggle}” off and on again. This links the library to {account}. It stays linked when you turn the address off.',
       checkAgain: 'Check again',
       moveTitle: 'Move this library to {account}?',
+      moveTitleHere: {mac: 'Move the library on this Mac to {account}?', computer: 'Move the library on this computer to {account}?'},
+      hereOnly: {mac: 'These settings are for the library on this Mac, not the one that is open.', computer: 'These settings are for the library on this computer, not the one that is open.'},
+      visitorsHere: {mac: 'To change who can visit, open the library on this Mac.', computer: 'To change who can visit, open the library on this computer.'},
       moveBody: 'It belongs to another account now. After the move it belongs to {account} only.',
       move: 'Move',
     }),

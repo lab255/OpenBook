@@ -4,7 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {appendTextToSnapshot, setIdentityToken, type DataClient, type PageSnapshot} from '@book.dev/sdk';
 import type * as Y from 'yjs';
 import type {ConnectSaverOptions} from '@/blockeditor/saver';
-import {blockText, createDoc, docToJSON, findBlock, decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
+import {blockProp, blockText, createDoc, docToJSON, findBlock, decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
 import {pageSaveStatus, anyPageSavePending} from '@/lib/pageSaveStatus';
 import {personLeft} from '@/lib/person';
@@ -81,9 +81,12 @@ vi.mock('@/blockeditor/saver', async importOriginal => {
   };
 });
 
-vi.mock('@/blockeditor/provider', () => ({
-  connectBroadcast: () => ({disconnect: vi.fn()}),
-}));
+/** Other tabs of this browser are connected with real channels while this is set. */
+let tabs = false;
+vi.mock('@/blockeditor/provider', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/blockeditor/provider')>();
+  return {connectBroadcast: (...args: Parameters<typeof actual.connectBroadcast>) => tabs ? actual.connectBroadcast(...args) : {disconnect: vi.fn()}};
+});
 
 vi.mock('@/blockeditor/relay', () => ({
   connectPageRelay: (doc: Y.Doc, _id: unknown, _client: unknown, accept: (update: Uint8Array) => boolean) => { acceptRelay = accept; return {disconnect: relay?.join(doc, accept) ?? vi.fn()}; },
@@ -141,14 +144,18 @@ vi.mock('@/lib/pageFullWidth', () => ({usePageFullWidth: () => false}));
 vi.mock('@/lib/pageFont', () => ({pageFontStyle: () => undefined, usePageFonts: () => undefined}));
 vi.mock('@/plugins', () => ({pageHasPluginManifest: () => false}));
 vi.mock('@/lib/pageDocActions', () => ({registerPageDocActions: (_id: string, actions: import('@/lib/pageDocActions').PageDocActions) => { registeredActions = actions; return () => { if (registeredActions === actions) registeredActions = undefined; }; }}));
-vi.mock('@/lib/openDocs', () => ({registerOpenDoc: () => vi.fn()}));
+vi.mock('@/components/HeldPageCover', () => ({default: ({typedBy, onDiscard}: {typedBy: string; onDiscard: (whose?: string) => void}) => <button data-testid="cover" onClick={() => onDiscard()}>{typedBy}</button>}));
 /** The document that each open page shows now. */
 const shown = new Map<string, Y.Doc>();
-vi.mock('@/lib/aiBridge', () => ({registerBlockEditorDoc: (id: string, doc: Y.Doc) => { shown.set(id, doc); return vi.fn(); }}));
+vi.mock('@/lib/aiBridge', () => ({registerBlockEditorDoc: (id: string, doc: Y.Doc) => { shown.set(id, doc); return () => { if (shown.get(id) === doc) shown.delete(id); }; }, getBlockEditorDoc: (id: string) => shown.get(id), getPageIdForDoc: (doc: Y.Doc) => [...shown].find(([, open]) => open === doc)?.[0]}));
 
 import BlockPageDocument from '../BlockPageDocument';
+import {heldDoc, openDoc} from '@/lib/openDocs';
+import {connectBroadcast} from '@/blockeditor/provider';
 
 const emptySnapshot = (): PageSnapshot => ({editorjs: {blocks: []}, values: [], names: []});
+
+type BlockJSON = Parameters<typeof createDoc>[0] extends (infer B)[] | undefined ? B : never;
 
 async function snapshotWithParagraph(text = ''): Promise<PageSnapshot> {
   return projectBlockPageSnapshot(
@@ -182,6 +189,7 @@ beforeEach(() => {
   accessPending = false;
   observeServerSnapshot.mockClear();
   relay = undefined;
+  tabs = false;
   loadedDoc = null;
   saverOptions = null;
   client = {
@@ -301,6 +309,7 @@ describe('BlockPageDocument save checkpoint', () => {
     const onSave = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
     const onLoad = () => Promise.resolve(initial);
     const view = render(<BlockPageDocument pageId="incoming-page" onLoad={onLoad} onSave={onSave} />);
+    expect(view.container.querySelector('[data-document-page="incoming-page"]'), 'the assistant looks for this').not.toBeNull();
     await waitFor(() => expect(saverOptions).not.toBeNull());
     view.rerender(<BlockPageDocument pageId="incoming-page" onLoad={onLoad} onSave={onSave}
       incoming={{version: 1, data: initial}} />);
@@ -674,7 +683,7 @@ it('R8 conflict offers local export and confirmed reload, and guards closing the
   await waitFor(() => expect(pageSaveStatus('recover-conflict')).toBe('conflict'));
   expect(registeredActions?.conflict?.exportLocal).toEqual(expect.any(Function));
   expect(registeredActions?.conflict?.reload).toEqual(expect.any(Function));
-  await registeredActions!.conflict!.exportLocal();
+  await registeredActions!.conflict!.exportLocal!();
   expect(downloadLocal).toHaveBeenLastCalledWith(expect.stringMatching(/-local-copy\.json$/),expect.stringContaining('local typing'),'application/json');
   confirmChoice.mockResolvedValueOnce(false);
   await act(async()=>{await registeredActions!.conflict!.reload!();});
@@ -1603,7 +1612,7 @@ it('keeps what was typed when the library turns view only, says so, and lets it 
   expect(close.defaultPrevented).toBe(true);
   expect(registeredActions!.conflict!.reload).toBeUndefined();
   downloadLocal.mockClear();
-  await registeredActions!.conflict!.exportLocal();
+  await registeredActions!.conflict!.exportLocal!();
   expect(downloadLocal).toHaveBeenCalledWith(expect.stringMatching(/-local-copy\.json$/), expect.stringContaining('base typed'), 'application/json');
 });
 
@@ -1614,10 +1623,11 @@ it('says nothing about the page while it isn’t known yet whether somebody may 
   expect(registeredActions?.conflict).toBeUndefined();
 });
 
+const identity = (sub: string) => `${btoa('{}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`;
+const signIn = (jws: string | null) => { setIdentityToken(jws); if (!jws) personLeft(); };
+
 it.each([true, false])('keeps what somebody typed who signs out before it is saved, and saves it when they are back (%s)', async (refusedMeanwhile) => {
   realSaver = true; saverDebounceMs = 100_000;
-  const identity = (sub: string) => `${btoa('{}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`;
-  const signIn = (jws: string | null) => { setIdentityToken(jws); if (!jws) personLeft(); };
   signIn(identity('mira'));
   const save = vi.fn(async () => {}), load = async () => initial;
   const initial = await snapshotWithParagraph('base');
@@ -1633,14 +1643,412 @@ it.each([true, false])('keeps what somebody typed who signs out before it is sav
     if (refusedMeanwhile) view.rerender(element({version: 2, replace: true, data: theirs}));
     await act(async () => {});
     expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('base typed');
-    expect(pageSaveStatus('signed-out')).toBe('view only');
-    expect(registeredActions!.conflict).toBeDefined();
+    expect(pageSaveStatus('signed-out')).toBe('not yours');
+    expect(registeredActions!.conflict!.typedBy).toBe('i#mira');
     if (refusedMeanwhile) return;
     accessPending = false; signIn(identity('mira'));
     view.rerender(element());
     await waitFor(() => expect(save).toHaveBeenCalled());
     await waitFor(() => expect(pageSaveStatus('signed-out')).toBe('saved'));
     expect(registeredActions!.conflict).toBeUndefined();
+  } finally { view.unmount(); signIn(null); }
+});
+
+/** A page with a change that isn't saved, typed by `who`, and what happens to it next. */
+async function typedOn(pageId: string, who: string | null, own = false, more: BlockJSON[] = []) {
+  realSaver = true; saverDebounceMs = 20;
+  signIn(who && identity(who));
+  const initial = await projectBlockPageSnapshot(createDoc([{id: 'p', type: 'paragraph', text: 'base'}, ...more]), emptySnapshot());
+  const save = vi.fn<(data: PageSnapshot) => Promise<void>>(async () => {}), load = vi.fn(async () => initial), onDiscard = vi.fn();
+  client = {...client, connectionBaseUrl: own ? undefined : 'https://books.example', getPage: async () => ({id: pageId, name: 'Saved title', data: initial})} as unknown as DataClient;
+  const element = (props: Partial<React.ComponentProps<typeof BlockPageDocument>> = {}) => <BlockPageDocument pageId={pageId} onLoad={load} onSave={save} onDiscard={onDiscard} {...props} />;
+  const view = render(element());
+  await waitFor(() => expect(loadedDoc).not.toBeNull());
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+  save.mockClear();
+  /** Somebody else signs in, or nobody. The library says what they may do a moment later. */
+  const now = async (next: string | null, access: boolean) => {
+    act(() => { accessPending = true; if (!next || who) signIn(null); if (next) signIn(identity(next)); view.rerender(element()); });
+    act(() => { accessPending = false; writable = access; view.rerender(element()); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)); });
+  };
+  return {
+    initial, save, load, onDiscard, now, view, element,
+    type: () => act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' typed'); }),
+    text: () => blockText(findBlock(loadedDoc!, 'p')!.block)!.toString(),
+    close: () => { view.unmount(); signIn(null); },
+  };
+}
+
+it('text stays with the person who typed it: nobody else saves it, and they do once they are back', async () => {
+  const page = await typedOn('two-people', 'mira');
+  try {
+    page.type();
+    await page.now('noor', true);
+    expect(page.save).not.toHaveBeenCalled();
+    expect(page.text()).toBe('base typed');
+    expect(pageSaveStatus('two-people')).toBe('not yours');
+    expect(anyPageSavePending()).toBe(true);
+    expect(registeredActions!.conflict!.typedBy).toBe('i#mira');
+    downloadLocal.mockClear();
+    await registeredActions!.conflict!.exportLocal!();
+    expect(downloadLocal).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('base typed'), 'application/json');
+    const close = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(close);
+    expect(close.defaultPrevented).toBe(true);
+    // Somebody else's change doesn't take it away either.
+    page.view.rerender(page.element({incoming: {version: 2, replace: true, data: {...page.initial, blockdoc: undefined, editorjs: {blocks: [{type: 'paragraph', data: {text: 'theirs'}}]}}}}));
+    await act(async () => {});
+    expect(page.text()).toBe('base typed');
+  } finally { page.close(); }
+  expect(page.save).not.toHaveBeenCalled();
+});
+
+it('and it isn’t passed on to others who have the page open meanwhile', async () => {
+  let live = 0;
+  relay = {join: () => { live++; return () => { live--; }; }};
+  const page = await typedOn('not-passed-on', 'mira');
+  try {
+    expect(live).toBe(1);
+    page.type();
+    await page.now('noor', true);
+    expect(live).toBe(0);
+    await page.now('mira', true);
+    expect(live).toBe(1);
+  } finally { page.close(); relay = undefined; }
+});
+
+it('the page keeps the text through every change of person, until it is saved', async () => {
+  const page = await typedOn('kept', 'mira');
+  let store = () => {};
+  try {
+    page.type();
+    expect(registeredActions!.keepsText!()).toBe(false); // deleted by somebody else, it may close
+    await page.now(null, false);
+    expect(registeredActions!.keepsText!()).toBe(true);
+    // Back, and the library hasn't said yet what she may do. It can still answer for nobody.
+    page.save.mockImplementation(() => new Promise<void>(resolve => { store = resolve; }));
+    act(() => { accessPending = true; signIn(identity('mira')); page.view.rerender(page.element()); });
+    expect(registeredActions!.conflict?.typedBy).toBeUndefined();
+    expect(registeredActions!.keepsText!()).toBe(true);
+    act(() => { accessPending = false; writable = true; page.view.rerender(page.element()); });
+    await waitFor(() => expect(page.save).toHaveBeenCalled());
+    expect(registeredActions!.keepsText!()).toBe(true);
+    await act(async () => { store(); await new Promise(resolve => setTimeout(resolve, 60)); });
+    expect(registeredActions!.keepsText!()).toBe(false);
+    page.save.mockRejectedValue(new Error('refused'));
+    page.type();
+    expect(registeredActions!.keepsText!()).toBe(false);
+    act(() => { setIdentityToken(null); }); // away for a moment
+    expect(registeredActions!.keepsText!()).toBe(true);
+  } finally { page.close(); }
+});
+
+it('while it is held nothing on the page works, and nothing else gets at the document', async () => {
+  const page = await typedOn('frozen', 'mira');
+  const pane = () => page.view.container.querySelector('.obe-editor-pane')!;
+  try {
+    page.type();
+    expect([pane().hasAttribute('inert'), shown.get('frozen') === loadedDoc, openDoc('frozen') === loadedDoc]).toEqual([false, true, true]);
+    await page.now('noor', true);
+    expect(pane().hasAttribute('inert')).toBe(true);
+    expect(shown.has('frozen')).toBe(false);
+    expect(heldDoc('frozen')).toEqual({doc: loadedDoc, by: 'i#mira'});
+    // Presenting it shows a copy, whose sliders move without it.
+    const copy = openDoc('frozen')!;
+    expect(blockText(findBlock(copy, 'p')!.block)!.toString()).toBe('base typed');
+    blockText(findBlock(copy, 'p')!.block)!.insert(0, 'noor ');
+    expect(page.text()).toBe('base typed');
+    await page.now('mira', true);
+    expect([pane().hasAttribute('inert'), shown.get('frozen') === loadedDoc, openDoc('frozen') === loadedDoc, heldDoc('frozen')]).toEqual([false, true, true, undefined]);
+    expect(page.text()).toBe('base typed');
+  } finally { page.close(); }
+});
+
+it.each([['somebody who can’t open the page', 'noor', async () => null], ['nobody', null, async () => { throw new Error('rejected (401)'); }], ['somebody the library hasn’t answered yet', 'noor', () => new Promise<null>(() => {})]])('the page is covered for %s, and is back with the person who typed', async (_who, next, getPage) => {
+  const page = await typedOn('covered', 'mira');
+  const mine = client;
+  try {
+    page.type();
+    client = {...client, getPage} as unknown as DataClient;
+    await page.now(next, next !== null);
+    expect(page.view.container.textContent).toBe('i#mira');
+    expect(page.view.queryByTestId('block-editor')).toBeNull();
+    expect(registeredActions).toMatchObject({covered: true, exportKinds: [], deletePage: undefined, conflict: {typedBy: 'i#mira', exportLocal: undefined}});
+    expect(openDoc('covered')).toBeUndefined();
+    expect(shown.has('covered')).toBe(false);
+    downloadLocal.mockClear();
+    await registeredActions!.runExport('html');
+    await registeredActions!.runExport('md');
+    expect(downloadLocal).not.toHaveBeenCalled();
+    expect(page.save).not.toHaveBeenCalled();
+    client = mine;
+    await page.now('mira', true);
+    expect(page.view.getByTestId('block-editor')).toBeTruthy();
+    expect(page.text()).toBe('base typed');
+    await waitFor(() => expect(page.save).toHaveBeenCalledOnce());
+    expect(JSON.stringify(page.save.mock.calls[0][0])).toContain('base typed');
+  } finally { page.close(); }
+});
+
+it('what is covered can be discarded without asking the library: the page closes', async () => {
+  const page = await typedOn('covered-discarded', 'mira');
+  try {
+    page.type();
+    const getPage = vi.fn(async () => { throw new Error('rejected (401)'); });
+    client = {...client, getPage} as unknown as DataClient;
+    await page.now(null, false);
+    confirmChoice.mockClear();
+    await act(async () => { page.view.getByTestId('cover').click(); });
+    expect(confirmChoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({description: 'unsaved.discardClose'}));
+    expect(page.onDiscard.mock.calls).toEqual([[null]]);
+    expect(await registeredActions!.conflict!.confirmLeave()).toBe(true);
+    expect(getPage).not.toHaveBeenCalled();
+  } finally { page.close(); }
+  expect(page.save).not.toHaveBeenCalled();
+});
+
+/** The page in another tab of this browser, where `who` is signed in. */
+const otherTab = (initial: PageSnapshot, channel: string) => {
+  const doc = decodeSnapshot(initial.blockdoc as BlockDocSnapshot);
+  const connection = connectBroadcast(doc, channel);
+  const text = () => blockText(findBlock(doc, 'p')!.block)!;
+  return {text: () => text().toString(), type: (typed: string) => doc.transact(() => text().insert(text().length, typed), 'local'), close: () => { connection.disconnect(); doc.destroy(); }};
+};
+const soon = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+
+it('text from another tab stays with its person too, and doesn’t reach the next one’s tab', async () => {
+  tabs = true;
+  const page = await typedOn('two-tabs', 'mira');
+  page.save.mockRejectedValue(new Error('refused'));
+  const tab = otherTab(page.initial, 'page:two-tabs:i#mira');
+  try {
+    await soon();
+    tab.type(' there');
+    await waitFor(() => expect(page.text()).toBe('base there'));
+    await page.now('noor', true);
+    page.save.mockClear().mockResolvedValue();
+    await soon();
+    expect(page.save).not.toHaveBeenCalled();
+    expect(registeredActions!.conflict!.typedBy).toBe('i#mira');
+    tab.type(' and more');
+    await soon();
+    expect(page.text()).toBe('base there');
+    await page.now('mira', true); // the tabs find each other again
+    await waitFor(() => expect(page.text()).toBe('base there and more'));
+    await waitFor(() => expect(JSON.stringify(page.save.mock.lastCall ?? '')).toContain('base there and more'));
+  } finally { tab.close(); page.close(); }
+});
+
+it('and with nothing unsaved the next person’s tab hears nothing from it either', async () => {
+  tabs = true;
+  const page = await typedOn('two-tabs-clean', 'mira');
+  const tab = otherTab(page.initial, 'page:two-tabs-clean:i#mira');
+  try {
+    await page.now('noor', true);
+    expect(registeredActions!.conflict).toBeUndefined();
+    tab.type(' there');
+    await soon();
+    expect(page.text()).toBe('base');
+    page.type();
+    await soon();
+    expect(tab.text()).toBe('base there');
+  } finally { tab.close(); page.close(); }
+});
+
+it('two tabs of one person edit together, each text is there once, also after both signed in', async () => {
+  tabs = true;
+  const page = await typedOn('one-person', null);
+  let tab = otherTab(page.initial, 'page:one-person');
+  try {
+    await soon();
+    tab.type(' a');
+    await waitFor(() => expect(page.text()).toBe('base a'));
+    await page.now('mira', true);
+    tab.close();
+    tab = otherTab(page.initial, 'page:one-person:i#mira');
+    await waitFor(() => expect(tab.text()).toBe('base a'));
+    tab.type(' b');
+    await waitFor(() => expect(page.text()).toBe('base a b'));
+    await waitFor(() => expect(JSON.stringify(page.save.mock.lastCall ?? '')).toContain('base a b'));
+    expect(registeredActions!.conflict).toBeUndefined();
+  } finally { tab.close(); page.close(); }
+});
+
+it('in the library kept on this device tabs don’t depend on who is signed in', async () => {
+  tabs = true;
+  const page = await typedOn('own-tabs', 'mira', true);
+  const tab = otherTab(page.initial, 'page:own-tabs');
+  try {
+    await soon();
+    tab.type(' there');
+    await waitFor(() => expect(page.text()).toBe('base there'));
+  } finally { tab.close(); page.close(); }
+});
+
+it('and the same person goes on with it', async () => {
+  const page = await typedOn('back-again', 'mira');
+  try {
+    page.type();
+    await page.now('noor', true);
+    await page.now('mira', true);
+    await waitFor(() => expect(page.save).toHaveBeenCalled());
+    await waitFor(() => expect(pageSaveStatus('back-again')).toBe('saved'));
+    expect(registeredActions!.conflict).toBeUndefined();
+  } finally { page.close(); }
+});
+
+it('and it isn’t called saved when they are back but can only read now', async () => {
+  const page = await typedOn('reader-now', 'mira');
+  try {
+    page.type();
+    await page.now(null, false);
+    await page.now('mira', false);
+    expect(page.save).not.toHaveBeenCalled();
+    expect(page.text()).toBe('base typed');
+    expect(pageSaveStatus('reader-now')).toBe('view only');
+    expect(registeredActions!.conflict!.typedBy).toBeUndefined();
+  } finally { page.close(); }
+});
+
+it('text typed while nobody was signed in is saved by who signs in', async () => {
+  const page = await typedOn('as-nobody', null);
+  try {
+    page.type();
+    await page.now('mira', true);
+    await waitFor(() => expect(page.save).toHaveBeenCalled());
+    expect(registeredActions!.conflict).toBeUndefined();
+  } finally { page.close(); }
+});
+
+it('and is theirs from then on', async () => {
+  const page = await typedOn('nobody-then-two', null);
+  try {
+    page.type();
+    await page.now(null, false);
+    await page.now('mira', false);
+    await page.now('noor', true);
+    expect(page.save).not.toHaveBeenCalled();
+    expect(registeredActions!.conflict!.typedBy).toBe('i#mira');
+  } finally { page.close(); }
+});
+
+it('somebody else can discard the text after a question, and then writes as themselves', async () => {
+  const page = await typedOn('discarded', 'mira');
+  try {
+    page.type();
+    await page.now('noor', true);
+    confirmChoice.mockClear().mockResolvedValueOnce(false);
+    await act(async () => { await registeredActions!.conflict!.reload!(); });
+    expect(confirmChoice).toHaveBeenCalledWith(expect.objectContaining({title: 'unsaved.discardTitle', description: 'unsaved.discardBody', confirmText: 'unsaved.discardConfirm', destructive: true}));
+    expect(page.text()).toBe('base typed');
+    expect(page.onDiscard).not.toHaveBeenCalled();
+    confirmChoice.mockResolvedValueOnce(false);
+    await act(async () => { await registeredActions!.conflict!.reload!('mira@example.com'); });
+    expect(confirmChoice).toHaveBeenLastCalledWith(expect.objectContaining({title: 'unsaved.discardTitleBy'}));
+
+    await act(async () => { await registeredActions!.conflict!.reload!(); });
+    await waitFor(() => expect(page.text()).toBe('base'));
+    expect(page.onDiscard).toHaveBeenCalledWith(expect.objectContaining({name: 'Saved title'}));
+    expect(registeredActions!.conflict).toBeUndefined();
+    expect(pageSaveStatus('discarded')).not.toBe('not yours');
+    expect(page.save).not.toHaveBeenCalled();
+
+    page.type();
+    await waitFor(() => expect(page.save).toHaveBeenCalled());
+    expect(JSON.stringify(page.save.mock.calls[0][0])).toContain('base typed');
+  } finally { page.close(); }
+});
+
+it.each([['all of the text', false], ['only a part of it', true]])('a save that succeeds after its person left, with %s', async (_what, more) => {
+  const page = await typedOn(`late-save-${more}`, 'mira');
+  const id = `late-save-${more}`;
+  let saved = () => {};
+  page.save.mockImplementation(() => new Promise<void>(resolve => { saved = resolve; }));
+  try {
+    page.type();
+    await waitFor(() => expect(page.save).toHaveBeenCalledOnce());
+    if (more) act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(0, 'more '); });
+    await page.now('noor', true);
+    expect(pageSaveStatus(id)).toBe('not yours');
+    await act(async () => { saved(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+    expect(pageSaveStatus(id) === 'not yours').toBe(more);
+    expect(registeredActions!.conflict?.typedBy).toBe(more ? 'i#mira' : undefined);
+    expect(page.text()).toBe(more ? 'more base typed' : 'base typed');
+    expect(page.save).toHaveBeenCalledOnce();
+  } finally { page.close(); }
+});
+
+it.each([['the title', true], ['the text', false]])('and it stays held while something else isn’t saved: %s arrives first', async (_what, titleFirst) => {
+  const {ConnectedPageDocument} = await import('../ConnectedPageDocument');
+  realSaver = true; saverDebounceMs = 20;
+  signIn(identity('mira'));
+  const page = {id: 'both', rev: 1, contentEpoch: 1, name: 'Before', data: await snapshotWithParagraph('base'), properties: {}, updatedAt: 't1'};
+  let named = () => {}, stored = () => {}, savesStarted = 0;
+  client = {
+    ...client, connectionBaseUrl: 'https://books.example', getPage: async () => page, subscribePage: () => () => {},
+    renamePage: () => new Promise(resolve => { named = () => resolve({...page, name: 'After', rev: 2}); }),
+    savePage: () => { savesStarted++; return new Promise(resolve => { stored = () => resolve({...page, name: 'After', rev: 3}); }); },
+  } as unknown as DataClient;
+  const element = () => <ConnectedPageDocument pageId="both" />;
+  const view = render(element());
+  try {
+    await waitFor(() => expect(header.title).toBe('Before'));
+    act(() => { header.onTitleChange!('After'); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)); });
+    act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' typed'); });
+    await waitFor(() => expect(savesStarted).toBe(1));
+    act(() => { accessPending = true; signIn(null); signIn(identity('noor')); view.rerender(element()); });
+    act(() => { accessPending = false; view.rerender(element()); });
+    expect(pageSaveStatus('both')).toBe('not yours');
+    await act(async () => { (titleFirst ? named : stored)(); await new Promise(resolve => setTimeout(resolve, 30)); });
+    expect(pageSaveStatus('both')).toBe('not yours');
+    await act(async () => { (titleFirst ? stored : named)(); await new Promise(resolve => setTimeout(resolve, 30)); });
+    expect(pageSaveStatus('both')).not.toBe('not yours');
+    expect(registeredActions!.conflict).toBeUndefined();
+  } finally { view.unmount(); signIn(null); }
+});
+
+it('closes the page when the text is discarded by somebody who can’t open it, and asks only once', async () => {
+  const page = await typedOn('not-theirs', 'mira');
+  try {
+    page.type();
+    await page.now('noor', true);
+    client = {...client, getPage: vi.fn(async () => null)} as unknown as DataClient;
+    page.view.rerender(page.element());
+    confirmChoice.mockClear();
+    await act(async () => { await registeredActions!.conflict!.reload!(); });
+    expect(confirmChoice).toHaveBeenCalledWith(expect.objectContaining({title: 'unsaved.discardTitle', description: 'unsaved.discardClose'}));
+    expect(page.onDiscard.mock.calls).toEqual([[null]]);
+    expect(await registeredActions!.conflict!.confirmLeave()).toBe(true);
+    expect(confirmChoice).toHaveBeenCalledOnce();
+  } finally { page.close(); }
+  expect(page.save).not.toHaveBeenCalled();
+});
+
+it('a title that isn’t saved is kept for the person who typed it in the same way', async () => {
+  const {ConnectedPageDocument} = await import('../ConnectedPageDocument');
+  realSaver = true;
+  signIn(identity('mira'));
+  const page = {id: 'title', rev: 1, contentEpoch: 1, name: 'Before', data: await snapshotWithParagraph('base'), properties: {}, updatedAt: 't1'};
+  const renamePage = vi.fn(async () => { throw new Error('offline'); });
+  client = {...client, connectionBaseUrl: 'https://books.example', getPage: async () => page, renamePage, savePage: async () => page, subscribePage: () => () => {}} as unknown as DataClient;
+  const view = render(<ConnectedPageDocument pageId="title" />);
+  try {
+    await waitFor(() => expect(header.title).toBe('Before'));
+    act(() => { header.onTitleChange!('After'); });
+    await waitFor(() => expect(renamePage).toHaveBeenCalled(), {timeout: 3000});
+    act(() => { accessPending = true; signIn(null); signIn(identity('noor')); view.rerender(<ConnectedPageDocument pageId="title" />); });
+    renamePage.mockClear();
+    act(() => { accessPending = false; view.rerender(<ConnectedPageDocument pageId="title" />); });
+    expect(pageSaveStatus('title')).toBe('not yours');
+    expect(registeredActions!.conflict!.typedBy).toBe('i#mira');
+    await act(async () => {}); // the library opens the page for them
+    await act(async () => { await registeredActions!.conflict!.reload!(); });
+    expect(header.title).toBe('Before');
+    expect(pageSaveStatus('title')).not.toBe('not yours');
+    expect(registeredActions!.conflict).toBeUndefined();
+    expect(renamePage).not.toHaveBeenCalled();
   } finally { view.unmount(); signIn(null); }
 });
 
@@ -1653,4 +2061,103 @@ it('has nothing to say about a page without unsaved typing when the library turn
   expect(registeredActions?.conflict).toBeUndefined();
   const close = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(close);
   expect(close.defaultPrevented).toBe(false);
+});
+
+/** A page where Mira records a meeting. The sound is still on its way to the library, or it is
+ *  there and the transcript isn't. */
+async function recordingOn(pageId: string, stage: 'upload' | 'transcript') {
+  const {meetingRecorder, setMeetingSessionClient} = await import('@/blockeditor/meetingSessions');
+  const {setAssetBridge} = await import('@/lib/assetBridge');
+  const {present} = await import('@/lib/person');
+  vi.stubGlobal('MediaRecorder', class {
+    static isTypeSupported = () => true;
+    state = 'inactive'; mimeType = 'audio/webm';
+    ondataavailable?: (event: {data: Blob}) => void; onstop?: () => void;
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; this.ondataavailable?.({data: Object.assign(new Blob(['sound'], {type: 'audio/webm'}), {arrayBuffer: async () => new ArrayBuffer(5)})}); this.onstop?.(); }
+  });
+  Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: {getUserMedia: async () => ({getTracks: () => [{stop() {}}], getAudioTracks: () => []})}});
+  const page = await typedOn(pageId, 'mira', false, [{id: 'm', type: 'meeting', props: {}, children: []}]);
+  const sentBy: (string | null)[] = [], saved: {who: string | null; said: boolean}[] = [];
+  let uploaded = () => {}, heard = () => {};
+  const upload = new Promise<void>((resolve) => { uploaded = resolve; }), hearing = new Promise<void>((resolve) => { heard = resolve; });
+  setAssetBridge({
+    putAsset: async () => { sentBy.push(present()); if (stage === 'upload') await upload; return {id: 'sound'}; },
+    getAsset: async () => null,
+    transcribeAsset: async () => { sentBy.push(present()); await hearing; return {text: 'the roof leaks', durationMs: 1000}; },
+  });
+  const saves = () => page.save.mockImplementation(async (data) => { saved.push({who: present(), said: JSON.stringify(data).includes('the roof leaks')}); });
+  saves();
+  const savePage = vi.fn(), applyPageUpdate = vi.fn();
+  setMeetingSessionClient({...client, savePage, applyPageUpdate} as unknown as DataClient);
+  const meeting = () => findBlock(loadedDoc!, 'm')!.block;
+  const session = meetingRecorder({doc: loadedDoc!, readOnly: false} as never, meeting(), pageId);
+  await act(async () => { await session.start(); });
+  await soon();
+  if (stage === 'transcript') { act(() => session.stop()); await soon(); }
+  expect(pageSaveStatus(pageId)).toBe('saved');
+  return {
+    ...page, session, saves, saved, sentBy, savePage, applyPageUpdate,
+    transcript: () => (blockProp<{text: string}[]>(meeting(), 'transcript') ?? []).map(({text}) => text),
+    /** The library answers what it was asked. */
+    finish: async () => { await act(async () => { uploaded(); await new Promise((resolve) => setTimeout(resolve, 20)); heard(); }); await soon(); await soon(); },
+    close: () => { session.discard(); page.close(); setMeetingSessionClient(null); setAssetBridge(null); vi.unstubAllGlobals(); },
+  };
+}
+
+describe.each(['upload', 'transcript'] as const)('a recording whose %s is still on its way when its author signs out', (stage) => {
+  describe.each([['with nothing else unsaved', false], ['with other text unsaved', true]])('%s', (_what, more) => {
+    it.each([['somebody who may write', 'noor', true], ['somebody who may only read', 'noor', false], ['nobody', null, false]] as const)('stays with its author when next there is %s', async (_who, next, access) => {
+      const pageId = `meeting-${stage}-${more}-${next}-${access}`;
+      const page = await recordingOn(pageId, stage);
+      try {
+        if (more) { page.save.mockRejectedValue(new Error('refused')); page.type(); }
+        page.saved.length = 0;
+        await page.now(next, access);
+        expect(page.session.active).toBe(false);
+        page.saves();
+        await page.finish();
+        expect(page.saved, 'nothing is saved by whoever is here now').toEqual([]);
+        expect(page.savePage).not.toHaveBeenCalled(); expect(page.applyPageUpdate).not.toHaveBeenCalled();
+        expect(pageSaveStatus(pageId)).toBe('not yours');
+        expect(registeredActions!.conflict!.typedBy).toBe('i#mira');
+        await page.now('mira', true);
+        await soon(); await soon();
+        expect(page.transcript()).toEqual(['the roof leaks']);
+        expect(page.saved[page.saved.length - 1]).toEqual({who: 'i#mira', said: true});
+        expect(new Set([...page.saved.map(({who}) => who), ...page.sentBy])).toEqual(new Set(['i#mira']));
+        expect(pageSaveStatus(pageId)).toBe('saved');
+        expect(registeredActions!.conflict).toBeUndefined();
+      } finally { page.close(); }
+    });
+  });
+});
+
+it('a recording stops as soon as its author leaves, while the library hasn’t said yet what the next person may do', async () => {
+  const page = await recordingOn('meeting-waiting', 'upload');
+  try {
+    expect(page.session.active).toBe(true);
+    act(() => { accessPending = true; signIn(null); signIn(identity('noor')); page.view.rerender(page.element()); });
+    expect(page.session.active).toBe(false);
+    await soon();
+    expect(page.sentBy).toEqual([]);
+    expect(pageSaveStatus('meeting-waiting')).toBe('not yours');
+  } finally { page.close(); }
+});
+
+it('discarding what is held for somebody discards their unfinished recording too', async () => {
+  const page = await recordingOn('meeting-discarded', 'upload');
+  try {
+    await page.now('noor', true);
+    expect(pageSaveStatus('meeting-discarded')).toBe('not yours');
+    page.saved.length = 0;
+    await act(async () => { await registeredActions!.conflict!.reload!(); });
+    await soon();
+    expect(pageSaveStatus('meeting-discarded')).not.toBe('not yours');
+    expect(page.session.unsaved).toBe(false);
+    await page.finish();
+    await page.now('mira', true);
+    expect([page.sentBy, page.transcript()]).toEqual([[], []]);
+    expect(page.saved.filter(({said}) => said)).toEqual([]);
+  } finally { page.close(); }
 });

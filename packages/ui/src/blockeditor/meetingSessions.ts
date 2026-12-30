@@ -2,11 +2,13 @@ import * as Y from 'yjs';
 import type {DataClient, AiTranscriptionResult} from '@book.dev/sdk';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {assetBridge} from '@/lib/assetBridge';
-import {openDoc} from '@/lib/openDocs';
+import {heldDoc, openDoc} from '@/lib/openDocs';
 import {getBlockEditorDoc, getPageIdForDoc} from '@/lib/aiBridge';
+import {isAway, lastPerson} from '@/lib/person';
 import {t} from '@/i18n';
 import {blockId, findBlock, blockProp, setBlockProp, type BlockMap} from './model';
 import type {BlockEditorController} from './useBlockEditor';
+import {authorOf, dropRecording, hasLeft, isAwaited, recordingChanges, recordsForOthers, takeRecording} from './recordingAuthor';
 
 export interface MeetingAudio {assetId: string; durationMs: number; startedAtMs?: number}
 export interface MeetingSegment {startMs: number; endMs: number; text: string}
@@ -39,7 +41,8 @@ export function transcriptionError(error: unknown): string {
 
 type SessionClient = Pick<DataClient, 'getPage' | 'savePage' | 'applyPageUpdate'>;
 let client: SessionClient | null = null;
-export function setMeetingSessionClient(next: SessionClient | null): void { client = next; }
+/** `own`: the library kept on this device, where it doesn't matter who is signed in. */
+export function setMeetingSessionClient(next: SessionClient | null, own = false): void { client = next; if (!__OB_SAFE_EXPORT_VIEWER__) recordsForOthers(!own); }
 const writes = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -49,6 +52,79 @@ export const subscribe = (listener: () => void): (() => void) => {
 };
 export const getVersion = (): number => version;
 const notify = (): void => { version += 1; listeners.forEach((listener) => listener()); };
+
+/** Something of the recording isn't stored in its page yet. */
+const isUnfinished = (session: MeetingRecorder): boolean => !session.discarded
+  && (session.active || session.unsaved || session.finalizing || session.pending > 0 || session.writeCount > 0 || session.statusDirty);
+/** Waits for its author, who isn't here. */
+export const waitsForAuthor = (session: MeetingRecorder): boolean => hasLeft(session) && isUnfinished(session);
+/** Whether `author` still has a recording to finish on this page. */
+export const hasRecording = (pageId: string, author: string | null | undefined): boolean =>
+  [...sessions.values()].some((session) => session.pageId === pageId && authorOf(session) === author && isUnfinished(session));
+export function discardRecordings(pageId: string, author: string): void {
+  [...sessions.values()].filter((session) => session.pageId === pageId && authorOf(session) === author && isUnfinished(session)).forEach((session) => session.discard());
+}
+/** One made with nobody signed in is from now on kept for whoever signed in. And the microphone
+ *  never goes on for the next person. What was recorded is kept for its author. */
+const personChanged = (theirs: object[], left: object[]): void => {
+  (theirs as MeetingRecorder[]).forEach((session) => { remember(session); session.changed(); });
+  (left as MeetingRecorder[]).forEach((session) => {
+    if (session.mode === 'requesting') { session.generation += 1; session.mode = 'idle'; }
+    else session.stop();
+    session.changed();
+  });
+};
+/** Two people can have a recording of the same block, one of them waiting for its author. */
+const keyOf = (pageId: string, id: string, author: string | null | undefined): string => `${pageId}:${id}${author ? ` ${author}` : ''}`;
+function forget(session: MeetingRecorder): void {
+  for (const [key, each] of sessions) if (each === session) sessions.delete(key);
+}
+/** Its sound or transcript still needs its author: to be stored, or tried again. */
+const isOpen = (session: MeetingRecorder): boolean => isUnfinished(session)
+  || !session.discarded && (!!session.error || session.chunks.some((chunk) => chunk.error));
+/** Never in the place of one that is still open: nobody would know of that one any more. Both
+ *  stay, and the block shows the one that is there, unless the other is recording right now. */
+function remember(session: MeetingRecorder): void {
+  forget(session);
+  const key = keyOf(session.pageId, session.blockId, authorOf(session)), there = sessions.get(key);
+  const both = !!there && isOpen(there), aside = `${key} ${crypto.randomUUID()}`;
+  if (both && session.active) sessions.set(aside, there);
+  sessions.set(both && !session.active ? aside : key, session);
+}
+/** The one that `author` has in this block. */
+const recordingOf = (pageId: string, id: string, author: string | null | undefined): MeetingRecorder | undefined =>
+  sessions.get(keyOf(pageId, id, author))
+  ?? [...sessions.values()].find((session) => session.pageId === pageId && session.blockId === id && authorOf(session) === author && isOpen(session));
+/** Whoever is here now starts or repeats something with it. */
+function take(session: MeetingRecorder): void {
+  takeRecording(session, personChanged);
+  remember(session);
+}
+/** A recording discarded while its author is away still counts as running in the library, and
+ *  that would keep them from recording there again. So its end is noted once they are back. */
+async function noteEnd(session: MeetingRecorder, author: string | null | undefined): Promise<void> {
+  while (lastPerson() !== author || isAway()) await recordingChanges(session.subscribe);
+  if (session.store !== client || session.active) return;
+  session.discarded = false;
+  take(session);
+  session.writeStatus({status: 'done'});
+}
+/** Sound that was discarded, also while it was still being sent, written down or transcribed. */
+const discarded = new WeakSet<object>();
+class AuthorLeft extends Error {}
+/** Worded so that it isn't tried again. */
+const assertKept = (chunk: RecordingChunk): void => { if (discarded.has(chunk)) throw new Error('Discarded: store changed'); };
+let goesOn: MeetingRecorder | undefined;
+/** The same change again, after it waited. A waiting status goes on by itself, so it isn't
+ *  started once more: otherwise every change of person would multiply what is saved. */
+function writeAgain(session: MeetingRecorder, props: Parameters<MeetingRecorder['write']>[0]): Promise<void> {
+  goesOn = session;
+  try { return session.write(props); } finally { goesOn = undefined; }
+}
+async function writeLater(session: MeetingRecorder, props: Parameters<MeetingRecorder['write']>[0]): Promise<void> {
+  while (isAwaited(session) && !session.discarded && !session.liveDoc()) await recordingChanges(session.subscribe);
+  return writeAgain(session, props);
+}
 
 /** One writer per live block. Failed blobs stay in this session across view remounts;
  * successful uploads release their bytes. Upload and transcription never gate capture. */
@@ -62,16 +138,16 @@ export class MeetingRecorder {
   private stream?: MediaStream;
   private recorder?: MediaRecorder;
   private timer?: ReturnType<typeof setTimeout>;
-  private generation = 0;
+  generation = 0;
   private revision = 0;
   private listeners = new Set<() => void>();
-  private pending = 0;
+  pending = 0;
   finalizing = false;
   readonly blockId: string;
   private attached = new Set<BlockEditorController>();
-  private store: SessionClient | null = client;
+  store: SessionClient | null = client;
   private assets = assetBridge.target();
-  private discarded = false;
+  discarded = false;
   statusDirty = false;
   private statusProps: Record<string, unknown> = {};
   private statusWriting = false;
@@ -84,7 +160,9 @@ export class MeetingRecorder {
   get visible(): boolean { return this.attached.size > 0; }
   attach(editor: BlockEditorController, block: BlockMap): void {
     if (!this.active && !this.unsaved) { this.store = client; this.assets = assetBridge.target(); }
-    this.editor = editor; this.block = block; this.attached.add(editor); sessions.set(`${this.pageId}:${this.blockId}`, this); this.retryStatus(); this.changed();
+    this.editor = editor; this.block = block; this.attached.add(editor);
+    if (__OB_SAFE_EXPORT_VIEWER__) sessions.set(`${this.pageId}:${this.blockId}`, this); else remember(this);
+    this.retryStatus(); this.changed();
   }
   detach(editor = this.editor): void {
     if (editor) this.attached.delete(editor);
@@ -102,8 +180,14 @@ export class MeetingRecorder {
     this.changed();
   }
   discard(): void {
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      if (waitsForAuthor(this)) void noteEnd(this, authorOf(this));
+      if (this.recorder) discarded.add(this.recorder);
+      this.chunks.forEach((chunk) => discarded.add(chunk));
+    }
     this.discarded = true; this.stop(); this.release();
     this.chunks.forEach((chunk) => { chunk.blob = undefined; });
+    if (!__OB_SAFE_EXPORT_VIEWER__) this.chunks = [];
     this.error = ''; this.statusDirty = false; this.changed();
   }
   setReadOnly(value: boolean): void {
@@ -118,14 +202,23 @@ export class MeetingRecorder {
   };
   snapshot = (): number => this.revision;
   private protect = (event: BeforeUnloadEvent): void => { event.preventDefault(); event.returnValue = ''; };
-  private changed(): void {
+  changed(): void {
     // Retain the recovery guard even after navigating away from the block view.
-    if (!this.discarded && (this.active || this.unsaved || this.finalizing || this.pending > 0 || this.writeCount > 0)) window.addEventListener('beforeunload', this.protect);
+    if (__OB_SAFE_EXPORT_VIEWER__ ? !this.discarded && (this.active || this.unsaved || this.finalizing || this.pending > 0 || this.writeCount > 0)
+      : waitsForAuthor(this) || !this.discarded && (this.active || this.unsaved || this.finalizing || this.pending > 0 || this.writeCount > 0)) window.addEventListener('beforeunload', this.protect);
     else window.removeEventListener('beforeunload', this.protect);
-    if (!this.visible && !this.active && !this.pending && !this.finalizing && this.writeCount === 0 && !this.unsaved && !this.error && !this.statusDirty) sessions.delete(`${this.pageId}:${this.blockId}`);
+    if (!this.visible && !this.active && !this.pending && !this.finalizing && this.writeCount === 0 && !this.unsaved && !this.error && !this.statusDirty) {
+      if (__OB_SAFE_EXPORT_VIEWER__) sessions.delete(`${this.pageId}:${this.blockId}`); else { forget(this); dropRecording(this); }
+    }
     this.revision += 1; this.listeners.forEach((listener) => listener()); notify();
   }
-  private liveDoc(): Y.Doc | undefined {
+  liveDoc(): Y.Doc | undefined {
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      // What somebody else left unsaved on the page stays theirs alone, in both directions.
+      const held = heldDoc(this.pageId);
+      if (held) return held.by === authorOf(this) ? held.doc : undefined;
+      if (hasLeft(this)) return undefined;
+    }
     return getBlockEditorDoc(this.pageId) ?? openDoc(this.pageId) ?? this.editor?.doc;
   }
   private mutate(doc: Y.Doc, props: Record<string, unknown> | ((block: BlockMap) => Record<string, unknown>)): void {
@@ -138,9 +231,9 @@ export class MeetingRecorder {
     this.block = target;
     this.changed();
   }
-  private write(props: Record<string, unknown> | ((block: BlockMap) => Record<string, unknown>)): Promise<void> {
+  write(props: Record<string, unknown> | ((block: BlockMap) => Record<string, unknown>)): Promise<void> {
     try { this.assertStore(); } catch (error) { this.failed(error); return Promise.reject(error); }
-    this.retryStatus();
+    if (__OB_SAFE_EXPORT_VIEWER__ || goesOn !== this) this.retryStatus();
     const live = this.liveDoc();
     if (live && !writes.has(this.pageId)) {
       try {
@@ -150,6 +243,7 @@ export class MeetingRecorder {
         this.failed(error); return Promise.reject(error);
       }
     }
+    if (!__OB_SAFE_EXPORT_VIEWER__ && !live && isAwaited(this)) return writeLater(this, props);
     this.writeCount += 1; this.changed();
     const operation = async (): Promise<void> => {
       this.assertStore();
@@ -164,7 +258,7 @@ export class MeetingRecorder {
           const mounted = this.liveDoc();
           if (mounted) { this.mutate(mounted, props); throw appliedLive; }
           this.mutate(doc, props);
-        }, () => this.assertStore());
+        }, __OB_SAFE_EXPORT_VIEWER__ ? () => this.assertStore() : () => { this.assertStore(); if (isAwaited(this)) throw new AuthorLeft(); });
         try {
           this.assertStore();
           const reopened = this.liveDoc();
@@ -181,9 +275,12 @@ export class MeetingRecorder {
       this.changed();
     });
     writes.set(this.pageId, settled);
-    return pending.catch((error) => { this.failed(error); throw error; });
+    return pending.catch((error) => {
+      if (!__OB_SAFE_EXPORT_VIEWER__ && error instanceof AuthorLeft) return writeAgain(this, props);
+      this.failed(error); throw error;
+    });
   }
-  private writeStatus(props: Record<string, unknown>): void {
+  writeStatus(props: Record<string, unknown>): void {
     if (this.discarded) return;
     this.statusProps = {...this.statusProps, ...props}; this.statusDirty = true;
     this.retryStatus();
@@ -192,7 +289,7 @@ export class MeetingRecorder {
     if (!this.statusDirty || this.statusWriting || this.discarded) return;
     const props = this.statusProps;
     this.statusWriting = true;
-    const pending = this.write(props);
+    const pending = this.write(__OB_SAFE_EXPORT_VIEWER__ ? props : () => this.statusProps); // the latest, if it has to wait
     this.statusWriting = false;
     void pending.then(() => {
       if (props === this.statusProps) {
@@ -226,7 +323,7 @@ export class MeetingRecorder {
     if (pageId && pageId !== this.pageId) {
       sessions.delete(`${this.pageId}:${this.blockId}`);
       this.pageId = pageId;
-      sessions.set(`${pageId}:${this.blockId}`, this);
+      if (__OB_SAFE_EXPORT_VIEWER__) sessions.set(`${pageId}:${this.blockId}`, this); else remember(this);
     }
   }
   async start(): Promise<void> {
@@ -235,6 +332,17 @@ export class MeetingRecorder {
     if (!this.pageId || !assetBridge.ready()) { this.error = t('meetingBlock.noStore'); this.changed(); return; }
     if (!globalThis.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
       this.error = t('meetingBlock.unsupported'); this.changed(); return;
+    }
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      if (waitsForAuthor(this)) return;
+      const theirs = recordingOf(this.pageId, this.blockId, lastPerson());
+      if (theirs && theirs !== this && isOpen(theirs)) {
+        // The page shows another one until it is drawn again, which this brings about.
+        if (this.editor) theirs.attach(this.editor, this.block);
+        theirs.setReadOnly(this.readOnly); this.changed();
+        return theirs.start();
+      }
+      take(this);
     }
     this.store = client; this.assets = assetBridge.target(); this.discarded = false;
     this.mode = 'requesting'; this.error = ''; this.changed();
@@ -283,7 +391,7 @@ export class MeetingRecorder {
       this.finalizing = false;
       this.recorder = undefined;
       const blob = new Blob(parts, {type: recorder.mimeType || mimeType || parts[0]?.type || 'audio/webm'});
-      if (blob.size && !this.discarded) {
+      if (__OB_SAFE_EXPORT_VIEWER__ ? blob.size && !this.discarded : blob.size && !this.discarded && !discarded.has(recorder)) {
         const chunk: RecordingChunk = {id: crypto.randomUUID(), blob, audio: {assetId: '', durationMs: duration!, startedAtMs: offset}, phase: 'uploading'};
         this.chunks.push(chunk);
         void this.upload(chunk);
@@ -337,6 +445,8 @@ export class MeetingRecorder {
   }
   private async backoff<T>(operation: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
+      // Nothing is sent while the author isn't here.
+      if (!__OB_SAFE_EXPORT_VIEWER__) while (isAwaited(this) && !this.discarded) await recordingChanges(this.subscribe);
       try { return await operation(); } catch (error) {
         if (/store changed/.test(String(error)) || this.discarded || [400, 403, 404, 413].includes((error as {status?: number})?.status ?? 0) || attempt >= 2 || /\b(400|403|404|413)\b/.test(String(error))) throw error;
         await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
@@ -351,12 +461,12 @@ export class MeetingRecorder {
       const blob = chunk.blob;
       if (blob.size > 10 * 1024 * 1024) throw new Error('413');
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      const asset = await this.backoff(() => { this.assertStore(); return this.assets!.putAsset(bytes, blob.type.split(';')[0], this.pageId); });
+      const asset = await this.backoff(() => { this.assertStore(); if (!__OB_SAFE_EXPORT_VIEWER__) assertKept(chunk); return this.assets!.putAsset(bytes, blob.type.split(';')[0], this.pageId); });
       chunk.audio = {...chunk.audio, assetId: asset.id};
-      await this.write((block) => ({audioChunks: [...(blockProp<MeetingAudio[]>(block, 'audioChunks') ?? []).filter((audio) => chunkKey(audio) !== chunkKey(chunk.audio)), chunk.audio].sort((a, b) => (a.startedAtMs ?? 0) - (b.startedAtMs ?? 0))}));
+      await this.write((block) => !__OB_SAFE_EXPORT_VIEWER__ && discarded.has(chunk) ? {} : ({audioChunks: [...(blockProp<MeetingAudio[]>(block, 'audioChunks') ?? []).filter((audio) => chunkKey(audio) !== chunkKey(chunk.audio)), chunk.audio].sort((a, b) => (a.startedAtMs ?? 0) - (b.startedAtMs ?? 0))}));
       chunk.blob = undefined; chunk.phase = 'untranscribed'; this.error = '';
     } catch (error) {
-      if (!this.discarded) this.failed(error);
+      if (__OB_SAFE_EXPORT_VIEWER__ ? !this.discarded : !this.discarded && !discarded.has(chunk)) this.failed(error);
       chunk.phase = 'uploadFailed'; chunk.error = t('meetingBlock.uploadFailed');
     } finally {
       chunk.busy = false; this.pending -= 1;
@@ -373,10 +483,10 @@ export class MeetingRecorder {
     chunk.busy = true; chunk.phase = 'transcribing'; chunk.error = undefined;
     this.pending += 1; this.changed();
     try {
-      const result = await this.backoff(() => { this.assertStore(); return this.assets!.transcribeAsset!(chunk.audio.assetId, this.pageId); });
+      const result = await this.backoff(() => { this.assertStore(); if (!__OB_SAFE_EXPORT_VIEWER__) assertKept(chunk); return this.assets!.transcribeAsset!(chunk.audio.assetId, this.pageId); });
       await this.write((block) => {
         const completed = blockProp<string[]>(block, 'transcriptionCompleted') ?? [];
-        if (completed.includes(key)) return {};
+        if (__OB_SAFE_EXPORT_VIEWER__ ? completed.includes(key) : completed.includes(key) || discarded.has(chunk)) return {};
         const transcript = blockProp<MeetingSegment[]>(block, 'transcript') ?? [];
         return {
           transcript: [...transcript, ...meetingSegments(result, chunk.audio)].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs),
@@ -385,13 +495,14 @@ export class MeetingRecorder {
       });
       chunk.phase = 'done';
     } catch (error) {
-      if (!this.discarded) this.failed(error);
+      if (__OB_SAFE_EXPORT_VIEWER__ ? !this.discarded : !this.discarded && !discarded.has(chunk)) this.failed(error);
       chunk.phase = 'untranscribed'; chunk.error = transcriptionError(error);
     } finally {
       chunk.busy = false; this.pending -= 1; this.settle(); this.changed();
     }
   }
   retry(audio: MeetingAudio): void {
+    if (!__OB_SAFE_EXPORT_VIEWER__ && !isUnfinished(this)) take(this);
     let chunk = this.chunks.find((item) => chunkKey(item.audio) === chunkKey(audio));
     if (!chunk) { chunk = {id: crypto.randomUUID(), audio, phase: 'untranscribed'}; this.chunks.push(chunk); }
     void this.transcribe(chunk);
@@ -402,13 +513,17 @@ const sessions = new Map<string, MeetingRecorder>();
 export const meetingSessions = (): MeetingRecorder[] => [...sessions.values()];
 export const activeSessions = (): MeetingRecorder[] => [...sessions.values()].filter((session) => session.active);
 /** Recorded sound or its place in a page isn't stored yet. A transcript can be made again later. */
-export const meetingSessionsStoring = (): boolean => [...sessions.values()].some((session) =>
-  session.unsaved || session.finalizing || session.writeCount > 0);
+export const meetingSessionsStoring = (given?: Set<string>): boolean => [...sessions.values()].some((session) =>
+  !(given?.has(session.pageId) && waitsForAuthor(session)) && (session.unsaved || session.finalizing || session.writeCount > 0));
 export function stopAllMeetingSessions(): void { activeSessions().forEach((session) => session.stop()); }
 export function meetingRecorder(editor: BlockEditorController, block: BlockMap, pageId: string): MeetingRecorder {
   const id = getPageIdForDoc(editor.doc) ?? pageId;
   const key = `${id}:${blockId(block)}`;
   let session = sessions.get(key);
+  if (!__OB_SAFE_EXPORT_VIEWER__) {
+    const held = heldDoc(id);
+    session = recordingOf(id, blockId(block), held?.doc === editor.doc ? held.by : lastPerson()) ?? session;
+  }
   if (!session) { session = new MeetingRecorder(editor, block, id); sessions.set(key, session); }
   return session;
 }

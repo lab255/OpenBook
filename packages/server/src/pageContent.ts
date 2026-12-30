@@ -130,6 +130,34 @@ export function losesOlderText(before: PageSnapshot, after: PageSnapshot): boole
     return seed === undefined && !clocks.has(1);
   } catch { return null; }
 }
+/** Whether a stored state holds text in the old format that its document doesn't show. It counts
+ * as such when that can't be told. A document that is only JSON says nothing about its author. */
+export function hidesOlderText(data: PageSnapshot): boolean {
+  if (!data.blockdoc) return false;
+  const state = binary(data) ? data : {...data, blockdoc: {...data.blockdoc, update: 'AAA='}}; // an empty update
+  return losesOlderText(state, {...state, editorjs: {blocks: []}}) !== false;
+}
+/**
+ * A stored state as its document shows it, for those who can't edit the page. Beside a document
+ * the old format is only a copy of it, and the copy may hold what the document doesn't show:
+ * text from before the document, or from before its latest edits. Nothing reads the copy when
+ * there is a document. A state without one is shown in the old format, and stays as it is.
+ */
+export function documentOnly(data: PageSnapshot): PageSnapshot {
+  if (!data.blockdoc) return data;
+  const ids = new Set<unknown>();
+  const collect = (blocks: unknown): void => {
+    for (const block of Array.isArray(blocks) ? blocks as Array<Partial<ServerBlockJSON> | null> : []) {
+      if (block?.id) ids.add(block.id);
+      collect(block?.children);
+    }
+  };
+  collect((data.blockdoc as {blocks?: unknown}).blocks);
+  // The document's own results stay: an export shows them without calculating again.
+  const own = <Pair>(pairs: Pair[] | undefined, at: 0 | 1): Pair[] =>
+    Array.isArray(pairs) ? pairs.filter(pair => Array.isArray(pair) && ids.has(pair[at])) : [];
+  return {...data, editor: 'blocks', editorjs: {blocks: []}, values: own(data.values, 0), names: own(data.names, 1)};
+}
 /**
  * When somebody had the older text put back or said that it isn't needed, in milliseconds, or
  * `null` when nobody did. The app marks that in the document (`olderText.ts`). It is 0 when
@@ -140,9 +168,9 @@ export function olderTextDecided(data: PageSnapshot | string): number | null {
   try {
     Y.applyUpdate(doc, bytes(binary(typeof data === 'string' ? JSON.parse(data) as PageSnapshot : data) ?? ''));
     const decision = doc.getMap('_olderText');
-    const at = decision.get('notNeeded');
-    if (at) return typeof at === 'number' && at > 0 && at <= Date.now() ? at : 0;
-    return decision.get('shown') === true ? 0 : null;
+    const marks = [decision.get('notNeeded'), decision.get('shown')].filter(Boolean);
+    return marks.length === 0 ? null
+      : Math.max(...marks.map(at => typeof at === 'number' && at > 0 && at <= Date.now() ? at : 0));
   } catch { return null; } finally { doc.destroy(); }
 }
 /** Compare overlapping immutable struct payloads, not just client clocks.

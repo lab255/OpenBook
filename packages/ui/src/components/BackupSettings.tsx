@@ -26,6 +26,7 @@ import {SettingsField, SettingsSection, SettingsToggle, SettingsAdvancedSection}
 import {writePageIcon, DEFAULT_PAGE_ICON} from '@/lib/pageIcon';
 import {ICON_PROPERTY_ID} from '@book.dev/sdk';
 import {downloadText} from '@/lib/download';
+import {useLibraryClosed} from '@/lib/libraryClosed';
 import {exportBookFolderInBrowser, importBookFolderInBrowser} from '@/lib/bookFolderTransfer';
 import {backupAccessDelta, bundleRoots, closure, overwriteCount, parseBackup} from '@/lib/backupBundle';
 import {t as bareT} from '@/i18n';
@@ -70,6 +71,7 @@ function formatBytes(bytes: number): string {
 /** Backup & restore the whole library, from the Settings panel. */
 export default function BackupSettings() {
   const client = useData();
+  const {refusal} = useLibraryClosed();
   const platform = usePlatformCapabilities();
   const {reload} = useNavigation();
   const confirm = useConfirm();
@@ -220,7 +222,7 @@ export default function BackupSettings() {
               draft.importer.open = true;
               return draft;
             })}
-            disabled={busy !== null}
+            disabled={busy !== null || refusal !== null}
           >
             <FileUp className="h-4 w-4" />
             {t('backup.importContent')}

@@ -8,9 +8,9 @@ import type {PageStore} from './store';
 /** Published forms, judged by the same lookups that admit a submission. */
 async function publishedForms(store: PageStore): Promise<AccessForm[]> {
   const forms: AccessForm[] = [];
-  const [hosts, managed] = await Promise.all([store.listFormHosts(), store.managedDatabaseIds()]);
+  const [hosts, isManaged] = await Promise.all([store.listFormHosts(), store.managedDatabases()]);
   for (const {page, data, database, publishedViewIds} of hosts) {
-    if (managed.has(database.id)) continue;
+    if (isManaged(database.id)) continue;
     for (const id of publishedViewIds) {
       const view = currentDatabaseFormView(database, id);
       if (view) forms.push({id, page, kind: 'database', accepting: view.formConfig?.acceptingResponses === true});

@@ -177,7 +177,7 @@ export class MockEngine implements AiEngine {
       } else if (!prompt.includes('TOOL RESULT')) {
         out = `<think>The user asked: ${lastUser.slice(0, 40)}. I'll search the notes.</think>${JSON.stringify({tool: 'search_notes', args: {query: lastUser.slice(0, 60)}})}`;
       } else {
-        const hits = (prompt.match(/^- \[/gm) ?? []).length;
+        const hits = (prompt.match(/^(?:> )?- \[/gm) ?? []).length;
         out = JSON.stringify({final: `I looked through your notes and found ${hits} relevant ${hits === 1 ? 'page' : 'pages'}.`});
       }
     } else if (/break.*down|task/i.test(opts.system ?? '')) {

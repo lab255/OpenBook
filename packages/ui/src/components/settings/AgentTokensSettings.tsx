@@ -13,7 +13,8 @@ import McpSettings from '@/components/settings/McpSettings';
 import AiUsageSettings from '@/components/settings/AiUsageSettings';
 import AgentEditsSettings from '@/components/settings/AgentEditsSettings';
 import {SETTINGS_SECTION_AGENTS_MCP, SETTINGS_SECTION_AGENTS_USAGE} from '@/lib/settingsIndex';
-import {AgentTokenSetup, CLAUDE_CODE_REMOVE, RemoteAddress, otherLibraryAddress, useRemoteEndpoint, type Copied} from '@/components/settings/AgentTokenSetup';
+import {AgentTokenSetup, CLAUDE_CODE_REMOVE, RemoteAddress, useRemoteEndpoint, type Copied} from '@/components/settings/AgentTokenSetup';
+import {otherLibraryAddress} from '@/lib/otherLibrary';
 
 /** Extract the server's human detail out of the SDK's `request()` wrapper. */
 function cleanError(e: unknown): string {

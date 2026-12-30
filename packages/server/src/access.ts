@@ -16,11 +16,13 @@
 
 import {HTTPException} from 'hono/http-exception';
 import type {Context} from 'hono';
-import type {AgentTokenScope, Decision, InstanceConfig, Principal} from '@book.dev/sdk';
+import type {AgentTokenScope, Decision, InstanceConfig, PageSnapshot, Principal} from '@book.dev/sdk';
 import type {AppEnv} from './appEnv';
 import type {EventGate, ListEvent, LiveEvent, PageEvent, RowsEvent} from './hub';
 import type {PageStore} from './store';
 import {isAgentApiEnabled} from './agentTokens';
+import {agentMayEditDirectly} from './agentWriteGate';
+import {documentOnly} from './pageContent';
 
 type Ctx = Context<AppEnv>;
 
@@ -232,6 +234,24 @@ export function watchAgentStream(
 }
 
 /**
+ * Whether the caller can change this page itself. An agent that may only read, or only suggest
+ * changes, can't. What a page doesn't show is only for those who can: see {@link readableAs}.
+ */
+export async function canEditPage(
+  store: PageStore, principal: Principal, scope: AgentTokenScope | undefined, pageId: string,
+  canWrite: (id: string) => Promise<boolean> = async (id) => (await store.decidePageAccess(principal, id)).decision.canWrite,
+): Promise<boolean> {
+  if (principal.verifiedVia === 'pat' && (scope !== 'write' || !(await agentMayEditDirectly(store, pageId)))) return false;
+  return canWrite(pageId);
+}
+
+/** A page, or a version of one, with what this caller may see of it. */
+export async function readableAs<T extends {data: PageSnapshot}>(content: T, canEdit: () => Promise<boolean>): Promise<T> {
+  const data = documentOnly(content.data);
+  return data === content.data || await canEdit() ? content : {...content, data};
+}
+
+/**
  * Per-subscriber {@link EventGate}s for the live channels (S4). Each filters an
  * outbound event against the connection's principal: list/firehose frames drop
  * unreadable or undiscoverable pages/rows; a per-page/per-db event is dropped when
@@ -241,7 +261,7 @@ export function watchAgentStream(
  * firehose, even tombstones are discovery-gated because their ids disclose an
  * unlisted page's existence (UP-2).
  */
-export function streamGates(store: PageStore, principal: Principal, credentialCheck: () => Promise<boolean> = async () => true): {
+export function streamGates(store: PageStore, principal: Principal, credentialCheck: () => Promise<boolean> = async () => true, scope?: AgentTokenScope): {
   list: EventGate<ListEvent>;
   page: EventGate<PageEvent>;
   live: EventGate<LiveEvent>;
@@ -257,6 +277,7 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
   // frame. Coarse-but-safe: an epoch bump clears the whole cache (never stale-allow).
   const readCache = new Map<string, boolean>();
   const listCache = new Map<string, boolean>();
+  const writeCache = new Map<string, boolean>();
   let cacheGen = store.accessGeneration();
   const pageDecisionCached = async (
     cache: Map<string, boolean>,
@@ -267,6 +288,7 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
     if (gen !== cacheGen) {
       readCache.clear();
       listCache.clear();
+      writeCache.clear();
       cacheGen = gen;
     }
     const hit = cache.get(pageId);
@@ -285,6 +307,12 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
   const canListPageCached = (pageId: string): Promise<boolean> =>
     pageDecisionCached(listCache, pageId, (id) => store.canListPage(principal, id));
 
+  const pageEvent = async <E extends PageEvent & {type: 'page'}>(event: E): Promise<E> => ({
+    ...event,
+    page: await readableAs(event.page, () => canEditPage(store, principal, scope, event.page.id, (pageId) =>
+      pageDecisionCached(writeCache, pageId, async (id) => (await store.decidePageAccess(principal, id)).decision.canWrite))),
+  });
+
   const guard = <E>(gate: EventGate<E>): EventGate<E> => async (event) => {
     if (!(await credentialCheck())) return null;
     const result = await gate(event);
@@ -293,7 +321,7 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
   return {
     list: guard<ListEvent>(async (event) => ({type: 'list', pages: await store.filterReadablePages(principal, event.pages)})),
     page: guard<PageEvent>(async (event) =>
-      event.type === 'deleted' ? event : (await canReadPageCached(event.page.id)) ? event : null),
+      event.type === 'deleted' ? event : (await canReadPageCached(event.page.id)) ? pageEvent(event) : null),
     rowsFor: (databaseId) => guard<RowsEvent>(async (event) =>
       (await store.canReadDatabase(principal, databaseId))
         ? {type: 'rows', rows: await store.filterReadableRows(principal, event.rows)}
@@ -305,7 +333,7 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
       case 'deleted':
         return (await canListPageCached(event.id)) ? event : null;
       case 'page':
-        return (await canListPageCached(event.page.id)) ? event : null;
+        return (await canListPageCached(event.page.id)) ? pageEvent(event) : null;
       case 'rows':
         return (await store.canReadDatabase(principal, event.databaseId))
           ? {type: 'rows', databaseId: event.databaseId, rows: await store.filterReadableRows(principal, event.rows)}

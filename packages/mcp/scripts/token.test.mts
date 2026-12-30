@@ -37,8 +37,8 @@ async function main(): Promise<void> {
   const server = await startServer({dataDir, host: '127.0.0.1', port: 0, localOwnerSecret: TEST_LOCAL_OWNER_SECRET});
   const owner = localOwnerTestClient(server.url);
   await owner.savePage({name: 'Token note', data: {editorjs: {blocks: []}, values: [], names: []}});
-  await owner.setAgentApiEnabled(true);
-  const mint = async (name: string) => owner.createAgentToken({name, scope: 'read', expiresInDays: 1});
+  await owner.setAgentApiEnabled(true, true);
+  const mint = async (name: string, scope: 'read' | 'write' = 'read', remote = false) => owner.createAgentToken({name, scope, expiresInDays: 1, remote});
   const {token} = await mint('connector');
   const {instanceId} = await new HttpDataClient(server.url).getInstanceInfo();
 
@@ -134,6 +134,59 @@ async function main(): Promise<void> {
     check('when nothing answers, a call says OpenBook can\'t be reached', /can't be reached.*Open the app/s.test((await run.listPages()).text));
     await run.client.close();
     check('it is never printed', !run.stderr().includes(token));
+  }
+
+  console.log('\nWeb addresses, which can carry text out');
+  for (const scope of ['read', 'write'] as const) {
+    const run = await connected(() => false, {OPENBOOK_TOKEN: (await mint(`web ${scope}`, scope)).token});
+    const save = () => run.client.callTool({name: 'save_web_page', arguments: {url: 'https://openbook-test.invalid/a-secret'}});
+    const requested = () => run.stderr().includes('requesting https://openbook-test.invalid/a-secret');
+    if (scope === 'write') {
+      mode = (req, res) => (req.url ?? '') === '/api/comments' && json(res, 503, {error: 'The library is busy'});
+      check('nothing is requested while the library can\'t say', (await save()).isError === true && !requested());
+      mode = (req, res) => (req.url ?? '') === '/api/comments' && json(res, 404, {error: 'not found'});
+      const silent = await save();
+      check('nor when it doesn\'t say what the token is for, as an older one', silent.isError === true && !requested() && /Update OpenBook.*a proxy/.test(JSON.stringify(silent.content)));
+      mode = () => false;
+    }
+    const result = await save();
+    check(`a token that may ${scope === 'read' ? 'only read gets nothing requested' : 'write gets the address requested, and it is logged'}`,
+      result.isError === true && requested() === (scope === 'write'));
+    if (scope === 'read') check('and is told why', /needs write access/.test(JSON.stringify(result.content)));
+    await run.client.close();
+  }
+  {
+    const run = await connected(() => false, {OPENBOOK_TOKEN: (await mint('web remote', 'write', true)).token});
+    const result = await run.client.callTool({name: 'save_web_page', arguments: {url: 'https://openbook-test.invalid/a-secret'}});
+    check('a token that also works over the internet gets nothing requested here either', result.isError === true && !run.stderr().includes('requesting '));
+    check('and is told why, and what to do', /over the internet.*create a token without internet access/.test(JSON.stringify(result.content)));
+    check('the rest works for it as before', (await run.listPages()).text.includes('Token note'));
+    await run.client.close();
+  }
+
+  {
+    // This server lets guests write. The front makes it one that doesn't, or that asks for a token.
+    const run = await connected(() => false, {});
+    const save = () => run.client.callTool({name: 'save_web_page', arguments: {url: 'https://openbook-test.invalid/a-secret'}});
+    for (const [status, error] of [[401, 'Create a token'], [403, 'Guests may only read']] as const) {
+      mode = (req, res) => (req.url ?? '') === '/api/comments' && json(res, status, {error});
+      const result = await save();
+      check(`without a token nothing is requested where the server answers ${status}`, result.isError === true && !run.stderr().includes('requesting ') && /needs write access/.test(JSON.stringify(result.content)));
+    }
+    mode = (req, res) => (req.url ?? '') === '/api/comments' && json(res, 404, {error: 'not found'});
+    const unsaid = await save();
+    check('nor where it doesn\'t say that a guest may add pages', unsaid.isError === true && !run.stderr().includes('requesting ') && /Without a token.*Create a token/.test(JSON.stringify(unsaid.content)));
+    mode = (req, res) => (req.url ?? '') === '/api/comments' && !!res.writeHead(307, {Location: `${server.url}/api/comments`}).end();
+    check('nor where another address would answer', (await save()).isError === true && !run.stderr().includes('requesting '));
+    mode = () => false;
+    const result = await save();
+    check('and the address is requested where a guest may write', run.stderr().includes('requesting https://openbook-test.invalid/a-secret') && /is not a public web site/.test(JSON.stringify(result.content)));
+    await run.client.close();
+    // The same library, under an address that isn't this computer's own.
+    const away = await connected(() => false, {OPENBOOK_URL: url.replace('127.0.0.1', '0.0.0.0')});
+    const far = await away.client.callTool({name: 'save_web_page', arguments: {url: 'https://openbook-test.invalid/a-secret'}});
+    check('but not from a library on another computer', far.isError === true && !away.stderr().includes('requesting ') && !seen.some(({path}) => path === '/api/comments') && /on this computer/.test(JSON.stringify(far.content)));
+    await away.client.close();
   }
 
   console.log('\nRefusals at startup');

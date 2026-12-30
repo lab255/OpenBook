@@ -113,6 +113,8 @@ describe('desktop robustness acceptance (server + mirror)', () => {
 
     // ── 4. External edit is re-imported via the live fs watcher (OB-135) ──
     const current = await a.getPage(target.id);
+    const found = async (query: string): Promise<string[]> => (await a.aiSearch(query)).results.map((hit) => hit.pageId);
+    expect(await found('edited by A')).toContain(target.id);
     const externallyEdited = pageToBookHtml({
       id: target.id,
       name: 'Alpha',
@@ -126,6 +128,8 @@ describe('desktop robustness acceptance (server + mirror)', () => {
       return JSON.stringify(p?.data.editorjs).includes('edited directly on disk') ? p : null;
     }, 6000);
     expect(JSON.stringify(reimported?.data.editorjs)).toContain('edited directly on disk');
+    // Search reads the page again.
+    expect(await until(async () => (await found('directly disk')).includes(target.id))).toBe(true);
 
     // ── 5. Conflict → DB wins, disk version lands as a suffixed copy (OB-136) ──
     const bravo = created[1];

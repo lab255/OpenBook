@@ -56,7 +56,7 @@ const decision = (doc: Y.Doc): Y.Map<unknown> => doc.getMap('_olderText');
 const decide = (doc: Y.Doc, what: 'shown' | 'notNeeded', value: unknown): void =>
   doc.transact(() => { decision(doc).set(what, value); }, 'local');
 /** The older text is in the document, or was deleted from it by hand. */
-const isShown = (doc: Y.Doc): boolean => decision(doc).get('shown') === true;
+const isShown = (doc: Y.Doc): boolean => !!decision(doc).get('shown');
 /** Whether somebody had the older text put back, or said that it isn't needed. */
 export const isOlderTextSettled = (doc: Y.Doc): boolean => isShown(doc) || !!decision(doc).get('notNeeded');
 
@@ -140,7 +140,7 @@ function putBack(doc: Y.Doc, blocks: Array<NewBlock & {id: string}>): () => void
   if (isShown(doc)) return () => {}; // someone else was faster
   doc.transact(() => {
     if (present().length === 0) root.insert(0, blocks.map(makeBlock));
-    decide(doc, 'shown', true);
+    decide(doc, 'shown', Date.now());
   }, 'local');
 
   // Two devices that put it back before they heard of each other both have it twice then. Both
@@ -163,7 +163,7 @@ function putBack(doc: Y.Doc, blocks: Array<NewBlock & {id: string}>): () => void
     there = present().length > 0;
     if (!(origin instanceof Y.UndoManager)) {
       if (origin !== 'local') dropCopies();
-    } else if (was !== there && isShown(doc) !== there && (there || origin.undoing)) decide(doc, 'shown', there);
+    } else if (was !== there && isShown(doc) !== there && (there || origin.undoing)) decide(doc, 'shown', there && Date.now());
   });
   return () => doc.transact(() => {
     for (const {index} of present().reverse()) root.delete(index, 1);

@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useImperativeHandle, useRef} from 'react';
-import type {PageSnapshot} from '@book.dev/sdk';
+import type {PageSnapshot, StoredPage} from '@book.dev/sdk';
 import {SmilePlus, Trash2} from 'lucide-react';
 import {useTranslation} from '@/providers';
 import {preloadEmojiGrid} from '@/components/emojiGridLoader';
@@ -27,6 +27,9 @@ export interface PageDocumentProps {
   title?: string;
   /** Called when the title input changes. */
   onTitleChange?: (title: string) => void;
+  /** The changes that aren't saved were given up for this page, the title too. Null: the page
+   *  can't be opened any more and has to close. */
+  onDiscard?: (page: StoredPage | null) => void;
   /** Page icon (emoji). */
   icon?: string;
   /** Called when the icon changes. */

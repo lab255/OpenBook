@@ -50,7 +50,7 @@ it.each(['zip', 'tar.xz'] as const)('enables a fresh installation from %s, prese
   try {
     expect((await local.status()).ready).toBe(false);
     await service.setConfig({provider: 'off', transcription: {provider: 'local'}});
-    await expect.poll(async () => (await service.status()).download, {timeout: 10_000}).toMatchObject({done: true});
+    await expect.poll(async () => (await service.status(null)).download, {timeout: 10_000}).toMatchObject({done: true});
     expect(await local.status()).toMatchObject({ready: true, runtime: {tools: {'whisper-cli': {status: 'provisioned', version: '1'}, ffmpeg: {status: 'provisioned'}}}});
     const binary = (await runtime.binary('whisper-cli'))!;
     expect(await readFile(path.join(path.dirname(binary), 'companion.dll'), 'utf8')).toBe('companion');

@@ -52,7 +52,8 @@ describe('accepting a proposed database', () => {
     const [page] = await named('Tasks');
     expect(page).toMatchObject({parentId});
     const database = await client.getPageDatabase(page.id);
-    expect(database).toMatchObject({name: 'Tasks', schema});
+    // The columns as proposed, in a plain table of its own.
+    expect(database).toMatchObject({name: 'Tasks', schema: {properties: schema.properties, views: [{name: 'Table', type: 'table', filters: [], sorts: []}]}});
 
     // Someone goes on with it, and then the same card is accepted on another device.
     await client.createRow(database!.id, {name: 'First'});
@@ -73,7 +74,7 @@ describe('accepting a proposed database', () => {
   it('leaves nothing behind when it fails, and works when tried again', async () => {
     const before = await trash();
     const suggestion = proposed('Fails first');
-    const broken = {...suggestion, payload: {...suggestion.payload, schema: {...schema, name: '\u0000'}}} as StoredSuggestion; // PostgreSQL refuses this character
+    const broken = {...suggestion, payload: {...suggestion.payload, schema: {...schema, properties: [{...schema.properties[0], name: '\u0000'}]}}} as StoredSuggestion; // PostgreSQL refuses this character
     await expect(applyProposal(client, suggestionToProposal(broken))).rejects.toThrow();
     expect(await named('Fails first')).toHaveLength(0);
     expect(await trash()).toBe(before);

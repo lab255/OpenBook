@@ -108,6 +108,7 @@ import {
 } from '@book.dev/sdk';
 import {randomUUID} from './uuid';
 import type {Db} from './dbCore';
+import {storedId} from './managedPages';
 import type {PageStore} from './store';
 
 /**
@@ -602,6 +603,7 @@ export class LedgerStore {
     grant: {subject: string | null; email: string | null; level: string | null},
     actor?: Principal,
   ): Promise<void> {
+    pageId = storedId(pageId);
     await this.db.begin(async (tx) => {
       await this.appendAuditTx(tx, actor, 'ledger.acl', [pageId], {kind, pageId, ...grant}, null, null);
     });
@@ -619,6 +621,7 @@ export class LedgerStore {
   }
 
   async getAccount(id: string): Promise<LedgerAccount | null> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const rows = await this.db.query<Row>(
       `SELECT ${ROW_COLS} FROM pages WHERE id = $1 AND database_id = $2 AND deleted_at IS NULL`,
@@ -677,6 +680,7 @@ export class LedgerStore {
    * interleaving with it.
    */
   async updateAccount(id: string, patch: LedgerAccountPatch, actor?: Principal): Promise<LedgerAccount> {
+    id = storedId(id);
     const ids = await this.requireIds();
     if (patch.name !== undefined && !isValidLedgerAccountName(patch.name)) {
       throw new LedgerError('invalid-input', 'account name must be non-empty, colon-delimited segments');
@@ -732,6 +736,7 @@ export class LedgerStore {
 
   /** The account's POSTED balance in minor units (drafts excluded), summed exactly. */
   async accountPostedBalance(accountId: string): Promise<number> {
+    accountId = storedId(accountId);
     const ids = await this.requireIds();
     return this.accountPostedBalanceOn(this.db, ids, accountId);
   }
@@ -817,6 +822,7 @@ export class LedgerStore {
   }
 
   async getTransaction(id: string): Promise<LedgerTransaction | null> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const rows = await this.db.query<Row>(
       `SELECT ${ROW_COLS} FROM pages WHERE id = $1 AND database_id = $2 AND deleted_at IS NULL`,
@@ -881,6 +887,7 @@ export class LedgerStore {
    * Posted and void transactions are IMMUTABLE — typed `immutable` rejection.
    */
   async updateDraft(id: string, patch: LedgerDraftPatch, actor?: Principal): Promise<LedgerTransaction> {
+    id = storedId(id);
     const ids = await this.requireIds();
     if (patch.date !== undefined && !isValidLedgerDate(patch.date)) {
       throw new LedgerError('invalid-input', `date must be an ISO YYYY-MM-DD date, got ${JSON.stringify(patch.date)}`);
@@ -944,6 +951,7 @@ export class LedgerStore {
    * transactions reject with `immutable`.
    */
   async deleteDraft(id: string, actor?: Principal): Promise<boolean> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const deleted = await this.db.begin(async (tx) => {
       const {before} = await this.lockDraftTx(tx, ids, id);
@@ -993,6 +1001,7 @@ export class LedgerStore {
    * that the filing is correct.
    */
   async post(id: string, actor?: Principal): Promise<LedgerTransaction> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const posted = await this.db.begin(async (tx) => {
       const {props, before} = await this.lockDraftTx(tx, ids, id, 'post');
@@ -1079,6 +1088,7 @@ export class LedgerStore {
    * exists to prevent. Reopening is a one-call, audited step.
    */
   async reverse(id: string, opts: LedgerReverseOptions = {}, actor?: Principal): Promise<LedgerTransaction> {
+    id = storedId(id);
     const ids = await this.requireIds();
     if (opts.date !== undefined && !isValidLedgerDate(opts.date)) {
       throw new LedgerError('invalid-input', `date must be an ISO YYYY-MM-DD date, got ${JSON.stringify(opts.date)}`);
@@ -1202,6 +1212,7 @@ export class LedgerStore {
   // ── Postings (cleared-state workflow + the LGR-11 reconciliation hook) ───────
 
   async getPosting(id: string): Promise<LedgerPosting | null> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const rows = await this.db.query<Row>(
       `SELECT ${ROW_COLS} FROM pages WHERE id = $1 AND database_id = $2 AND deleted_at IS NULL`,
@@ -1237,6 +1248,7 @@ export class LedgerStore {
     cleared: LedgerClearedState,
     actor?: Principal,
   ): Promise<LedgerPosting> {
+    id = storedId(id);
     const ids = await this.requireIds();
     if (!['pending', 'cleared', 'reconciled'].includes(cleared)) {
       throw new LedgerError('invalid-input', `invalid cleared state: ${JSON.stringify(cleared)}`);
@@ -1304,7 +1316,8 @@ export class LedgerStore {
       [ids.reconciliations],
     );
     let out = rows.map(reconciliationFromRow);
-    if (opts.accountId !== undefined) out = out.filter((r) => r.accountId === opts.accountId);
+    const accountId = opts.accountId === undefined ? undefined : storedId(opts.accountId);
+    if (accountId !== undefined) out = out.filter((r) => r.accountId === accountId);
     if (opts.status !== undefined) out = out.filter((r) => r.status === opts.status);
     // A TOTAL order: statement date, then creation, then id — two statements
     // recorded on the same day must not swap between reads.
@@ -1317,6 +1330,7 @@ export class LedgerStore {
 
   /** One reconciliation with its LIVE arithmetic, or `null` when it is unknown. */
   async getReconciliation(id: string): Promise<LedgerReconciliationSummary | null> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const rows = await this.db.query<Row>(
       `SELECT ${ROW_COLS} FROM pages WHERE id = $1 AND database_id = $2 AND deleted_at IS NULL`,
@@ -1353,6 +1367,7 @@ export class LedgerStore {
         `statementBalanceMinor must be a safe signed integer of minor units, got ${String(input.statementBalanceMinor)}`,
       );
     }
+    input = {...input, accountId: storedId(input.accountId)};
     const id = randomUUID();
     const created = await this.db.begin(async (tx) => {
       const account = await this.lockAccountTx(tx, ids, input.accountId);
@@ -1417,6 +1432,8 @@ export class LedgerStore {
     cleared: 'pending' | 'cleared',
     actor?: Principal,
   ): Promise<LedgerReconciliationSummary> {
+    reconciliationId = storedId(reconciliationId);
+    postingId = storedId(postingId);
     const ids = await this.requireIds();
     if (cleared !== 'pending' && cleared !== 'cleared') {
       throw new LedgerError(
@@ -1492,6 +1509,7 @@ export class LedgerStore {
    * reconciliation that froze them and only its reopen may release them.
    */
   async finishReconciliation(id: string, actor?: Principal): Promise<LedgerReconciliationSummary> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const summary = await this.db.begin(async (tx) => {
       const {reconciliation: before, row} = await this.lockReconciliationTx(tx, ids, id, 'open');
@@ -1566,6 +1584,7 @@ export class LedgerStore {
     patch: LedgerReconciliationPatch,
     actor?: Principal,
   ): Promise<LedgerReconciliationSummary> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const hasDate = patch?.statementDate !== undefined;
     const hasBalance = patch?.statementBalanceMinor !== undefined;
@@ -1634,6 +1653,7 @@ export class LedgerStore {
    * ticks stay exactly as the user left them — ready for the next statement.
    */
   async abandonReconciliation(id: string, actor?: Principal): Promise<LedgerReconciliation> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const abandoned = await this.db.begin(async (tx) => {
       const {reconciliation: before, row} = await this.lockReconciliationTx(tx, ids, id, 'open');
@@ -1664,6 +1684,7 @@ export class LedgerStore {
    * against one account cannot both be the truth.
    */
   async reopenReconciliation(id: string, actor?: Principal): Promise<LedgerReconciliationSummary> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const summary = await this.db.begin(async (tx) => {
       const {reconciliation: before, row} = await this.lockReconciliationTx(tx, ids, id, 'finished');
@@ -1774,6 +1795,9 @@ export class LedgerStore {
     }
     if (input.retainedEarningsAccountId !== undefined && (typeof input.retainedEarningsAccountId !== 'string' || input.retainedEarningsAccountId.trim() === '')) {
       throw new LedgerError('invalid-input', 'retainedEarningsAccountId must be a non-empty account id when given');
+    }
+    if (input.retainedEarningsAccountId !== undefined) {
+      input = {...input, retainedEarningsAccountId: storedId(input.retainedEarningsAccountId)};
     }
     const result = await this.db.begin(async (tx) => {
       // Resolve the equity account the entry closes INTO (unlocked read — the
@@ -1916,6 +1940,7 @@ export class LedgerStore {
    * close happened and was undone. Closing the range again writes a new record.
    */
   async reopenPeriod(id: string, actor?: Principal): Promise<LedgerPeriodReopenResult> {
+    id = storedId(id);
     const ids = await this.requireIds();
     const result = await this.db.begin(async (tx) => {
       // Find the period on an unlocked read first: the closing entry's row lock
@@ -3756,7 +3781,7 @@ function validatePostingInput(p: LedgerPostingInput): ValidatedPosting {
     throw new LedgerError('invalid-input', `invalid initial cleared state: ${JSON.stringify(p.cleared)} (reconciled is not settable here)`);
   }
   assertFreeText(p.memo, 'memo', {nullable: true});
-  return {accountId: p.accountId, amountMinor: p.amountMinor, cleared: p.cleared, memo: normalizeMemo(p.memo)};
+  return {accountId: storedId(p.accountId), amountMinor: p.amountMinor, cleared: p.cleared, memo: normalizeMemo(p.memo)};
 }
 
 /** A posting input after validation — memo already collapsed to `string | null`. */

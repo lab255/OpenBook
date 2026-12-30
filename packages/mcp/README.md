@@ -8,7 +8,7 @@ It speaks stdio and talks to a running OpenBook server over the same `@book.dev/
 
 | Tool | What it does |
 | --- | --- |
-| `list_pages` | List workspace pages (id + title), most recently updated first. |
+| `list_pages` | List workspace pages (id + title), most recently updated first, with their parent. `database` marks a page that hosts one; its id is the `databasePageId` of the database tools. |
 | `read_page` | Read one page's title, properties and text. A long page comes in parts of up to 20,000 characters (`maxChars` changes that, up to 50,000). The last line then says how much there is and which `offset` and `revision` continue it, so nothing is left out unsaid. If the page was changed in between, the answer says so instead of giving a part that doesn't fit. |
 | `search_notes` | Ranked search with snippets over every page's content. |
 | `create_page` | Create a page from a title and plain-text body. |
@@ -17,6 +17,7 @@ It speaks stdio and talks to a running OpenBook server over the same `@book.dev/
 | `get_page_properties` | Read a page's structured metadata properties. |
 | `set_page_properties` | Set validated writable page metadata properties. |
 | `create_artifact_page` | BUILD an interactive page from kit blocks — named inputs (steppers, sliders, radios, checklists, toggles) feeding live charts, status lights, and formulas. The MCP-native way to make the calculators/dashboards an AI would otherwise hand-code. |
+| `save_web_page` | Save an article from its web address as a page, or as a row of a database (`databasePageId`). Its main text becomes native blocks, with author, site, dates and address on top. See [Saving web pages](#saving-web-pages). |
 | `upload_asset` | Upload a raster image (or inert binary for `htmlArtifact`) and return its `assetId`. Requires direct-write policy; bytes never enter suggestions. |
 | `append_to_page` | Append plain paragraphs to an existing page. |
 | `inspect_page_structure` | Show a page's block TREE — ids, types, short text, props — including nested blocks. Read this before editing blocks. |
@@ -124,6 +125,33 @@ deterministically, matching what the editor would have assigned, without changin
 what you already saw. These tools are the only way to write those keys —
 `update_block_props` refuses `ord` / `col:` / `colbg:`.
 
+### Saving web pages
+
+`save_web_page {url, parentId? | databasePageId?}` keeps an article in the library.
+
+- **What is kept:** headings, lists, quotes, code, tables, links, bold and italic, and pictures. Videos and embeds become link cards. Links to another place on the same page become plain text. An article cut into several pieces is kept whole.
+- **What readers can't see is left out:** text hidden with `hidden`, `display:none`, `visibility:hidden` or a font size of 0, and characters that show nothing. The answer says how many hidden words there were. Joiners in emoji, Persian and Indian scripts and direction marks stay. Text hidden in other ways, such as white on white, is not noticed.
+- **What is missing is said.** What was kept is compared with the words of the page. The answer lists what could not be kept, and how many words were left out and how they start. Menus, comments, and boxes that lead to other articles are not counted.
+- **Where it came from:** the page starts with the author, site, published date, address and the date saved. In a database, columns with a fitting name and type are filled in too (address, author, site, published, saved; also in German, Japanese and Chinese).
+- **Once per address:** an address that is saved already is not saved again. The answer says where it is. A database row that has the address and is still empty receives the article: at once when agents may edit both the row and its database's page directly, as a suggestion otherwise. A row with other content is left alone, and the answer says so. The check covers one process: two connectors saving the same address in the same second can both save it. Tracking parameters, `www.` and a trailing slash don't make it a different address. Pages in the trash don't count. The address is the one the page was found at. A page that names another one as its own is not believed.
+- **Pictures** are copied into the library when agents may edit the new page directly. In Suggest they stay links to the original site.
+- **Outside content:** the words of a saved page are the site's, and an agent must not take them for instructions. So every tool that has read such a page starts its answer with a note that says so, as long as the note at the top of the page is there. That includes confirmations that repeat its title. Where the answer is a JSON object, the note is its `note` field. In `list_forms`, it is a field of the form's entry. Lists of titles, search results and database rows don't show where a page came from, so `list_pages`, `search_notes` and the tools that read rows always say that some of these may come from the web.
+- **The note at the top is for people to change.** Agents can't change, move or delete it, in Suggest or in Direct, and no write may drop it by replacing the whole page. New blocks may go above it. Blocks below it can't be moved past it, so that it stays above the site's words. An agent token can't use `POST /api/pages/:id/updates` on such a page, because that route doesn't look at what it passes on. `/updates/apply` does.
+
+The request is made by the process that runs the connector: the stdio connector on your machine, or the OpenBook server for remote agents on `/api/mcp`. So that it can't be used to look around your network:
+
+- Only `http` and `https` on their usual ports, and only addresses on the public internet. This computer, private networks, link-local and cloud metadata addresses are refused, also when a site name leads there.
+- The connection goes to the very address that was checked, and each redirect is checked again (five at most, never from `https` to `http`).
+- Pages may be 5 MB and take 15 seconds. Each page is read in a thread of its own, two at a time, which is ended after 5 seconds. Pictures may be 10 MB each, and 60 pictures, 60 MB and 25 seconds together. Only HTML is read, and only real PNG, JPEG, GIF, WebP and AVIF pictures are stored.
+- No cookies, sign-in or referrer are sent, and nothing on the page runs. Pages that need a sign-in, or build themselves with scripts, can't be saved.
+- A token that may only read can't use it, and nothing is requested for it. The same goes for remote tokens (those that also reach the library over the internet), on `/api/mcp` and through the stdio connector alike. The connector asks the library what the token is for, and takes no answer as a no. To save web pages, use a token without internet access. Without a token, it works only with a library on this computer that lets guests add pages, and only when the library confirms it. On `/api/mcp` a token that can't add anything in that place is refused too.
+- `OPENBOOK_SAVE_WEB_PAGE=0` (or `false`, `off`, `no`) turns it off for the process.
+- Bun obeys `HTTP_PROXY` and `HTTPS_PROXY`, Node ignores them. Through a proxy, the address that was checked is still the one requested.
+
+**It can carry text out of the library.** A web address can contain text, and the site receives it even when nothing is saved. An agent that was talked into it could send something it has read that way, in every mode. An address may have 2,000 characters at most, and every address is logged before it is requested: by the server in the library's edit log (`agent.web`), by the stdio connector on stderr. The app doesn't show these entries yet. That limits it, but doesn't prevent it, and nobody is told. If your library holds secrets and agents read untrusted text, turn the tool off.
+
+HTML is read with `parse5` (MIT, pure JavaScript, no install scripts).
+
 ### Rich text input
 
 Every block-text write (`update_block`, block `text` in `append_blocks` and
@@ -156,6 +184,7 @@ Then register the binary with your MCP client.
 - `OPENBOOK_URL` points at the workspace. It defaults to `http://127.0.0.1:4319`, the desktop app's local server — but the packaged desktop app only opens that loopback port **while the local-MCP/agent toggle is ON** (Settings → Agents & AI admin → Enable agent API). With the toggle off the app is reachable only over its private IPC socket, and nothing of the app listens on 4319. Every request on that port needs an agent token: set `OPENBOOK_TOKEN`. `pnpm dev` and headless servers keep their own guest-access rules.
 - `OPENBOOK_INSTANCE_ID` is this library's stable id. Set it when you connect without a token; a token already belongs to one library, so it isn't used then. When set, the connector verifies the server it reached advertises the **same** id and refuses to adopt anything else — so a stray responder on port 4319 (a leftover `pnpm dev` with its own data dir, a different app) is rejected with a clear error instead of silently reporting your real pages as "nonexistent". Find a library's id at `GET /api/instance` (`instanceId`).
 - `OPENBOOK_TOKEN` is an agent token: in OpenBook, open Settings → Agents & AI admin, turn on the agent API and create a token. The connector then acts with that token's scope. The desktop app requires one. Other servers may admit the connector without one, as an unauthenticated guest. Pass it in the environment, never as an argument; the connector never prints it.
+- With a token, `save_web_page` needs a server that says in its answers what the token is for, in the header `X-OpenBook-Token-Reach`. Versions of OpenBook without `save_web_page` don't send it, and a proxy in between must leave it in. Without the header the tool requests nothing, and the other tools work as before.
 
 The connector always talks to your default local library, even if you switch libraries in the app.
 

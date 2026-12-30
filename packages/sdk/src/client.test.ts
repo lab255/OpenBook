@@ -783,6 +783,14 @@ describe('stored-page delta support', () => {
     expect(fetchImpl.mock.calls[0][0]).toBe('/health');
   });
 
+  it('doesn’t send a stored update as somebody else who signed in meanwhile', async () => {
+    let jws = 'first';
+    const fetchImpl = vi.fn(async () => { jws = 'second'; return new Response('ok', {headers: {'X-OpenBook-Stored-Updates': '1'}}); });
+    const client = new HttpDataClient('', undefined, {fetchImpl, getIdentity: () => ({jws})});
+    expect(await client.applyPageUpdate('p', 'AA==', 1)).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it.each([403, 404, 500])('propagates HTTP %s after support is advertised', async (status) => {
     const fetchImpl = vi.fn(async (url: string) => url.endsWith('/health')
       ? new Response('ok', {headers: {'X-OpenBook-Stored-Updates': '1'}})

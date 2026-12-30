@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
-import {API, HttpDataClient, NETWORK_VIEW_CODE, type FetchLike} from '@book.dev/sdk';
+import {AGENT_TOKEN_REACH_HEADER, API, CLIENT_HEADER, HttpDataClient, LOCAL_CREATE_HEADER, NETWORK_VIEW_CODE, type FetchLike} from '@book.dev/sdk';
 import {createOpenBookMcpServer} from './server';
 
 /**
@@ -87,7 +87,7 @@ const reach: FetchLike = async (input, init) => {
     if (init?.signal?.aborted && (init.signal.reason as {name?: unknown} | undefined)?.name !== 'TimeoutError') throw err;
     const cause = (err as {cause?: {message?: unknown}}).cause?.message;
     if (init?.redirect === 'error' && typeof cause === 'string' && cause.includes('redirect')) {
-      throw new ConnectorError(`the server at ${url} redirects to another address. The token was not sent there. Check OPENBOOK_URL.`);
+      throw new ConnectorError(`the server at ${url} redirects to another address. ${token ? 'The token was not sent there. ' : ''}Check OPENBOOK_URL.`);
     }
     throw new ConnectorError(
       `OpenBook can't be reached at ${url}. Open the app. If it is open, check that the agent API is on ` +
@@ -179,12 +179,37 @@ function tokenFetch(secret: string): FetchLike {
   };
 }
 
+const NEEDS_TOKEN = 'Without a token, web pages can only be saved to a library on this computer that lets guests add pages, and it did not confirm that. Nothing was requested. '
+  + 'Create a token without internet access in OpenBook (Settings → Agents & AI admin) and set it as OPENBOOK_TOKEN.';
+
+/**
+ * The address of a web page can carry text to the site, so nothing may be requested for an
+ * agent that can only read, or for one that reaches the library over the internet. The
+ * library is asked with a write that no route takes: refused where writing isn't allowed,
+ * and otherwise not found. It says that it comes from OpenBook, as every write must that has
+ * no token. A header of the answer says what the token is for. Without a token, another
+ * one says that this caller may create pages and didn't come over the internet, and the
+ * library must be on this computer. Anything else counts as no.
+ */
+async function refuseWebPage(send: FetchLike): Promise<string | null> {
+  if (!token && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(baseUrl).hostname)) return NEEDS_TOKEN;
+  const {status, headers} = await send(`${baseUrl}/api/comments`, {method: 'POST', headers: {[CLIENT_HEADER]: '1'}, redirect: 'error'});
+  if (status !== 404) return 'Saving a web page needs write access, and the library did not confirm it. Nothing was requested.';
+  if (!token) return headers.get(LOCAL_CREATE_HEADER) === '1' ? null : NEEDS_TOKEN;
+  const madeFor = headers.get(AGENT_TOKEN_REACH_HEADER);
+  if (madeFor === 'local') return null;
+  return madeFor === 'remote'
+    ? 'Saving web pages is off for tokens that also work over the internet, and this is one. Nothing was requested. To save web pages, create a token without internet access in OpenBook (Settings → Agents & AI admin) and set it as OPENBOOK_TOKEN.'
+    : 'Saving a web page needs a token without internet access, and the library did not say whether this one has it. Nothing was requested. Update OpenBook. If it is up to date, something between here and the library, such as a proxy, removes the header ' + AGENT_TOKEN_REACH_HEADER + ' from its answers: connect to the library directly.';
+}
+
 async function main(): Promise<void> {
   if (token && !/^obat_[\w-]+$/.test(token)) {
     console.error('openbook-mcp: OPENBOOK_TOKEN is not an OpenBook agent token (they start with "obat_").');
     process.exit(1);
   }
-  const client = new HttpDataClient(url, undefined, {fetchImpl: token ? tokenFetch(token) : reach});
+  const send = token ? tokenFetch(token) : reach;
+  const client = new HttpDataClient(url, undefined, {fetchImpl: send});
   // Verify we reached the RIGHT server (reachability + identity) before adopting it.
   try {
     await (token ? confirmServer(token) : confirmInstanceId());
@@ -199,7 +224,7 @@ async function main(): Promise<void> {
         'Settings → Agents (and override per page). Remove this variable.',
     );
   }
-  const server = createOpenBookMcpServer(client);
+  const server = createOpenBookMcpServer(client, {refuseWebPage: () => refuseWebPage(send)});
   await server.connect(new StdioServerTransport());
   console.error(
     `openbook-mcp: serving library at ${url} over stdio ` +

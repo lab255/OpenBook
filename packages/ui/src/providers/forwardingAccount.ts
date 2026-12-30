@@ -1,4 +1,4 @@
-import {API, CLIENT_HEADER, getIdentityCredential, type FetchLike, type InstanceConfig, type InstanceInfo} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, type FetchLike, type InstanceConfig, type InstanceInfo} from '@book.dev/sdk';
 import type {ConnectedAccount} from './AccountProvider';
 
 /**
@@ -71,11 +71,12 @@ export function findSharer(accounts: ConnectedAccount[]): ConnectedAccount | nul
     ?? null;
 }
 
-/** The library on this device, asked as whoever is in use. The window can show one from
- *  another server, and that one has nothing to do with this device's web address. */
-export function libraryHere(localFetch: FetchLike = (input, init) => fetch(input, init)) {
+/** The library on this device, asked as whoever is in use: `identity` is theirs for this
+ *  library. The window can show one from another server, and that one has nothing to do
+ *  with this device's web address. */
+export function libraryHere(identity: () => Promise<string | null>, localFetch: FetchLike = (input, init) => fetch(input, init)) {
   const ask = async <T,>(init?: {method: string; body: string}): Promise<T> => {
-    const {jws} = getIdentityCredential();
+    const jws = await identity();
     const res = await localFetch(API.instance, {
       ...init,
       headers: {'content-type': 'application/json', [CLIENT_HEADER]: '1', ...(jws ? {'X-OpenBook-Identity': jws} : {})},

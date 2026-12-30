@@ -15,6 +15,9 @@ import {
   AGENT_EDITS_POLICIES,
   ASSET_MIMES,
   CLIENT_HEADER,
+  AGENT_TOKEN_REACH_HEADER,
+  LOCAL_CREATE_HEADER,
+  WEB_SOURCE_LOCKED,
   FORWARDED_HEADER,
   FORM_SUBMISSION_PROPERTY_ID,
   FORM_UPLOAD_MAX_FILE_BYTES,
@@ -56,6 +59,7 @@ import {
   type PageVisibilityUpdate,
   type Principal,
   type RowInput,
+  type StoredSuggestion,
   type SuggestionInput,
   type SuggestionStatus,
   type SuggestionUpdate,
@@ -79,6 +83,8 @@ import {
   type LedgerReverseOptions,
   type LedgerTransactionState,
   guestPrincipal,
+  canonicalId,
+  suggestedRow,
   localPrincipal,
 } from '@book.dev/sdk';
 import {
@@ -103,7 +109,7 @@ import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
 import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
 import {accessSummary} from './accessSummary';
-import {isAuthenticatedPrincipal, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
+import {canEditPage, isAuthenticatedPrincipal, readableAs, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
   AGENT_PROOF_PATH,
@@ -761,6 +767,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // live). Skipped when nobody is watching to avoid a needless row query on
   // every row-page content save.
   const broadcastRows = async (databaseId: string): Promise<void> => {
+    ai?.invalidateIndex(); // rows are pages too
     if (!hub.hasRowsListeners(databaseId)) return;
     hub.publishRows(databaseId, await store.listRows(databaseId));
   };
@@ -1040,6 +1047,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       }
       principal = agentPrincipal(row);
       c.set('agentToken', {id: row.id, scope: row.scope, remote: row.remoteOk});
+      c.header(AGENT_TOKEN_REACH_HEADER, row.remoteOk ? 'remote' : 'local');
       void store.touchAgentTokenUsed(row.id).catch(() => {});
     } else {
       const resolved = await resolvePrincipal(c, opts.identity);
@@ -1263,6 +1271,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       message: `Direct edits are disabled for this page; submit a suggestion via POST /api/pages/${pageId}/suggestions`,
     });
   };
+  const callerCanEdit = (c: Context<AppEnv>, pageId: string): Promise<boolean> =>
+    canEditPage(store, c.get('principal'), c.get('agentToken')?.scope, pageId);
 
   // Optional local-AI subsystem (status/search/generate). Mounted only when
   // the host passed a service; document APIs never depend on it.
@@ -1469,7 +1479,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.get(`${API.pages}/:id`, async (c) => {
     const page = await store.getPageFor(c.get('principal'), c.req.param('id'));
-    return page ? c.json(page) : c.json({error: 'page not found'}, 404);
+    return page ? c.json(await readableAs(page, () => callerCanEdit(c, page.id))) : c.json({error: 'page not found'}, 404);
   });
 
   app.put(`${API.pages}/:id`, async (c) => {
@@ -1794,6 +1804,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       if (body.update.length > RELAY_UPDATE_MAX_BYTES) {
         return c.json({error: 'update too large'}, 413);
       }
+      // What passes here isn't looked at, so an agent can't use it on a page saved from the
+      // web: the block that says so is for people to change. `/updates/apply` checks that.
+      if (c.get('agentToken') && await store.hasWebSource(id)) return c.json({error: `${WEB_SOURCE_LOCKED} Send this change to ${API.pages}/${id}/updates/apply.`}, 403);
       const clientId = typeof body.clientId === 'number' ? body.clientId : 0;
       const updateBytes = Buffer.from(body.update, 'base64');
       hub.publishPageUpdate(id, body.update, clientId); // live fan-out to connected peers
@@ -1983,10 +1996,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // hidden), and one who can read but not write can't restore (403). The store's
   // `page_id`-scoped queries also mean a version id from another page never resolves
   // here — no cross-page leak even for a caller who could read both pages.
-  // A version kept for text that the page doesn't show is only for those who can edit the
-  // page, in the list and by id.
-  const canEditPage = async (c: Context<AppEnv>, id: string): Promise<boolean> =>
-    c.get('agentToken')?.scope !== 'read' && (await store.decidePageAccess(c.get('principal'), id)).decision.canWrite;
+  // Text that the page didn't show at the time is only for those who can edit the page. The
+  // versions kept for it are left out for others, and any other comes without it.
 
   // List a page's captured versions (metadata only — no snapshot payload), newest
   // first. `?limit=` caps the page (store clamps 1..1000; default 100). Read-gated.
@@ -1995,7 +2006,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'read', id);
     const limitRaw = c.req.query('limit');
     const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : undefined;
-    return c.json(await store.listPageVersions(id, limit, await canEditPage(c, id)));
+    return c.json(await store.listPageVersions(id, limit, await callerCanEdit(c, id)));
   });
 
   // Read one captured version WITH its snapshot payload (the state to roll back to).
@@ -2005,8 +2016,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/versions/:vid`, async (c) => {
     const id = c.req.param('id');
     await requireAccess(c, store, 'read', id);
-    const version = await store.getPageVersion(id, c.req.param('vid'), await canEditPage(c, id));
-    return version ? c.json(version) : c.json({error: 'version not found'}, 404);
+    const canEdit = await callerCanEdit(c, id);
+    const version = await store.getPageVersion(id, c.req.param('vid'), canEdit);
+    return version ? c.json(await readableAs(version, async () => canEdit)) : c.json({error: 'version not found'}, 404);
   });
 
   // Roll the page back to a captured version. Write-gated on the page. Non-destructive
@@ -2627,7 +2639,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/edits`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
     const limit = Number(c.req.query('limit') ?? 100);
-    return c.json(await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100));
+    const edits = await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100);
+    if (await callerCanEdit(c, c.req.param('id'))) return c.json(edits);
+    // Others see who changed the page and when. The details say more than the page does: who it
+    // is shared with, its earlier names, a file or version that they can't open.
+    return c.json(edits.map((edit) => ({...edit, summary: ''})));
   });
 
   // ── Scheduled backups (OB-166) ───────────────────────────────────────────────
@@ -3304,6 +3320,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       const section = await c.req.json<LedgerExportSection>();
       const before = await store.ledgerIds();
       const result = await store.ledger.restoreExportSection(section, c.get('principal'));
+      ai?.invalidateIndex(); // entries are pages too
       if (!before) await broadcastList();
       logEdit(c, null, 'ledger.restore', `${result.restored.transactions} entries, ${result.restored.accounts} accounts`);
       return c.json(result);
@@ -3596,10 +3613,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // client concern (the editor bridge replays its payload as one CRDT
   // transaction) — the server just records the accepted/rejected status.
 
+  /** The page whose readers see a suggestion, and so may see in its history that there is one. */
+  const reviewedPage = (suggestion: StoredSuggestion): string => {
+    const row = suggestedRow(suggestion.payload);
+    return row && row !== 'unknown' ? row.id : suggestion.pageId;
+  };
+
   app.get(`${API.pages}/:id/suggestions`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
     const status = c.req.query('status') as SuggestionStatus | undefined;
-    return c.json(await store.listSuggestions(c.req.param('id'), status));
+    return c.json(await store.listSuggestionsFor(c.get('principal'), c.req.param('id'), status));
   });
 
   app.post(`${API.pages}/:id/suggestions`, async (c) => {
@@ -3608,7 +3631,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'read', c.req.param('id'));
     const input = await c.req.json<SuggestionInput>();
     const suggestion = await store.createSuggestion({...input, pageId: c.req.param('id')}, c.get('principal'));
-    logEdit(c, c.req.param('id'), 'suggestion.create', input.authorName ?? '');
+    logEdit(c, reviewedPage(suggestion), 'suggestion.create', suggestion.authorName);
     return c.json(suggestion, 201);
   });
 
@@ -3618,7 +3641,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // drive an accept/reject (OB-190 follow-up, [MED-HIGH]). A missing suggestion
     // and an unreadable parent both 404 (no existence oracle).
     const existing = await store.getSuggestion(c.req.param('id'));
-    if (!existing) return c.json({error: 'suggestion not found'}, 404);
+    if (!existing || !(await store.canSeeSuggestion(c.get('principal'), existing))) return c.json({error: 'suggestion not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const patch = await c.req.json<SuggestionUpdate>();
@@ -3629,7 +3652,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.delete('/api/suggestions/:id', async (c) => {
     const existing = await store.getSuggestion(c.req.param('id'));
-    if (!existing) return c.json({error: 'suggestion not found'}, 404);
+    if (!existing || !(await store.canSeeSuggestion(c.get('principal'), existing))) return c.json({error: 'suggestion not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const deleted = await store.deleteSuggestion(c.req.param('id'));
@@ -3637,17 +3660,32 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return c.body(null, 204);
   });
 
+  // A connector asks with this write, which no route takes, what its caller may do before it
+  // requests a web page (`refuseWebPage` in packages/mcp/src/bin.ts). The answer to a token
+  // says what the token is for. This is the answer to a caller without one.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path === '/api/comments' && c.req.method === 'POST' && !c.get('agentToken') && !c.req.header(FORWARDED_HEADER) && !agentRequireRemoteFlagOn()
+      && (await store.decideCreateAccess(c.get('principal'))).canWrite) c.header(LOCAL_CREATE_HEADER, '1');
+    return next();
+  });
+
   app.get(`${API.pages}/:id/comments`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
-    return c.json(await store.listComments(c.req.param('id')));
+    return c.json(await store.listCommentsFor(c.get('principal'), c.req.param('id')));
   });
 
   app.post(`${API.pages}/:id/comments`, async (c) => {
     // Commenting inherits the host page's READ decision (a reader may comment).
     await requireAccess(c, store, 'read', c.req.param('id'));
     const input = await c.req.json<CommentInput>();
-    const comment = await store.createComment({...input, pageId: c.req.param('id')}, c.get('principal'));
-    logEdit(c, c.req.param('id'), 'comment.create', input.authorName ?? '');
+    const pageId = c.req.param('id');
+    if (input.suggestionId && !(typeof input.suggestionId === 'string' && canonicalId(input.suggestionId))) return c.json({error: 'suggestionId must be an id'}, 400);
+    const suggestion = input.suggestionId ? await store.getSuggestion(input.suggestionId) : null;
+    if (input.suggestionId && (suggestion?.pageId !== pageId || !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) {
+      return c.json({error: 'suggestion not found'}, 404);
+    }
+    const comment = await store.createComment({...input, pageId}, c.get('principal'));
+    logEdit(c, suggestion ? reviewedPage(suggestion) : pageId, 'comment.create', comment.authorName);
     return c.json(comment, 201);
   });
 
@@ -3655,7 +3693,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // Gate deletion on WRITE of the parent page (OB-190 follow-up, [MED]). A
     // missing comment and an unreadable parent both 404 (no existence oracle).
     const existing = await store.getComment(c.req.param('id'));
-    if (!existing) return c.json({error: 'comment not found'}, 404);
+    const suggestion = existing?.suggestionId ? await store.getSuggestion(existing.suggestionId) : null;
+    if (!existing || (suggestion && !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) return c.json({error: 'comment not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const deleted = await store.deleteComment(c.req.param('id'));
@@ -3676,7 +3715,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
       // Initial snapshot uses the same envelope as live events so the client
       // parses every message uniformly.
@@ -3707,7 +3746,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
       const pages = await store.listPagesFor(principal);
       if (!(await credentials.check())) return;
@@ -3739,9 +3778,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
-      const initial = await store.getPageFor(principal, id);
+      const stored = await store.getPageFor(principal, id);
+      const initial = stored && await readableAs(stored, () => callerCanEdit(c, id));
       if (!(await credentials.check())) return;
       if (initial) await stream.writeSSE({event: 'page', data: JSON.stringify(initial)});
       if (stream.aborted) return;
@@ -3775,7 +3815,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
       const rows = await store.listRowsFor(principal, id);
       if (!(await credentials.check())) return;
@@ -3817,7 +3857,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       return c.json(err.details, 409);
     }
     if (err instanceof PageRevisionConflictError) {
-      const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      const stored = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      const page = stored && await readableAs(stored, () => callerCanEdit(c, stored.id));
       return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);
     }
     if (err instanceof TrashOperationBlockedError) {

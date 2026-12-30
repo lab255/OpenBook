@@ -1,20 +1,25 @@
-import type {TKey} from '@/i18n';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {Bot, Check, ChevronDown, ChevronRight, Copy, User, X} from 'lucide-react';
 import type {CommentInput, StoredComment, StoredSuggestion} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
+import {TOUCH_HEIGHT} from '@/components/ui/button-app-classes';
 import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger} from '@/components/ui/context-menu';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {copyText} from '@/lib/pageActions';
+import {shownName} from '@/lib/shownName';
+import {suggestionLabel} from '@/lib/suggestionPreview';
 import {useTranslation} from '@/providers';
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 import {CommentThread} from './CommentThread';
+import {SuggestionChange, SuggestionWords} from './SuggestionChange';
+import {useSuggestionPreview} from './useSuggestionPreview';
 
 /**
- * One suggestion in the Review pane: a before→after diff, accept / reject
- * controls, and its threaded rich-text discussion. Accepting applies the change
+ * One suggestion in the Review pane: what accepting it would change, accept / reject
+ * controls, and its threaded rich-text discussion. The change is told by the app, from the
+ * page as it is now, never in the words that came with it. Accepting applies the change
  * to the document (via the editor bridge, in one CRDT transaction) and resolves
  * the suggestion's status; rejecting just resolves it. Both flow up to the host.
  */
@@ -30,18 +35,6 @@ export interface SuggestionCardProps {
   onPostComment: (input: CommentInput) => Promise<void> | void;
   onDeleteComment: (id: string) => Promise<void> | void;
 }
-
-const KIND_LABEL: Record<StoredSuggestion['kind'], TKey> = {
-  'replace-text': 'review.replace',
-  'set-cell': 'review.set',
-  insert: 'review.insert',
-  move: 'review.move',
-  delete: 'common.delete',
-  'set-theme': 'review.theme',
-  'table-op': 'review.table',
-  'database-op': 'review.database',
-  'page-op': 'review.page',
-};
 
 export function SuggestionCard({
   suggestion: s,
@@ -59,16 +52,32 @@ export function SuggestionCard({
   const [showThread, setShowThread] = useState(comments.length > 0);
   const open = s.status === 'open';
   const Chevron = showThread ? ChevronDown : ChevronRight;
-  // Prefer the proposed text; a deletion has no `after`, so copy the quoted
-  // original instead. Structural suggestions fall back to their summary.
-  // What this one does is never told in words that came with it: accepting it lets others see the page.
-  const showsRow = s.payload.applyKind === 'show_row' ? t('review.showRow') : null;
-  const copyableText = showsRow || s.after || s.before || (typeof s.payload.summary === 'string' ? s.payload.summary : '');
+  const card = useRef<HTMLDivElement>(null);
+  const {preview, retry, stillSo} = useSuggestionPreview(s, card);
+  // While it is open, the card has a whole sentence for this.
+  const label = open ? null : suggestionLabel(s);
+  const [checking, setChecking] = useState(false);
+  const [changed, setChanged] = useState(false);
+  // Nobody accepts what the card can't say yet, and there is no accepting what can't be done.
+  const acceptable = preview.state === 'ready' && !checking;
+  // Accepting does what the card says, or nothing.
+  const accept = async (): Promise<void> => {
+    setChecking(true);
+    setChanged(false);
+    try {
+      if (await stillSo()) await onAccept(s);
+      else setChanged(true);
+    } finally { setChecking(false); }
+  };
+  const pointless = preview.state === 'elsewhere' || preview.state === 'nothing';
+  const copyableText = !open ? s.after || s.before
+    : preview.state === 'ready' ? preview.lines.filter(({sign}) => sign === '+').map(({text}) => text).join('\n') || preview.lines.map(({text}) => text).join('\n') || preview.what : '';
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
+          ref={card}
           data-suggestion={s.id}
           data-suggestion-status={s.status}
           className={cn(
@@ -83,10 +92,10 @@ export function SuggestionCard({
             ) : (
               <User className="size-3.5 text-muted-foreground" aria-hidden />
             )}
-            <span className="text-xs font-medium">{s.authorName}</span>
-            <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {t(showsRow ? 'review.page' : KIND_LABEL[s.kind])}
-            </span>
+            <span className="min-w-0 break-words text-xs font-medium">{shownName(s.authorName)}</span>
+            {label && (
+              <span className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{t(label)}</span>
+            )}
             <span className="flex-1" />
             {!open && (
               <span className={cn('text-[11px] font-medium', s.status === 'accepted' ? STATUS_INK_CLASS.ok : 'text-muted-foreground')}>
@@ -95,31 +104,21 @@ export function SuggestionCard({
             )}
           </div>
 
-          {/* before → after diff */}
-          {showsRow ? <p className="text-xs">{showsRow}</p> : (
-            <div className="rounded-md border border-border bg-muted px-2.5 py-1.5 font-mono text-[11px] leading-relaxed">
-              {s.before ? (
-                <p className="break-words text-[var(--data-red-chip-fg)]">- {s.before}</p>
-              ) : (
-                <p className="break-words text-muted-foreground">{t('review.nothing')}</p>
-              )}
-              {s.after ? (
-                <p className="break-words text-[var(--data-green-chip-fg)]">+ {s.after}</p>
-              ) : (
-                <p className="break-words text-muted-foreground">{t('review.removed')}</p>
-              )}
-            </div>
-          )}
+          {open ? <SuggestionChange preview={preview} onRetry={retry} /> : <SuggestionWords suggestion={s} />}
+
+          {open && changed && !pointless && <p role="status" className="text-xs font-medium">{t('review.changedSince')}</p>}
 
           {open && !viewOnly && (
             <div className="flex items-center gap-2">
-              <Button size="sm" data-suggestion-accept disabled={busy} onClick={() => void onAccept(s)}>
-                <Check className="size-3.5" />
-                {t('review.accept')}
-              </Button>
-              <Button size="sm" variant="outline" data-suggestion-reject disabled={busy} onClick={() => void onReject(s)}>
+              {!pointless && (
+                <Button size="sm" className={TOUCH_HEIGHT} data-suggestion-accept disabled={busy || !acceptable} onClick={() => void accept()}>
+                  <Check className="size-3.5" />
+                  {t('review.accept')}
+                </Button>
+              )}
+              <Button size="sm" variant="outline" className={TOUCH_HEIGHT} data-suggestion-reject disabled={busy} onClick={() => void onReject(s)}>
                 <X className="size-3.5" />
-                {t('review.reject')}
+                {t(preview.state === 'nothing' ? 'review.dismiss' : 'review.reject')}
               </Button>
             </div>
           )}
@@ -149,17 +148,19 @@ export function SuggestionCard({
       <ContextMenuContent className={MENU_WIDTH_MD}>
         {open && (
           <>
-            <ContextMenuItem disabled={busy} onSelect={() => void onAccept(s)}>
-              <Check className="mr-2 h-4 w-4" />
-              {t('menu.acceptSuggestion')}
-            </ContextMenuItem>
+            {!pointless && (
+              <ContextMenuItem disabled={busy || !acceptable} onSelect={() => void accept()}>
+                <Check className="mr-2 h-4 w-4" />
+                {t('menu.acceptSuggestion')}
+              </ContextMenuItem>
+            )}
             <ContextMenuItem
               className={MENU_DESTRUCTIVE_CLASS}
               disabled={busy}
               onSelect={() => void onReject(s)}
             >
               <X className="mr-2 h-4 w-4" />
-              {t('menu.rejectSuggestion')}
+              {t(preview.state === 'nothing' ? 'review.dismissSuggestion' : 'menu.rejectSuggestion')}
             </ContextMenuItem>
             <ContextMenuSeparator />
           </>

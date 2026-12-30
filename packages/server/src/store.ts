@@ -1,6 +1,6 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, olderTextDecided, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, documentOnly, hidesOlderText, losesOlderText, olderTextDecided, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
-import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
+import {API, type BlockChange, type DatabaseConflict, PageRevisionConflictError, webSourceNote, webSourceRefusal, webSourceSaveRefusal} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
@@ -64,14 +64,16 @@ import type {
 import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
+import {canonicalId, suggestedRow, suggestionFit} from '@book.dev/sdk';
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
-import type {IndexablePage} from './ai/search';
+import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import type {AgentTokenRow} from './agentTokens';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
+import {ManagedPages} from './managedPages';
 import {verifyLedger, type LedgerVerifyReport} from './ledgerVerify';
 
 /**
@@ -394,6 +396,7 @@ interface PageStoreSharedState {
   accessGeneration: number;
   agentTokenRevocations: Set<(id: string) => void>;
   ledgerIdsCache: LedgerIds | undefined;
+  ledgerPagesCache: {ids: LedgerIds; pages: ManagedPages} | undefined;
 }
 
 // Timestamps come back as Date (postgres) or ISO string (pglite); normalize.
@@ -410,6 +413,11 @@ const parseJson = <T>(value: T | string | null | undefined, fallback: T): T => {
   return typeof value === 'string' ? (JSON.parse(value) as T) : value;
 };
 
+/** A link in text that the page doesn't show isn't one of its links. */
+const shownMentionIds = (value: PageSnapshot | string | null | undefined): string[] => {
+  const data = parseSnapshot(value), ids = extractMentionIds(data);
+  return ids.length > 0 && hidesOlderText(data) ? [] : ids;
+};
 const parseSnapshot = (value: PageSnapshot | string | null | undefined): PageSnapshot =>
   parseJson<PageSnapshot>(value, EMPTY_SNAPSHOT);
 
@@ -487,7 +495,10 @@ const databaseFromRow = (row: DatabaseRowRecord) => ({
 });
 
 const rowFromPage = (row: PageRow): DatabaseRow => {
-  const data = parseSnapshot(row.data);
+  const stored = parseSnapshot(row.data);
+  // Columns and all that is calculated from them show what the row's page shows. A page that was
+  // just converted keeps its results under the old ids until its next save.
+  const data = stored.names.length > 0 && hidesOlderText(stored) ? documentOnly(stored) : stored;
   return {
     id: row.id,
     name: row.name,
@@ -1063,6 +1074,7 @@ export class PageStore {
       accessGeneration: 0,
       agentTokenRevocations: new Set(),
       ledgerIdsCache: undefined,
+      ledgerPagesCache: undefined,
     },
     private readonly agentRetryOwned = false,
     private readonly requireJsonRevision = false,
@@ -1254,32 +1266,37 @@ export class PageStore {
     return verifyLedger(this.db);
   }
 
+  /** The ledger's databases and pages, or `null` when it has never been seeded.
+   *  What every ledger rule below asks: none of them compares an id itself. */
+  private async ledgerPages(): Promise<ManagedPages | null> {
+    const ids = await this.ledgerIds();
+    if (!ids) return null;
+    if (this.sharedState.ledgerPagesCache?.ids !== ids) {
+      this.sharedState.ledgerPagesCache = {ids, pages: ManagedPages.ledger(ids)};
+    }
+    return this.sharedState.ledgerPagesCache.pages;
+  }
+
+  /** The AI usage log's database and page, or `null` before its first use. */
+  private async usagePages(): Promise<ManagedPages | null> {
+    const ids = await this.getSetting<{databaseId?: string; hostPageId?: string | null}>(USAGE_DB_SETTING_KEY);
+    return ids?.databaseId ? ManagedPages.usage({databaseId: ids.databaseId, hostPageId: ids.hostPageId}) : null;
+  }
+
   /** True for one of the four server-managed ledger databases. */
   async isLedgerDatabase(databaseId: string): Promise<boolean> {
-    const ids = await this.ledgerIds();
-    if (!ids) return false;
-    return (
-      databaseId === ids.accounts ||
-      databaseId === ids.transactions ||
-      databaseId === ids.postings ||
-      databaseId === ids.reconciliations
-    );
+    return (await this.ledgerPages())?.databases.has(databaseId) ?? false;
   }
 
   /** True for an authoritative server-managed database (AI usage or ledger). */
   async isManagedDatabase(databaseId: string): Promise<boolean> {
-    return (await this.managedDatabaseIds()).has(databaseId);
+    return (await this.managedDatabases())(databaseId);
   }
 
-  /** Every database {@link isManagedDatabase} is true for. */
-  async managedDatabaseIds(): Promise<Set<string>> {
-    const [usage, ledger] = await Promise.all([
-      this.getSetting<{databaseId?: string}>(USAGE_DB_SETTING_KEY), this.ledgerIds(),
-    ]);
-    return new Set([
-      ...(usage?.databaseId ? [usage.databaseId] : []),
-      ...(ledger ? [ledger.accounts, ledger.transactions, ledger.postings, ledger.reconciliations] : []),
-    ]);
+  /** {@link isManagedDatabase} for many databases, reading the settings once. */
+  async managedDatabases(): Promise<(databaseId: string) => boolean> {
+    const managed = await Promise.all([this.usagePages(), this.ledgerPages()]);
+    return (databaseId) => managed.some((pages) => pages?.databases.has(databaseId));
   }
 
   /**
@@ -1289,24 +1306,15 @@ export class PageStore {
    * {@link setPageVisibility}).
    */
   async isLedgerHostPage(pageId: string): Promise<boolean> {
-    const ids = await this.ledgerIds();
-    if (!ids) return false;
-    return (
-      pageId === ids.hostPageId ||
-      pageId === ids.hostPages.accounts ||
-      pageId === ids.hostPages.transactions ||
-      pageId === ids.hostPages.postings ||
-      pageId === ids.hostPages.reconciliations
-    );
+    return (await this.ledgerPages())?.hosts.has(pageId) ?? false;
   }
 
   /** True for the ledger root page, a ledger database's host page, or any row of
    *  a ledger database. Issues its own query — code inside an open transaction
    *  MUST use {@link isLedgerPageOn} with its `tx` instead. */
   async isLedgerPage(pageId: string): Promise<boolean> {
-    const ids = await this.ledgerIds();
-    if (!ids) return false;
-    return this.isLedgerPageOn(this.db, ids, pageId);
+    const ledger = await this.ledgerPages();
+    return ledger !== null && this.isLedgerPageOn(this.db, ledger, pageId);
   }
 
   /**
@@ -1323,23 +1331,8 @@ export class PageStore {
    * any import of a bundle that contained a parented page (i.e. essentially
    * every real backup restore). Inside `begin`, always pass `tx`.
    */
-  private async isLedgerPageOn(q: Db, ids: LedgerIds, pageId: string): Promise<boolean> {
-    if (
-      pageId === ids.hostPageId ||
-      pageId === ids.hostPages.accounts ||
-      pageId === ids.hostPages.transactions ||
-      pageId === ids.hostPages.postings ||
-      pageId === ids.hostPages.reconciliations
-    ) {
-      return true;
-    }
-    const rows = await q.query<{database_id: string | null}>(
-      'SELECT database_id FROM pages WHERE id = $1',
-      [pageId],
-    );
-    const dbId = rows[0]?.database_id;
-    if (!dbId) return false;
-    return dbId === ids.accounts || dbId === ids.transactions || dbId === ids.postings || dbId === ids.reconciliations;
+  private isLedgerPageOn(q: Db, ledger: ManagedPages, pageId: string): Promise<boolean> {
+    return ledger.hasPage(q, pageId);
   }
 
   /** Store-level ledger write-gate for the generic DATABASE mutation surface. */
@@ -1456,7 +1449,7 @@ export class PageStore {
    * lexical content search works with no server.
    */
   async indexablePages(): Promise<IndexablePage[]> {
-    return this.db.query<IndexablePage>('SELECT id, name, data FROM pages WHERE deleted_at IS NULL');
+    return this.db.query<IndexablePage>(INDEXABLE_PAGES_SQL);
   }
 
   // ── Whole-space backup ───────────────────────────────────────────────────────
@@ -1747,11 +1740,11 @@ export class PageStore {
     // `settings` BEFORE the transaction (the ids are recorded once on first AI use
     // and stable thereafter — absent, so a no-op strip, until then); reading inside
     // would re-enter the PGlite mutex the tx already holds.
-    const managedUsage = await this.getSetting<{databaseId: string; hostPageId: string | null}>(USAGE_DB_SETTING_KEY);
+    const usage = await this.usagePages();
     // LGR-3: the same restore-tamper hole applies to the ledger — an overwrite
     // bundle must never rewrite posted transactions/postings, the seeded schemas,
     // or the restricted host page. Read (cached) ids outside the tx like above.
-    const ledgerIds = await this.ledgerIds();
+    const ledger = await this.ledgerPages();
     const key = await bundleKey(req);
     const imported = await this.pageWriteTx(async (tx) => {
       const claim = await tx.query<{key: string}>(
@@ -1767,9 +1760,9 @@ export class PageStore {
       // Drop any bundle entry that targets the server-managed AI usage DB before it
       // reaches the writers — so overwrite mode can't tamper with the audit rows and
       // recordSyncedAttributionTx never credits a skipped (managed) page.
-      const stripped = await this.stripManagedUsage(tx, req.pages, req.databases, managedUsage);
+      const stripped = await this.stripManagedUsage(tx, req.pages, req.databases, usage);
       // …and any entry that targets the server-managed LEDGER (LGR-3).
-      const {pages, databases} = await this.stripManagedLedger(tx, stripped.pages, stripped.databases, ledgerIds);
+      const {pages, databases} = await this.stripManagedLedger(tx, stripped.pages, stripped.databases, ledger);
       let result =
         req.mode === 'overwrite'
           ? await this.importOverwriteTx(tx, pages, databases)
@@ -1796,7 +1789,7 @@ export class PageStore {
         const outcome: LedgerRestoreOutcome =
           req.mode !== 'overwrite'
             ? 'skipped-copy-mode'
-            : ledgerIds
+            : ledger
               ? 'skipped-existing-ledger'
               : await this.restoreLedgerSectionTx(tx, req.ledger, pages, databases, {
                 actor: opts.actor,
@@ -1883,18 +1876,16 @@ export class PageStore {
     tx: Db,
     pages: StoredPage[],
     databases: StoredDatabase[],
-    managed: {databaseId: string; hostPageId: string | null} | null,
+    usage: ManagedPages | null,
   ): Promise<{pages: StoredPage[]; databases: StoredDatabase[]}> {
-    if (!managed?.databaseId) return {pages, databases};
+    if (!usage) return {pages, databases};
     const kept: StoredPage[] = [];
     for (const p of pages) {
-      if (p.id === managed.hostPageId) continue;
-      if (p.databaseId === managed.databaseId) continue;
-      const cur = await tx.query<{database_id: string | null}>('SELECT database_id FROM pages WHERE id = $1', [p.id]);
-      if (cur[0]?.database_id === managed.databaseId) continue;
+      if (usage.databases.has(p.databaseId)) continue;
+      if (await usage.hasPage(tx, p.id)) continue;
       kept.push(p);
     }
-    return {pages: kept, databases: databases.filter((d) => d.id !== managed.databaseId)};
+    return {pages: kept, databases: databases.filter((d) => !usage.databases.has(d.id))};
   }
 
   /**
@@ -1923,24 +1914,21 @@ export class PageStore {
     tx: Db,
     pages: StoredPage[],
     databases: StoredDatabase[],
-    ids: LedgerIds | null,
+    ledger: ManagedPages | null,
   ): Promise<{pages: StoredPage[]; databases: StoredDatabase[]}> {
-    if (!ids) return {pages, databases};
-    const dbIds = new Set([ids.accounts, ids.transactions, ids.postings, ids.reconciliations]);
-    // Every ledger page that must never be rewritten: the root + the four
-    // per-database hosts (the ones that carry no `database_id`).
-    const hostIds = new Set<string>([ids.hostPageId, ...Object.values(ids.hostPages)]);
+    if (!ledger) return {pages, databases};
     const kept: StoredPage[] = [];
     for (const p of pages) {
-      if (hostIds.has(p.id)) continue;
-      if (p.databaseId && dbIds.has(p.databaseId)) continue;
+      // Never rewritten: the root + the four per-database hosts (the ones that
+      // carry no `database_id`).
+      if (ledger.hosts.has(p.id)) continue;
+      if (ledger.databases.has(p.databaseId)) continue;
       // Attaching a foreign page UNDER a ledger page (or claiming a ledger page
       // as its parent) is refused too: it would splice attacker-controlled rows
       // into the ledger subtree. NOTE the `tx` — querying the outer handle from
       // inside this transaction deadlocks the process (see isLedgerPageOn).
-      if (p.parentId && (await this.isLedgerPageOn(tx, ids, p.parentId))) continue;
-      const cur = await tx.query<{database_id: string | null}>('SELECT database_id FROM pages WHERE id = $1', [p.id]);
-      if (cur[0]?.database_id && dbIds.has(cur[0].database_id)) continue;
+      if (p.parentId && (await this.isLedgerPageOn(tx, ledger, p.parentId))) continue;
+      if (await ledger.hasRow(tx, p.id)) continue;
       kept.push(p);
     }
     // A ledger database can neither be rewritten nor re-homed onto ANY ledger
@@ -1950,8 +1938,8 @@ export class PageStore {
     // guards agree rather than relying on that reasoning staying true.)
     const keptDatabases: StoredDatabase[] = [];
     for (const d of databases) {
-      if (dbIds.has(d.id)) continue;
-      if (await this.isLedgerPageOn(tx, ids, d.pageId)) continue;
+      if (ledger.databases.has(d.id)) continue;
+      if (await this.isLedgerPageOn(tx, ledger, d.pageId)) continue;
       keptDatabases.push(d);
     }
     return {pages: kept, databases: keptDatabases};
@@ -2833,6 +2821,8 @@ export class PageStore {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
     }
+    const refused = author?.verifiedVia === 'pat' && priorData ? webSourceSaveRefusal(priorData, content) : null;
+    if (refused) throw new HTTPException(403, {message: refused});
     // A marker alone is not an epoch fence. Cover old bundles and marker-only
     // callers alike when erased overlap cannot establish a retained identity.
     // Retained-prefix matches coalesce ordinarily; only entirely erased
@@ -3327,7 +3317,7 @@ export class PageStore {
     return rows
       .filter(
         (row) =>
-          extractMentionIds(parseSnapshot(row.data)).includes(id) ||
+          shownMentionIds(row.data).includes(id) ||
           propertiesReferencePage(parseJson<Record<string, unknown>>(row.properties, {}), id),
       )
       .map(metaFromRow);
@@ -3383,7 +3373,7 @@ export class PageStore {
     };
 
     for (const row of rows) {
-      for (const to of extractMentionIds(parseSnapshot(row.data))) pushEdge(row.id, to, 'mention');
+      for (const to of shownMentionIds(row.data)) pushEdge(row.id, to, 'mention');
       for (const to of extractPropertyReferenceIds(parseJson<Record<string, unknown>>(row.properties, {})))
         pushEdge(row.id, to, 'relation');
     }
@@ -4427,7 +4417,8 @@ export class PageStore {
 
   // ── Suggestions + comments (the review layer) ────────────────────────────────
 
-  /** A page's suggestions, newest first. Optionally filtered by status. */
+  /** A page's suggestions, newest first. Optionally filtered by status. An open one that
+   *  doesn't fit the page is left out: nobody can accept it. */
   async listSuggestions(pageId: string, status?: SuggestionStatus): Promise<StoredSuggestion[]> {
     const rows = status
       ? await this.db.query<SuggestionRow>(
@@ -4438,7 +4429,55 @@ export class PageStore {
         `SELECT ${SUGGESTION_COLS} FROM suggestions WHERE page_id = $1 ORDER BY created_at DESC`,
         [pageId],
       );
-    return rows.map(suggestionFromRow);
+    const all = rows.map(suggestionFromRow);
+    const open = all.filter((s) => s.status === 'open');
+    if (open.length === 0) return all;
+    const places = async (sql: string, key: 'databaseId' | 'rowId'): Promise<Map<string, string | null>> => {
+      const ids = [...new Set(open.flatMap(({payload}) => { const id = payload?.[key]; return (typeof id === 'string' && canonicalId(id)) || []; }))];
+      return new Map(ids.length ? (await this.db.query<{id: string; place: string | null}>(sql, [ids])).map(({id, place}) => [id, place]) : []);
+    };
+    const databases = await places('SELECT id, page_id AS place FROM databases WHERE id = ANY($1::uuid[])', 'databaseId');
+    const tableRows = await places('SELECT id, database_id AS place FROM pages WHERE id = ANY($1::uuid[])', 'rowId');
+    const fits = new Set<string>();
+    for (const s of open) {
+      if (await suggestionFit(pageId, s.payload ?? {}, {
+        databasePage: async (id) => databases.get(canonicalId(id) ?? ''), rowDatabase: async (id) => tableRows.get(canonicalId(id) ?? ''),
+      }) === 'fits') fits.add(s.id);
+    }
+    return all.filter((s) => s.status !== 'open' || fits.has(s.id));
+  }
+
+  /** Whether somebody may see a suggestion on a page they can read. One about a row is only
+   *  for those who find that row in the database. */
+  async canSeeSuggestion(principal: Principal, suggestion: Pick<StoredSuggestion, 'payload'>, base?: AccessBase): Promise<boolean> {
+    const row = suggestedRow(suggestion.payload);
+    if (row === null) return true;
+    const b = base ?? (await this.accessBase(principal));
+    if (await this.canListUnlisted(principal, b)) return true;
+    return row !== 'unknown' && this.canListPage(principal, row.id, b);
+  }
+
+  /** {@link listSuggestions}, as somebody who can read the page sees them. */
+  async listSuggestionsFor(principal: Principal, pageId: string, status?: SuggestionStatus): Promise<StoredSuggestion[]> {
+    const base = await this.accessBase(principal);
+    const seen: StoredSuggestion[] = [];
+    for (const suggestion of await this.listSuggestions(pageId, status)) {
+      if (await this.canSeeSuggestion(principal, suggestion, base)) seen.push(suggestion);
+    }
+    return seen;
+  }
+
+  /** {@link listComments}, without those on a suggestion that the reader doesn't see. */
+  async listCommentsFor(principal: Principal, pageId: string): Promise<StoredComment[]> {
+    const comments = await this.listComments(pageId);
+    if (!comments.some((comment) => comment.suggestionId)) return comments;
+    const suggestions = new Set((await this.listSuggestionsFor(principal, pageId)).map(({id}) => id));
+    const hidden = new Set<string>();
+    return comments.filter(({id, suggestionId, parentId}) => {
+      if ((!suggestionId || suggestions.has(suggestionId)) && !(parentId && hidden.has(parentId))) return true;
+      hidden.add(id);
+      return false;
+    });
   }
 
   async getSuggestion(id: string): Promise<StoredSuggestion | null> {
@@ -4449,21 +4488,40 @@ export class PageStore {
     return rows.length > 0 ? suggestionFromRow(rows[0]) : null;
   }
 
+  /** A suggestion changes the page it is filed under, and nothing else. */
+  private async assertSuggestionFitsTx(tx: Db, input: SuggestionInput): Promise<void> {
+    const one = async (sql: string, id: string) => {
+      const known = canonicalId(id);
+      return known && (await tx.query<{id: string | null}>(sql, [known]))[0]?.id;
+    };
+    const fit = await suggestionFit(input.pageId, input.payload ?? {}, {
+      databasePage: (id) => one('SELECT page_id AS id FROM databases WHERE id = $1', id),
+      rowDatabase: (id) => one('SELECT database_id AS id FROM pages WHERE id = $1', id),
+    });
+    if (fit === 'malformed') throw new HTTPException(400, {message: 'This suggestion does not say what it changes in a way that can be read'});
+    if (fit === 'elsewhere') throw notOnThisPage();
+  }
+
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
     // Text would be read back as the object it spells, past every check made on it here.
     if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
       throw new HTTPException(400, {message: 'A suggestion\'s payload must be an object'});
     }
     // Accepting this one changes who can see a page, so its card must say exactly that.
-    // Nothing of it is left to whoever proposes it, and a token goes by its own name.
+    // Nothing of it is left to whoever proposes it.
     if (input.payload?.applyKind === 'show_row') {
       input = {...input, kind: 'page-op', target: {}, payload: {applyKind: 'show_row'},
-        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row',
-        ...(author?.verifiedVia === 'pat' ? {authorKind: 'ai', authorName: author.name ?? 'Agent token'} : {})};
+        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row'};
     }
+    if (author?.verifiedVia === 'pat') input = {...input, authorKind: 'ai', authorName: author.name ?? 'Agent token'};
+    // A row that its author can't read is, to them, not there.
+    const row = author && suggestedRow(input.payload);
+    if (row && row !== 'unknown' && !(await this.canReadPage(author, row.id))) throw notOnThisPage();
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
+      await this.assertSuggestionFitsTx(tx, input);
+      if (author?.verifiedVia === 'pat') await this.refuseWebSourceChange(tx, input);
       const rows = await tx.query<SuggestionRow>(
         `INSERT INTO suggestions
            (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
@@ -4487,6 +4545,24 @@ export class PageStore {
       );
       return suggestionFromRow(rows[0]);
     });
+  }
+
+  /** Whether a page has a block that says which web page it was saved from. */
+  async hasWebSource(pageId: string): Promise<boolean> {
+    const [row] = await this.db.query<{data: PageSnapshot | string | null}>('SELECT data FROM pages WHERE id = $1', [pageId]);
+    return !!row && webSourceNote(parseSnapshot(row.data)) !== '';
+  }
+
+  /** An agent may not even propose a change to that block. */
+  private async refuseWebSourceChange(tx: Db, {pageId, target, payload}: SuggestionInput): Promise<void> {
+    const change = (payload ?? {}) as BlockChange;
+    const blocks = [change.blockId, target?.blockId].filter((id) => id != null);
+    if (blocks.length === 0 && change.parentId == null) return;
+    const [page] = await tx.query<{data: PageSnapshot | string | null}>('SELECT data FROM pages WHERE id = $1', [pageId]);
+    for (const blockId of [...blocks, undefined]) {
+      const locked = webSourceRefusal(parseSnapshot(page.data), {...change, blockId});
+      if (locked) throw new HTTPException(403, {message: locked});
+    }
   }
 
   async updateSuggestion(id: string, patch: SuggestionUpdate): Promise<StoredSuggestion | null> {
@@ -4524,6 +4600,7 @@ export class PageStore {
   }
 
   async createComment(input: CommentInput, author?: Principal): Promise<StoredComment> {
+    if (author?.verifiedVia === 'pat') input = {...input, authorName: author.name ?? 'Agent token'};
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
@@ -6013,13 +6090,7 @@ export class PageStore {
 
   /** The per-page ACL grants as `authorize()` consumes them (nulls → absent). */
   private async aclEntries(pageId: string): Promise<AclEntry[]> {
-    const acl = await this.getPageAcl(pageId);
-    return acl.map((a) => ({
-      ...(a.subject ? {subject: a.subject} : {}),
-      ...(a.email ? {email: a.email} : {}),
-      ...(a.issuer ? {issuer: a.issuer} : {}),
-      level: a.level,
-    }));
+    return (await this.getPageAcl(pageId)).map(aclEntry);
   }
 
   /**
@@ -6143,6 +6214,53 @@ export class PageStore {
     const b = base ?? (await this.accessBase(principal));
     const {decision, exists, listed} = await this.decidePageAccess(principal, pageId, b);
     return exists && decision.canRead && (listed || this.listingPrivileged(principal, b));
+  }
+
+  /**
+   * Every live page for which {@link canListPage} says yes, or `null` when that is
+   * all of them. For work over the whole library, such as search, which has to know
+   * the pages before it counts or ranks anything. Two queries, however many pages.
+   */
+  async listablePageIds(principal: Principal, base?: AccessBase): Promise<ReadonlySet<string> | null> {
+    const b = base ?? (await this.accessBase(principal));
+    const all = this.listingPrivileged(principal, b);
+    const blanket = this.blanketRead(principal, b);
+    if (blanket === false) return new Set();
+    if (blanket && all) return null;
+    const pages = await this.db.query<{id: string; visibility: string; host: string | null}>(
+      `SELECT p.id, p.visibility, h.visibility AS host
+         FROM pages p
+         LEFT JOIN databases d ON d.id = p.database_id
+         LEFT JOIN pages h ON h.id = d.page_id
+        WHERE p.deleted_at IS NULL${all ? '' : ' AND p.listed = TRUE'}`,
+    );
+    if (blanket) return new Set(pages.map((page) => page.id));
+    const grants = new Map<string, AclEntry[]>();
+    for (const row of await this.db.query<AclRow>(
+      `SELECT ${ACL_COLS} FROM page_acl WHERE subject = $1 OR lower(email) = lower($2)`,
+      [principal.subject ?? null, principal.email ?? null],
+    )) {
+      const entry = aclEntry(aclFromRow(row));
+      grants.set(row.page_id, [...(grants.get(row.page_id) ?? []), entry]);
+    }
+    const inherited = (b.full.defaultVisibility ?? 'members') as EffectiveVisibility;
+    const reads = (effectiveVisibility: EffectiveVisibility, acl: AclEntry[]): boolean => authorize(
+      principal,
+      {visibility: effectiveVisibility, acl},
+      {config: b.config, role: b.role, effectiveVisibility, emailIsAuthoritative: b.emailIsAuthoritative},
+    ).canRead;
+    // Without a grant of its own, a page's scope decides alone.
+    const byScope = new Map<EffectiveVisibility, boolean>();
+    const ids = new Set<string>();
+    for (const {id, visibility, host} of pages) {
+      const own = [visibility, host].find((scope) => scope && scope !== 'inherit') as EffectiveVisibility | undefined;
+      const scope = own ?? inherited;
+      const acl = grants.get(id);
+      let readable = acl ? reads(scope, acl) : byScope.get(scope);
+      if (readable === undefined) byScope.set(scope, readable = reads(scope, []));
+      if (readable) ids.add(id);
+    }
+    return ids;
   }
 
   /** May the principal read this database? Inherits its HOST PAGE's read decision. */
@@ -6960,6 +7078,16 @@ function aclFromRow(row: AclRow): PageAcl {
   };
 }
 
+/** A grant as `authorize()` takes it (nulls → absent). */
+function aclEntry(grant: PageAcl): AclEntry {
+  return {
+    ...(grant.subject ? {subject: grant.subject} : {}),
+    ...(grant.email ? {email: grant.email} : {}),
+    ...(grant.issuer ? {issuer: grant.issuer} : {}),
+    level: grant.level,
+  };
+}
+
 interface PluginRow {
   id: string;
   manifest: unknown;
@@ -6978,6 +7106,8 @@ function pluginFromRow(row: PluginRow): StoredPlugin {
     installedAt: new Date(row.installed_at).toISOString(),
   };
 }
+
+const notOnThisPage = (): HTTPException => new HTTPException(400, {message: 'A suggestion can only change the page it is filed under'});
 
 // ── Suggestions + comments row mappers ───────────────────────────────────────
 

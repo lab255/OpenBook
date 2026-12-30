@@ -62,7 +62,7 @@ function makeClient(opts: {
       return {} as never;
     }),
     updateRow: vi.fn(async () => ({}) as never),
-    getDatabase: vi.fn(async () => null),
+    getDatabase: vi.fn(async (id: string) => (id === 'db' ? {id, pageId: 'host', schema: {properties: [], views: []}} as unknown as StoredDatabase : null)),
     createDatabase: vi.fn(async () => ({}) as never),
     updateDatabase: vi.fn(async () => ({}) as never),
     deletePage: vi.fn(async () => true),
@@ -74,7 +74,7 @@ function makeClient(opts: {
     movePage: vi.fn(async () => ({} as never)),
     setPageProperties: vi.fn(async () => ({} as never)),
     setPageVisibility: vi.fn(async () => ({} as never)),
-    getPage: vi.fn(async () => opts.storedPage ?? null),
+    getPage: vi.fn(async (id: string) => opts.storedPage ?? (id === 'row' ? {id, databaseId: 'db'} as StoredPage : null)),
     savePage: vi.fn(async (input: PageInput) => {
       saved.push(input);
       return {...(opts.storedPage as StoredPage), ...input} as StoredPage;
@@ -121,9 +121,9 @@ describe('database suggestions: accept replays the recorded operation payload', 
   it('makes an accepted new database together with its page, under the id of the suggestion', async () => {
     const client = makeClient({pagePolicy: () => 'inherit'});
     const schema = {properties: [], views: []};
-    const accepted = suggestionToProposal(suggestion('create_database', {parentId: 'shelf', title: 'Tasks', schema}));
+    const accepted = suggestionToProposal(suggestion('create_database', {parentId: 'host', title: 'Tasks', schema}));
     await applyProposal(client, accepted);
-    expect(client.createDatabase).toHaveBeenCalledWith({pageId: accepted.id, name: 'Tasks', schema, newPage: {name: 'Tasks', parentId: 'shelf'}});
+    expect(client.createDatabase).toHaveBeenCalledWith({pageId: accepted.id, name: 'Tasks', schema: {properties: [], views: [expect.objectContaining({type: 'table'})]}, newPage: {name: 'Tasks', parentId: 'host'}});
     expect(client.savePage).not.toHaveBeenCalled();
     expect(client.deletePage).not.toHaveBeenCalled();
   });
@@ -136,7 +136,7 @@ describe('database suggestions: accept replays the recorded operation payload', 
   });
 
   it.each([
-    ['create_database', 'createDatabase', {pageId: 'host', title: 'Tasks', schema: {properties: [], views: []}}, [{pageId: 'host', name: 'Tasks', schema: {properties: [], views: []}}]],
+    ['create_database', 'createDatabase', {pageId: 'host', title: 'Tasks', schema: {properties: [], views: []}}, [{pageId: 'host', name: 'Tasks', schema: {properties: [], views: [expect.objectContaining({type: 'table'})]}}]],
     ['update_database', 'updateDatabase', {databaseId: 'db', patch: {name: 'Renamed'}}, ['db', {name: 'Renamed'}]],
     ['update_row', 'updateRow', {databaseId: 'db', rowId: 'row', patch: {name: 'Done', properties: {p1: 3}}}, ['db', 'row', {name: 'Done', properties: {p1: 3}}]],
     ['delete_row', 'deletePage', {databaseId: 'db', rowId: 'row'}, ['row']],

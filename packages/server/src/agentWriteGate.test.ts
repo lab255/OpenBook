@@ -12,7 +12,11 @@ import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import * as Y from 'yjs';
 import {
+  CLIENT_HEADER,
+  FORWARDED_HEADER,
+  LOCAL_CREATE_HEADER,
   signIdentity,
   mintIdentityKeypair,
   type AgentEditsPolicy,
@@ -298,5 +302,120 @@ describe('fail-safe — any non-"direct" resolved value denies (AGED-2)', () => 
     await store.setPageAgentEdits(id, 'inherit'); // the resolver must not treat inherit as direct
     const res = await putPage(await mintPat(), id);
     expect(res.status).toBe(403);
+  });
+});
+
+// ── The block that says which web page a page was saved from ─────────────────────────
+
+describe('agent-PAT write gate — the source block of a page saved from the web', () => {
+  type Blocks = Array<Record<string, unknown>>;
+  const source = {id: 'web-source-1', type: 'callout', text: [{t: 'The Shed Papers'}]};
+  const body = {id: 'body', type: 'paragraph', text: [{t: 'Moss'}]};
+  const saved = (...blocks: Blocks) => ({...snapshot(), editor: 'blocks', blockdoc: {blocks}});
+  const blocksOf = async (id: string) => ((await store.getPage(id))!.data.blockdoc as {blocks: Blocks}).blocks.map((block) => block.id);
+  const make = async () => {
+    const page = await store.upsertPage({name: 'Moss', data: saved(source, body)});
+    const token = await mintPat();
+    const post = (path: string, data: unknown) => app().request(`/api/pages/${page.id}/${path}`, {method: 'POST', headers: {...bearer(token), 'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+    return {page, token, post};
+  };
+  const put = async (headers: Record<string, string>, id: string, data: unknown, more: Record<string, unknown> = {}) =>
+    app().request(`/api/pages/${id}`, {method: 'PUT', headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify({name: 'Moss', data, expectedRev: (await store.getPage(id))!.rev, ...more})});
+
+  it('Direct: every write that changes, moves or drops it is refused, and others go through', async () => {
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    const {page, token} = await make();
+    for (const replace of [false, true]) {
+      for (const data of [saved(body), saved(), saved({...source, text: [{t: 'Mine'}]}, body), saved({...source, type: 'paragraph'}, body), snapWith('n', 'All new')]) {
+        const res = await put(bearer(token), page.id, data, {replace});
+        expect(res.status, JSON.stringify([replace, data])).toBe(403);
+        expect(((await res.json()) as {error: string}).error).toMatch(/A person can\. .*read the page again/);
+      }
+      const res = await put(bearer(token), page.id, saved(body, source), {replace});
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as {error: string}).error).toMatch(/moved past the note at the top/);
+    }
+    expect(await blocksOf(page.id)).toEqual(['web-source-1', 'body']);
+    expect((await put(bearer(token), page.id, saved(source, {...body, text: [{t: 'Fern'}]}, {...body, id: 'more'}))).status).toBe(200);
+    expect(await blocksOf(page.id)).toEqual(['web-source-1', 'body', 'more']);
+    // A person still can, and an agent can't bring back a version from before that.
+    const headers = await ownerHeaders();
+    expect((await put(headers, page.id, saved({...source, text: [{t: 'From a friend'}]}, body))).status).toBe(200);
+    const [version] = await store.listPageVersions(page.id);
+    const restore = (who: Record<string, string>) => app().request(`/api/pages/${page.id}/versions/${version.id}/restore`, {method: 'POST', headers: who});
+    expect((await restore(bearer(token))).status).toBe(403);
+    expect((await restore(headers)).status).toBe(200);
+    expect((await put(headers, page.id, saved(body))).status).toBe(200);
+    expect(await blocksOf(page.id)).toEqual(['body']);
+  });
+
+  it('Direct: an update to the document is checked, and the live channel is closed to agents there', async () => {
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    const {page, post} = await make();
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Buffer.from(((await store.getPage(page.id))!.data.blockdoc as {update: string}).update, 'base64'));
+    const update = (change: () => void) => {
+      const before = Y.encodeStateVector(doc);
+      change();
+      return Buffer.from(Y.encodeStateAsUpdate(doc, before)).toString('base64');
+    };
+    const more = update(() => (doc.getArray<Y.Map<unknown>>('blocks').get(1).get('text') as Y.Text).insert(0, 'Green '));
+    expect((await post('updates', {update: more})).status).toBe(403);
+    expect((await post('updates/apply', {update: more})).status).toBe(204);
+    const drop = update(() => doc.getArray('blocks').delete(0));
+    for (const path of ['updates', 'updates/apply']) expect((await post(path, {update: drop})).status, path).toBe(403);
+    expect(await blocksOf(page.id)).toEqual(['web-source-1', 'body']);
+  });
+
+  it('Suggest: a proposal to change it is refused too', async () => {
+    const {page, post} = await make();
+    const file = (payload: Record<string, unknown>, target = {}) => post('suggestions', {authorKind: 'ai', authorName: 'x', kind: 'delete', target, before: '', after: '', payload});
+    for (const payload of [{applyKind: 'delete_block', blockId: 'web-source-1'}, {applyKind: 'update_block', blockId: 'web-source-1', text: 'Mine'}, {applyKind: 'move_block', blockId: 'web-source-1', index: 1}, {applyKind: 'insert_blocks', parentId: 'web-source-1', blocks: []}]) {
+      expect((await file(payload)).status, JSON.stringify(payload)).toBe(403);
+    }
+    expect((await file({}, {blockId: 'web-source-1'})).status).toBe(403);
+    // An id is text, and nothing else is taken for one.
+    for (const payload of [{applyKind: 'delete_block', blockId: ['web-source-1']}, {applyKind: 'insert_blocks', parentId: ['web-source-1'], blocks: []}]) {
+      expect((await file(payload)).status, JSON.stringify(payload)).toBe(400);
+    }
+    const past = await file({applyKind: 'move_block', blockId: 'body', index: 0});
+    expect([past.status, await past.json()]).toEqual([403, {error: expect.stringMatching(/moved past the note at the top/)}]);
+    expect((await file({applyKind: 'delete_block', blockId: 'body'}, {blockId: 'body'})).status).toBe(201);
+    expect(await store.listSuggestions(page.id)).toHaveLength(1);
+    // A person may suggest it.
+    const person = await app().request(`/api/pages/${page.id}/suggestions`, {method: 'POST', headers: await ownerHeaders(), body: JSON.stringify({authorKind: 'human', authorName: 'x', kind: 'delete', target: {blockId: 'web-source-1'}, before: '', after: '', payload: {applyKind: 'delete_block', blockId: 'web-source-1'}})});
+    expect(person.status).toBe(201);
+  });
+});
+
+// ── What a connector without a token may do ──────────────────────────────────────────
+
+describe('a caller without a token asks whether it may create pages', () => {
+  const ask = async (headers: Record<string, string> = {}) => {
+    const res = await app().request('/api/comments', {method: 'POST', headers: {[CLIENT_HEADER]: '1', ...headers}});
+    return [res.status, res.headers.get(LOCAL_CREATE_HEADER)];
+  };
+  it('yes only where it may, and never over the internet or for a token', async () => {
+    // Somebody owns this library, so no guest may create pages, whatever the setting says.
+    await store.updateInstanceConfig({guestAccess: 'write'});
+    expect((await ask())[1]).toBeNull();
+    expect(await ask(bearer(await mintPat()))).toEqual([404, null]);
+    // One that nobody owns.
+    await store.close();
+    store = new PageStore(await PgliteDb.create(join(dir, 'unowned')));
+    await store.migrate();
+    await store.updateInstanceConfig({guestAccess: 'write'});
+    expect(await ask()).toEqual([404, '1']);
+    expect((await ask({[FORWARDED_HEADER]: '1'}))[1]).toBeNull();
+    process.env.OPENBOOK_REQUIRE_REMOTE_FLAG = '1';
+    try {
+      expect((await ask())[1]).toBeNull();
+    } finally {
+      delete process.env.OPENBOOK_REQUIRE_REMOTE_FLAG;
+    }
+    for (const guestAccess of ['read', 'off'] as const) {
+      await store.updateInstanceConfig({guestAccess});
+      expect((await ask())[1], guestAccess).toBeNull();
+    }
   });
 });

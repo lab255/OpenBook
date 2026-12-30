@@ -1,7 +1,7 @@
 import {Hono, type Context} from 'hono';
 import {HTTPException} from 'hono/http-exception';
 import {streamSSE} from 'hono/streaming';
-import {API, isPaidProvider, providerSettings, snapshotText, textPart, textPartNote, type AgentChatMessage, type AiConfig, type AiEffort, type AiPricingTable, type AiProvider, type AiSkill, type McpClientConfig, type McpServerConfig, type PluginAgentTool, type Principal} from '@book.dev/sdk';
+import {API, isPaidProvider, providerSettings, snapshotText, textPart, textPartNote, webSourceNote, type AgentChatMessage, type AiConfig, type AiEffort, type AiPricingTable, type AiProvider, type AiSkill, type McpClientConfig, type McpServerConfig, type PluginAgentTool, type Principal} from '@book.dev/sdk';
 import {DatabaseRevisionConflictError, type PageStore} from '../store';
 import type {AppEnv} from '../appEnv';
 import {isLocalInstanceOwner, requireAuthenticatedRead, requireCreate, requireInstanceAdmin, requireInstanceOwner} from '../access';
@@ -56,7 +56,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // key — returning it only widens the leak surface. We strip every stored key for
     // EVERY principal and swap in an `apiKeySet` flag, so the settings form can show
     // a "key set" state and write a replacement without ever holding the secret.
-    const status = await ai.status();
+    const status = await ai.status(await store.listablePageIds(c.get('principal')));
     return c.json({...status, config: redactAiConfig(status.config)});
   });
 
@@ -111,14 +111,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // when the configured provider is paid. This is ADDITIVE to the per-principal read
     // filtering below (cost control), not a replacement for it.
     await requirePaidInferenceAccess(c, store, (await ai.getConfig()).provider);
-    // The index spans every page; filter ranked hits to the ones THIS principal may
-    // read and discover so search can't surface restricted or unlisted snippets.
-    // The access base is resolved once and amortised across the per-page checks.
-    const principal = c.get('principal');
-    const base = await store.accessBase(principal);
-    return c.json(
-      await ai.search(query, Math.min(Math.max(limit ?? 8, 1), 25), (pageId) => store.canListPage(principal, pageId, base)),
-    );
+    return c.json(await ai.search(query, Math.min(Math.max(limit ?? 8, 1), 25), () => store.listablePageIds(c.get('principal'))));
   });
 
   app.post(API.aiTasks, async (c) => {
@@ -316,7 +309,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
         // Ambient context: the page the user is viewing (fetched here so we don't
         // ship its body over the wire twice) + their current selection.
         const selection = body.selection?.trim() || undefined;
-        let context: {pageTitle?: string; pageId?: string; pageText?: string; selection?: string} | undefined;
+        let context: {pageTitle?: string; pageId?: string; pageText?: string; pageNote?: string; selection?: string} | undefined;
         if (body.pageId || selection) {
           // Access-gate the ambient page so the agent can't be handed a page this
           // caller can't read (getPageFor → null for a non-member on a restricted/
@@ -325,7 +318,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
           const part = textPart(page ? snapshotText(page.data) : '', 0, 4000);
           const pageText = [part.text, textPartNote(part, `read_page and offset ${part.end}`)].filter(Boolean).join('\n') || undefined;
           if (pageText || selection) {
-            context = {pageTitle: page?.name ?? undefined, pageId: body.pageId, pageText, selection};
+            context = {pageTitle: page?.name ?? undefined, pageId: body.pageId, pageText, pageNote: page ? webSourceNote(page.data) : '', selection};
           }
         }
 

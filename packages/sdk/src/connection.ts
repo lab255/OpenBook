@@ -128,15 +128,39 @@ export function setServerTokenOverride(token: string | null): void {
 import type {IdentityCredential} from './client.js';
 
 let identityJws: string | null = null;
+/** The server {@link identityJws} was made for: its URL, or null for the app's own one. */
+let identityServer: string | null = null;
+/** The server of the library this window has open. Not read from the shared storage once a
+ *  client was built: another window may have opened another library since. */
+let openServer: string | null | undefined;
 let guestName: string | null = null;
 const GUEST_NAME_KEY = 'openbook.guestName';
 
-/** The identity to attach to the next request (verified JWS + guest label). */
+/** The server of the library this window has open, or null for the app's own one. */
+export function getIdentityServer(): string | null {
+  return openServer === undefined ? getServerUrlOverride() : openServer;
+}
+
+/**
+ * What a client of `server` presents. Each library gets its own identity: a client never
+ * presents the one made for another server, also not while the window goes from one
+ * library to the next. Call this when building the client of the library that opens.
+ */
+export function identityFor(server: string | null): {getIdentity: () => IdentityCredential; subscribeIdentity: typeof onIdentityChange} {
+  openServer = server;
+  return {getIdentity: () => credentialFor(server), subscribeIdentity: onIdentityChange};
+}
+
+/** The identity for the library this window has open (verified JWS + guest label). */
 export function getIdentityCredential(): IdentityCredential {
+  return credentialFor(getIdentityServer());
+}
+
+function credentialFor(server: string | null): IdentityCredential {
   const name =
     guestName ?? (typeof localStorage !== 'undefined' ? localStorage.getItem(GUEST_NAME_KEY) : null);
   return {
-    jws: identityJws ?? undefined,
+    jws: (identityServer === server && identityJws) || undefined,
     guestName: name && name.trim() ? name.trim() : undefined,
   };
 }
@@ -178,11 +202,14 @@ function notifyIdentityChange(): void {
   }
 }
 
-/** Set the verified identity assertion (JWS), or `null` to act as a guest. */
+/** Set the verified identity assertion (JWS) for the library this window has open, or
+ *  `null` to act as a guest, whichever one it is. */
 export function setIdentityToken(jws: string | null): void {
   const next = jws && jws.length > 0 ? jws : null;
-  if (next === identityJws) return; // no real change — don't churn the live stream
+  const server = getIdentityServer();
+  if (next === identityJws && (next === null || server === identityServer)) return; // no real change — don't churn the live stream
   identityJws = next;
+  identityServer = server;
   notifyIdentityChange();
 }
 
@@ -199,7 +226,7 @@ export function setGuestName(name: string | null): void {
 }
 
 /**
- * The canonical audience this instance is exposed under (OB-202). When forwarding
+ * The canonical audience the library on this device is exposed under (OB-202). When forwarding
  * is on, the instance binds its identity `audience` to its `<prefix>.book.cloud`
  * host with `requireAudience` (OB-177) — so the edge-minted, aud-scoped viewer JWS
  * verifies, and a token for a *different* site is rejected. The catch: the local
@@ -207,8 +234,8 @@ export function setGuestName(name: string | null): void {
  * be minted for this same host (one shared audience — not the deferred
  * multi-audience case), or `requireAudience` would lock the owner out. The
  * forwarding flow records the host here; AccountProvider reads it to scope the
- * owner's token. Persisted so a relaunch scopes correctly *before* the tunnel
- * re-dials.
+ * owner's token for that library, and for no other one. Persisted so a relaunch scopes
+ * correctly *before* the tunnel re-dials.
  */
 const FORWARDING_AUDIENCE_KEY = 'openbook.forwarding.audience';
 

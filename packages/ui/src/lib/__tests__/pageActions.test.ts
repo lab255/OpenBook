@@ -82,6 +82,13 @@ describe('pageLinkUrl (share origin registered — published workspace)', () => 
     expect(getShareLinkOrigin()).toBe('https://prefix.book.cloud:8443');
   });
 
+  it('keeps the scheme and the path of an open library’s server', () => {
+    setShareLinkOrigin('http://192.168.1.5:4319', true);
+    expect(pageLinkUrl('p1')).toBe('http://192.168.1.5:4319/?page=p1');
+    setShareLinkOrigin('https://example.com/our/books/?x=1', true);
+    expect(pageLinkUrl('p1')).toBe('https://example.com/our/books/?page=p1');
+  });
+
   it('clears (rather than stores) an unusable value, so pageLinkUrl never throws', () => {
     setShareLinkOrigin('prefix.book.cloud');
     setShareLinkOrigin('http://'); // unparseable → registry cleared

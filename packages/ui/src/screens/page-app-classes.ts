@@ -26,6 +26,7 @@ export const SAVE_STATUS = {
   actions: 'contents @max-4xl/header:hidden',
   icon: 'text-destructive hover:text-destructive',
   menu: 'max-w-64',
+  who: 'max-w-80 truncate',
   message: 'whitespace-normal text-sm font-normal text-foreground',
 };
 /** In a narrow header a problem takes Present's place and the globe takes Share's, so

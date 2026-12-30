@@ -13,7 +13,7 @@ import {ConfirmProvider, I18nProvider, PlatformCapabilitiesProvider, type Platfo
 // preferences/workspace stack — stub just that hook, keep everything else real.
 vi.mock('@/providers', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@/providers')>();
-  return {...mod, useAccount: () => ({connected: false, remintIdentity: async () => {}})};
+  return {...mod, useAccount: () => ({connected: false, remintIdentity: async () => {}, identityHere: {remint: async () => null}})};
 });
 
 // P0-4 (sharing audit 2026-07-03): the standalone web app's workspace is an

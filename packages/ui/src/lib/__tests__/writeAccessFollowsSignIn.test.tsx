@@ -19,11 +19,11 @@ const infoFor = (who: Who) => ({
 }) as unknown as InstanceInfo;
 
 /** A library that answers only when it is told to, in any order. */
-function library(serverUrl = 'https://books.example') {
+function library(connectionBaseUrl = 'https://books.example') {
   const asked: Array<{answer: (who: Who) => Promise<void>; fail: (error: Error) => Promise<void>}> = [];
   const own = {
     asked,
-    serverUrl,
+    connectionBaseUrl,
     getInstanceInfo: () => new Promise<InstanceInfo>((resolve, reject) => asked.push({
       answer: (who) => act(async () => resolve(infoFor(who))),
       fail: (error) => act(async () => reject(error)),
@@ -98,6 +98,41 @@ it('says so to somebody who only reads, and after a sign-in that didn’t work',
   expect(seen).toEqual(['waiting']);
   await change(ready);
   expect(seen).toEqual(['waiting', 'no']);
+});
+
+it('says so to somebody who isn’t signed in, where that is needed to get in', async () => {
+  const mine = client = library();
+  const ready = signInStarts();
+  const {seen} = open();
+  await mine.asked[0].fail(refused());
+  expect(seen).toEqual(['waiting']); // a sign-in is on its way
+  await change(ready);
+  expect(seen).toEqual(['waiting', 'no']);
+  await change(() => setIdentityToken(jws('mira')));
+  await mine.asked[1].answer('mira');
+  await change(() => setIdentityToken(null)); // away for a moment
+  expect(seen).toEqual(['waiting', 'no', 'waiting', 'yes']);
+  await change(signOut);
+  await mine.asked[mine.asked.length - 1].fail(refused());
+  expect(seen).toEqual(['waiting', 'no', 'waiting', 'yes', 'waiting', 'no']);
+});
+
+it.each([['answers strangers', () => infoFor(null)], ['refuses them', () => { throw refused(); }]])('doesn’t wait for good for a sign-in that never answers, and takes it when it does: a library that %s', async (_what, reply) => {
+  vi.useFakeTimers();
+  try {
+    const mine = client = library();
+    mine.getInstanceInfo = async () => reply();
+    signInStarts(); // and nothing more is heard of it
+    const {seen} = open();
+    await act(async () => vi.advanceTimersByTimeAsync(9_900));
+    expect(seen).toEqual(['waiting']);
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(seen).toEqual(['waiting', 'no']);
+    mine.getInstanceInfo = async () => infoFor('mira');
+    await change(() => setIdentityToken(jws('mira')));
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(seen[seen.length - 1]).toBe('yes');
+  } finally { vi.useRealTimers(); }
 });
 
 it('asks again when the account is switched or signed out', async () => {

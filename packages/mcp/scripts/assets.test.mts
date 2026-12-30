@@ -39,7 +39,7 @@ const runAgentUpload = async (allowDirectEdits: boolean, externalToolsUsed = fal
     },
     async dispose() {},
   };
-  const ai = {engineForRequest: async () => ({engine, transient: false})};
+  const ai = {engineForRequest: async () => ({engine, transient: false}), invalidateIndex: () => {}};
   const runner = new AgentRunner(ai as never, {} as never, {thinking: false, allowDirectEdits, directEditPageId: 'p', externalToolsUsed});
   let result = '';
   await runner.run([{role: 'user', content: 'go'}], (event) => {

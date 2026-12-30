@@ -1,4 +1,4 @@
-import {API, CLIENT_HEADER, getIdentityCredential, type FetchLike} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, type FetchLike} from '@book.dev/sdk';
 import {answerWithin} from '@/lib/answerWithin';
 
 /**
@@ -40,10 +40,10 @@ export const writeSignedOut = (id: string | null): void => store(SIGNED_OUT_KEY,
 const SWITCH_LIMIT_MS = 10_000;
 
 /** The library's switch, asked over the app's own way to it, so it needs no network and
- *  no account. */
-export function librarySwitch(localFetch: FetchLike = (input, init) => fetch(input, init)): {turnOff(): Promise<void>; turnOn(): Promise<void>} {
+ *  no account. `identity` is the one there is for this library, if any. */
+export function librarySwitch(identity: () => string | null, localFetch: FetchLike = (input, init) => fetch(input, init)): {turnOff(): Promise<void>; turnOn(): Promise<void>} {
   const ask = (init?: {method: string; body: string}) => answerWithin(SWITCH_LIMIT_MS, async (signal): Promise<{webAddressOff?: boolean}> => {
-    const {jws} = getIdentityCredential();
+    const jws = identity();
     const res = await localFetch(API.instance, {
       ...init,
       signal,

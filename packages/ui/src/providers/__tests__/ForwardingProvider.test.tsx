@@ -25,7 +25,7 @@ const h = vi.hoisted(() => ({
     signIn: vi.fn(() => {
       h.account.status = 'connecting';
     }),
-    remintIdentity: vi.fn(async () => null),
+    identityHere: {ask: async () => null, kept: () => null, remint: vi.fn(async () => null), made: 0},
     onLeave: (listener: (id: string, removed: boolean) => void) => {
       h.leaving.add(listener);
       return () => void h.leaving.delete(listener);

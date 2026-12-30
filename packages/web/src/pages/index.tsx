@@ -2,7 +2,7 @@ import AppShell, {WorkspaceLoading} from '@/components/AppShell';
 import {lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {GetServerSideProps} from 'next';
 import Head from 'next/head';
-import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, getIdentityCredential, onIdentityChange, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
+import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, identityFor, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
 import {
   DataProvider,
   I18nProvider,
@@ -97,7 +97,7 @@ function useWebClient(forwardedPrefix: string | null): {client: DataClient | nul
     // plumbs into THIS `HttpDataClient`'s fetch wrapper (a `fetchImpl` that stamps
     // e.g. `X-OpenBook-Client`), not the server's static handler.
     if (forwardedPrefix || SAME_ORIGIN_UI) {
-      const client = new HttpDataClient('', undefined, {getIdentity: getIdentityCredential, subscribeIdentity: onIdentityChange});
+      const client = new HttpDataClient('', undefined, identityFor(null));
       setState({client, browserLocal: false, connKey: forwardedPrefix ? `fwd:${forwardedPrefix}` : 'same-origin'});
       return () => client.dispose();
     }
@@ -108,13 +108,11 @@ function useWebClient(forwardedPrefix: string | null): {client: DataClient | nul
       // `subscribeIdentity` rebuilds the live nav stream when the account identity
       // refreshes / lapses, so the streamed list can't out-rank content fetches
       // (cross-server "titles show, content blank").
-      const client = new HttpDataClient(override, getServerTokenOverride() ?? undefined, {
-        getIdentity: getIdentityCredential,
-        subscribeIdentity: onIdentityChange,
-      });
+      const client = new HttpDataClient(override, getServerTokenOverride() ?? undefined, identityFor(override));
       setState({client, browserLocal: false, connKey: `remote:${override}`});
       return () => client.dispose();
     }
+    identityFor(null);
     let cancelled = false;
     openLocalClient()
       .then((c) => {

@@ -1,7 +1,9 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {useCovered} from '@/lib/pageDocActions';
 import {Check, ChevronDown, MoreHorizontal} from 'lucide-react';
 import type {PageMeta} from '@book.dev/sdk';
 import {useLibrary, useNavigation, useTranslation} from '@/providers';
+import {useLibraryClosed} from '@/lib/libraryClosed';
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import {IconButton} from '@/components/ui/icon-button';
@@ -39,7 +41,9 @@ export default function BreadcrumbCluster() {
   // The nav bar belongs to the *primary* (left) pane: clicking into the right
   // split pane focuses it, but the breadcrumb keeps tracking the main document
   // rather than following focus into the side pane.
-  const primaryPageId = panes[0]?.pageId ?? currentPageId;
+  const {covers} = useLibraryClosed();
+  const openPageId = panes[0]?.pageId ?? currentPageId;
+  const primaryPageId = useCovered(openPageId) || covers ? null : openPageId;
 
   // Crumb clicks act on the primary pane regardless of which pane has focus.
   const goToCrumb = (id: string): void => selectPageInPane(id, 'primary');

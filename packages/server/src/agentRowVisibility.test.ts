@@ -92,6 +92,16 @@ describe('a row that an agent adds to a database', () => {
     expect((await owner.listSuggestions(made.id))[0]).toEqual(suggestion);
   });
 
+  it('goes by the name of its token, whatever it proposes and says', async () => {
+    const page = await owner.savePage({name: 'Notes', data: emptyPageSnapshot()});
+    const typed = {pageId: page.id, kind: 'insert', authorKind: 'human', authorName: 'Eva', target: {}, before: '', after: '', payload: {applyKind: 'append_blocks', blocks: []}} as const;
+    expect(await agent.createSuggestion({...typed})).toMatchObject({authorKind: 'ai', authorName: 'test (agent)'});
+    expect(await owner.createSuggestion({...typed})).toMatchObject({authorKind: 'human', authorName: 'Eva'});
+    const said = {pageId: page.id, authorName: 'Eva', body: [{t: 'Fine'}]};
+    expect(await agent.createComment({...said})).toMatchObject({authorName: 'test (agent)'});
+    expect(await owner.createComment({...said})).toMatchObject({authorName: 'Eva'});
+  });
+
   it('is not proposed at all when the payload is something other than an object', async () => {
     const made = await agent.createRow((await makeDatabase('public')).id, row);
     const show = {applyKind: 'show_row', summary: 'Fix a typo'};
