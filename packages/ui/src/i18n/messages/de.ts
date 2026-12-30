@@ -92,7 +92,7 @@ export const de: PartialMessages = {
       upgradeHint: 'Eine neue Hauptversion. Für das Upgrade startet die App neu. Erstelle am besten vorher eine Sicherung.',
       upgradeAvailable: 'Upgrade verfügbar: v{version}',
       updateHint: 'Du bleibst bei OpenBook {major}. Für das Update startet die App neu.',
-      offerChanged: 'Das verfügbare Update ist jetzt v{version}.',
+      offerChanged: 'Du kannst jetzt das Update auf OpenBook {version} installieren.',
       newestOfMajor: 'Du hast das neueste OpenBook {major}',
       whatsNew: 'Neuigkeiten',
       whatsNewIn: 'Neuigkeiten in OpenBook {version}',

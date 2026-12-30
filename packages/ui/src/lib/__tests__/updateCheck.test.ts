@@ -158,6 +158,18 @@ describe('mapUpdateCheckResponse', () => {
     expect(r.status).toBe('update-available');
   });
 
+  it.each([true, false])('takes only complete version numbers from the service (offers: %s)', (withOffers) => {
+    const read = (update: string, upgrade: string) => mapUpdateCheckResponse('4.4.0', {
+      latestVersion: upgrade, latestMajor: upgrade, latestForCurrentMajor: update,
+      security: {updateAvailable: true, fixedIn: update},
+      ...(withOffers && {offers: {update, upgrade}}),
+    });
+    expect(read('v4.4.9', 'v5.0.0')).toMatchObject({latestForCurrentMajor: '4.4.9', latestMajor: '5.0.0', security: {fixedIn: '4.4.9'}});
+    for (const bad of ['4.4.9/../../evil', '4.4.9 now! Call 555', '4.4.9-rc.1', '4.4', '4.4.9.1', '4.4.9\n5']) {
+      expect(read(bad, bad.replace('4', '5'))).toEqual({status: 'error', error: expect.any(String)});
+    }
+  });
+
   it('maps an unrecognized shape to error', () => {
     expect(mapUpdateCheckResponse('1.69.1', {}).status).toBe('error');
     expect(mapUpdateCheckResponse('1.69.1', null).status).toBe('error');

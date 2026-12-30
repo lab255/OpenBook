@@ -219,7 +219,8 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
       // they count their calls so the scheduler e2e can observe them. Report a
       // staged update (true) so the scheduler's "ready → relaunch" path runs.
       // `__updateDownloadMs` holds the download, so its progress can be seen.
-      downloadAndInstall: async (upgrade) => {
+      downloadAndInstall: async (upgrade, accept) => {
+        if (accept && !accept('1.72.0')) return false;
         count('__updateInstallCalls');
         const ms = (window as unknown as {__updateDownloadMs?: number}).__updateDownloadMs;
         if (ms) await new Promise((resolve) => setTimeout(resolve, ms));

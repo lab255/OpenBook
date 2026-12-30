@@ -27,9 +27,9 @@ import {
   UPGRADE_PROGRESS,
 } from '@/lib/majorUpgrade';
 import {SETTINGS_SECTION_UPDATES_AUTO} from '@/lib/settingsIndex';
-import {UpgradeCancelled, installErrorKey, runDownloadAndInstall, runUpdateCheck, subscribeUpdateCheckResults} from '@/lib/updateRunner';
+import {UpdateChanged, UpgradeCancelled, checkFailedRecently, installErrorKey, runDownloadAndInstall, runUpdateCheck, subscribeUpdateCheckResults} from '@/lib/updateRunner';
 import {getLatestMajorSeen} from '@/lib/updateScheduler';
-import {semverMajor} from '@/lib/updateCheck';
+import {bringsFix, semverMajor} from '@/lib/updateCheck';
 import {cn} from '@/lib/utils';
 import type {TKey} from '@/i18n';
 
@@ -88,12 +88,11 @@ export default function UpdatesSettings() {
   // The last answer. A later check that fails takes nothing off the screen.
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [failed, setFailed] = useState(false);
-  // The one-click install action's progress: `checking` that the version on the
-  // button is still the one on offer, `downloading` while the signed
+  // The one-click install action's progress: `downloading` while the signed
   // update is fetched+staged (runDownloadAndInstall), `installing` while the
   // relaunch that applies it is invoked. On desktop the process ends during
   // `installing`; on web the stub resolves and the button just stays inert.
-  const [installPhase, setInstallPhase] = useState<'checking' | 'downloading' | 'installing' | null>(null);
+  const [installPhase, setInstallPhase] = useState<'downloading' | 'installing' | null>(null);
   // A download / signature-verification / relaunch failure, surfaced inline
   // (assertively — an action the user just took failed) rather than swallowed.
   const [installError, setInstallError] = useState<string | null>(null);
@@ -150,7 +149,6 @@ export default function UpdatesSettings() {
   const check = useCallback(async () => {
     if (!updates || checking) return; // no double-click; the runner also single-flights
     setChecking(true);
-    // The runner stamps the times: "Last checked" must not read as fresh after a failure.
     await runUpdateCheck(updates);
     setChecking(false);
   }, [updates, checking]);
@@ -169,7 +167,7 @@ export default function UpdatesSettings() {
       setLastSuccessAt(getUpdateLastCheckSuccessAt());
       setMajorSeen(getLatestMajorSeen());
     });
-    if (!known && getUpdateCadence() !== 'never') void checkRef.current();
+    if (!known && !checkFailedRecently() && getUpdateCadence() !== 'never') void checkRef.current();
     return unsubscribe;
   }, [updates]);
 
@@ -190,21 +188,14 @@ export default function UpdatesSettings() {
   const install = useCallback(async () => {
     if (!updates || installPhase) return;
     const chosen = updateIn(result);
+    if (!chosen) return;
     setInstallError(null);
     setInstallNote(null);
-    setInstallPhase('checking');
-    // The channel gives whatever is newest by now, so a version that changed since it was
-    // shown is shown first, and installed only when they choose it.
-    const latest = await runUpdateCheck(updates);
-    const offered = updateIn(latest);
-    if (latest.status === 'error' || offered !== chosen) {
-      setInstallPhase(null);
-      if (latest.status !== 'error') setInstallNote(offered ? t('updates.offerChanged', {version: offered}) : t('updates.installNoop'));
-      return;
-    }
     setInstallPhase('downloading');
     try {
-      const staged = await (latest.security?.updateAvailable ? runSecurityUpdate : runDownloadAndInstall)(updates);
+      const staged = bringsFix(chosen, result?.security)
+        ? await runSecurityUpdate(updates, chosen)
+        : await runDownloadAndInstall(updates, undefined, chosen);
       if (!staged) {
         // The pinned manifest had nothing to stage (its 204 path) even though
         // the informational check found a newer version — e.g. no signed build
@@ -230,7 +221,11 @@ export default function UpdatesSettings() {
       await updates.relaunch(); // on desktop the process ends here ...
       setInstallPhase(null); // ... unless they kept the app open
     } catch (e) {
-      if (!(e instanceof UpgradeCancelled)) { // they kept the app open
+      if (e instanceof UpdateChanged) {
+        // Show what can really be installed, and let them choose again.
+        setResult((r) => r && {...r, latestForCurrentMajor: e.version});
+        setInstallNote(t('updates.offerChanged', {version: e.version}));
+      } else if (!(e instanceof UpgradeCancelled)) { // they kept the app open
         console.error('OpenBook: update install failed:', e);
         setInstallError(t(installErrorKey(e)));
       }
@@ -250,7 +245,7 @@ export default function UpdatesSettings() {
   const newerMajor = seenMajorNum !== null && currentMajorNum !== null && seenMajorNum > currentMajorNum ? seenMajorNum : null;
 
   const update = updateIn(result);
-  const security = result?.security?.updateAvailable;
+  const security = !!update && bringsFix(update, result?.security);
   const status = !failed && result && !update && currentMajorNum !== null
     ? newerMajor !== null ? t('updates.newestOfMajor', {major: currentMajorNum}) : t('updates.upToDate')
     : null;
@@ -265,7 +260,7 @@ export default function UpdatesSettings() {
   const upgradeVersion = (downloaded && upgrade.version) || (majorSeen && seenMajorNum === upgradeMajor ? majorSeen : String(upgradeMajor));
   const upgradeProgress = upgrade && UPGRADE_PROGRESS[upgrade.phase];
   // A security fix doesn't wait for an upgrade, unless that is being installed.
-  const updateBlocked = upgrading && !(result?.security?.updateAvailable && upgrade?.phase !== 'installing');
+  const updateBlocked = upgrading && !(security && upgrade?.phase !== 'installing');
 
   const installButton = (kind: 'update' | 'upgrade', label: string, progress: TKey | null | undefined, onClick: () => void) => {
     const Icon = progress ? Loader2 : upgradeReady && kind === 'upgrade' ? RefreshCw : Download;

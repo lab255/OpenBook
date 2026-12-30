@@ -92,7 +92,7 @@ export const zh: PartialMessages = {
       upgradeHint: '这是新的主要版本。升级时应用会重启，建议先备份。',
       upgradeAvailable: '有可用升级：v{version}',
       updateHint: '仍为 OpenBook {major}。更新时应用会重启。',
-      offerChanged: '可用更新已变为 v{version}。',
+      offerChanged: '现在可以安装的更新是 OpenBook {version}。',
       newestOfMajor: '你使用的是最新的 OpenBook {major}',
       whatsNew: '新内容',
       whatsNewIn: 'OpenBook {version} 的新内容',

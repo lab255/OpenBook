@@ -84,10 +84,11 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
     // 204 path) — that's a successful no-op (→ false), not an error, and the
     // caller must not relaunch on it. A staged update returns true. Download/
     // signature failures reject, per the contract; callers own that surface.
-    downloadAndInstall: async (upgrade): Promise<boolean> => {
+    downloadAndInstall: async (upgrade, accept): Promise<boolean> => {
       const update = await findUpdate(upgrade?.major);
       if (!update) return false;
       try {
+        if (accept && !accept(update.version)) return false;
         // Only this exact opt-in on the pinned manifest changes installation.
         // For major upgrades beforeInstall waits for Restart and pending edits.
         const handoff = update.rawJson?.openbookMacBundleId === 'pub.book.open'

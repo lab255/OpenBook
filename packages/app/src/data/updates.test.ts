@@ -35,6 +35,18 @@ it.each([
   expect(close).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ['4.5.0', true],
+  ['4.4.9', false],
+] as const)('downloads an update only once its exact version is accepted: %s, %s', async (accepted, staged) => {
+  vi.mocked(check).mockResolvedValue({
+    currentVersion: '4.4.0', version: '4.5.0', downloadAndInstall: install, close,
+  } as unknown as Awaited<ReturnType<typeof check>>);
+  await expect(createDesktopUpdates().downloadAndInstall(undefined, (version) => version === accepted)).resolves.toBe(staged);
+  expect(install).toHaveBeenCalledTimes(staged ? 1 : 0);
+  expect(close).toHaveBeenCalledOnce();
+});
+
 it('preserves a completed install if releasing the updater handle fails', async () => {
   close.mockRejectedValueOnce(new Error('already closed'));
   vi.mocked(check).mockResolvedValue({

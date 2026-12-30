@@ -191,6 +191,51 @@ describe('UpdateScheduler host', () => {
     expect(platform.check).not.toHaveBeenCalled();
   });
 
+  describe('a check from the open tab', () => {
+    const HALF_DUE = 6.5 * 24 * 60 * 60 * 1000;
+    const open = async (result: UpdateCheckResult, prefs: Record<string, string>) => {
+      const last = String(Date.now() - HALF_DUE);
+      for (const [key, value] of Object.entries({cadence: 'weekly', lastCheckAt: last, ...prefs})) {
+        localStorage.setItem(UPDATE_PREFERENCE_KEYS[key as 'cadence'], value);
+      }
+      // `never` has to be pressed; otherwise the tab looks as it opens.
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const platform = makePlatform(result);
+      mount(platform, <><UpdateScheduler /><UpdatesSettings /></>);
+      await flush();
+      if (prefs.cadence === 'never') {
+        fireEvent.click(screen.getByTestId('check-for-updates'));
+        await flush();
+      }
+      expect(platform.check).toHaveBeenCalledTimes(1);
+      return {platform, moved: localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt) !== last};
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each<[string, UpdateCheckResult, Record<string, string>, number, boolean]>([
+      ['installs a waiting security fix at once', SECURITY_UPDATE, {securityOnly: 'true'}, 1, true],
+      ['downloads no other update with security only', PLAIN_UPDATE, {securityOnly: 'true'}, 0, true],
+      ['downloads nothing with automatic checks off', SECURITY_UPDATE, {cadence: 'never'}, 0, false],
+      ['leaves the timer alone when it fails', {status: 'error', error: 'offline'}, {}, 0, false],
+    ])('%s', async (_, result, prefs, installs, timerMoves) => {
+      const {platform, moved} = await open(result, prefs);
+      expect(platform.install).toHaveBeenCalledTimes(installs);
+      expect(moved).toBe(timerMoves);
+    });
+
+    it('is not repeated each time the tab opens after a failure', async () => {
+      localStorage.setItem(UPDATE_PREFERENCE_KEYS.lastCheckAt, String(Date.now()));
+      const platform = makePlatform({status: 'error', error: 'offline'});
+      for (let i = 0; i < 3; i++) {
+        mount(platform, <UpdatesSettings />);
+        await flush();
+        expect(screen.getByTestId('update-check-result').textContent).toContain('Couldn’t check');
+        cleanup();
+      }
+      expect(platform.check).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('a new major is announced once — and never again on later checks', async () => {
     const platform = makePlatform(NEW_MAJOR);
     const hud = structuredClone(HudDefault);

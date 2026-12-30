@@ -92,7 +92,7 @@ export const ja: PartialMessages = {
       upgradeHint: '新しいメジャーバージョンです。アップグレードするとアプリが再起動します。先にバックアップしておくことをおすすめします。',
       upgradeAvailable: 'アップグレードあり：v{version}',
       updateHint: 'OpenBook {major} のまま更新します。更新するとアプリが再起動します。',
-      offerChanged: '利用できる更新が v{version} に変わりました。',
+      offerChanged: '今インストールできる更新は OpenBook {version} です。',
       newestOfMajor: 'OpenBook {major} の最新版です',
       whatsNew: '新機能',
       whatsNewIn: 'OpenBook {version} の新機能',

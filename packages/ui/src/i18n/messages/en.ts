@@ -2866,7 +2866,7 @@ export const en = {
       upgradeHint: 'A new major version. The app restarts to upgrade, so it’s a good idea to back up first.',
       upgradeAvailable: 'Upgrade available: v{version}',
       updateHint: 'You stay on OpenBook {major}. The app restarts to update.',
-      offerChanged: 'The available update has changed to v{version}.',
+      offerChanged: 'OpenBook {version} is the update you can install now.',
       newestOfMajor: 'You have the latest OpenBook {major}',
       whatsNew: 'What’s new',
       whatsNewIn: 'What’s new in OpenBook {version}',

@@ -219,13 +219,13 @@ export async function upgradeSettled(): Promise<void> {
  * is dropped first, or it would hold the fix back; it stays on offer. One that is being
  * downloaded is dropped when that ends, and one that is being installed goes ahead.
  */
-export async function runSecurityUpdate(updates: UpdatesPlatform): Promise<boolean> {
+export async function runSecurityUpdate(updates: UpdatesPlatform, expected?: string): Promise<boolean> {
   if (work && !installed && current?.phase !== 'installing') {
     dropping = true;
     drop?.();
     await work;
   }
-  return runDownloadAndInstall(updates);
+  return runDownloadAndInstall(updates, undefined, expected);
 }
 
 /** A new check supersedes how the last try ended. */

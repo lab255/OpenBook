@@ -77,8 +77,10 @@ export function semverMajor(v: string): number | null {
   return p ? p[0] : null;
 }
 
-const asVersionString = (v: unknown): string | undefined =>
-  typeof v === 'string' && v.trim() ? v.trim() : undefined;
+/** A complete `x.y.z`, without a leading `v`, or undefined for anything else. Versions go
+ *  into links and buttons, so nothing may follow the numbers. */
+export const asVersionString = (v: unknown): string | undefined =>
+  typeof v === 'string' ? /^v?((?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2})$/.exec(v.trim())?.[1] : undefined;
 
 /** JSON Schema string lengths count Unicode code points, not UTF-16 units. */
 const asContractString = (value: unknown, maxCodePoints?: number): string | undefined => {
@@ -122,10 +124,15 @@ function parseAdvisory(value: unknown): UpdateAdvisory | undefined {
 function parseOffers(value: unknown): {update?: string; upgrade?: string} | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  const known = (v: unknown) => v === null || (typeof v === 'string' && parseSemver(v) !== null);
+  const known = (v: unknown) => v === null || asVersionString(v) !== undefined;
   if (!known(raw.update) || !known(raw.upgrade)) return undefined;
   return {update: asVersionString(raw.update), upgrade: asVersionString(raw.upgrade)};
 }
+
+/** Whether `version` brings the security fix that a check reported. The fix may be listed
+ *  before this machine has a build with it. */
+export const bringsFix = (version: string, security: UpdateSecurityInfo | undefined): boolean =>
+  !!security?.updateAvailable && (!security.fixedIn || compareSemver(version, security.fixedIn) >= 0);
 
 /**
  * Map the check endpoint's response body onto {@link UpdateCheckResult}.
@@ -159,8 +166,7 @@ export function mapUpdateCheckResponse(currentVersion: string, body: unknown): U
   }
 
   const candidate = latestForCurrentMajor ?? latestVersion!;
-  // The fix may be listed before this machine has a build with it.
-  if (offers && security?.fixedIn && compareSemver(candidate, security.fixedIn) < 0) security = {...security, updateAvailable: false};
+  if (offers && security) security = {...security, updateAvailable: bringsFix(candidate, security)};
   const available = semverMajor(candidate) === semverMajor(currentVersion) && compareSemver(candidate, currentVersion) > 0;
   return {
     status: available ? 'update-available' : 'up-to-date',

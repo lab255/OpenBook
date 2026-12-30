@@ -205,8 +205,15 @@ export interface UpdatesPlatform {
    * relaunch (it would just restart onto the same version) or claim an update
    * is ready. Rejects on download / signature-verification failure — callers
    * (the scheduler, the Settings action) surface that as their own error state.
+   *
+   * For an update within this major, call `accept` with the exact version from the signed
+   * channel before downloading it. If it says no, install nothing and resolve `false`. A
+   * host that never calls it can't promise that its button installs the version shown.
    */
-  downloadAndInstall(upgrade?: {major: number; beforeInstall: (version?: string) => Promise<void>}): Promise<boolean>;
+  downloadAndInstall(
+    upgrade?: {major: number; beforeInstall: (version?: string) => Promise<void>},
+    accept?: (version: string) => boolean,
+  ): Promise<boolean>;
   /**
    * The version the signed update channel would give this machine now if it asked for
    * that major, without downloading it. `null` when there is none. Rejects when the

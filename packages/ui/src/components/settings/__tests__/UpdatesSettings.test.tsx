@@ -21,18 +21,23 @@ const SECURITY: UpdateCheckResult = {
 function fakeUpdater() {
   const log: string[] = [];
   // `builds` is what the update channel has for this machine: here not the newest 5.
-  const builds: Record<number, string | undefined> = {5: '5.0.2'};
+  const builds: Record<number, string | undefined> = {4: '4.4.1', 5: '5.0.2'};
   const service = {answer: OFFER, offline: false, builds, lookups: 0};
   const updates: UpdatesPlatform = {
     getAppVersion: async () => '4.4.0',
     checkForUpdate: async () => service.answer,
-    downloadAndInstall: async (upgrade) => {
+    downloadAndInstall: async (upgrade, accept) => {
+      if (!upgrade) {
+        if (accept && !accept(builds[4]!)) return false;
+        log.push(`installed ${builds[4]}`);
+        return true;
+      }
       try {
-        await upgrade?.beforeInstall(builds[upgrade.major]!);
-        log.push(upgrade ? `installed ${upgrade.major}` : 'installed update');
+        await upgrade.beforeInstall(builds[upgrade.major]!);
+        log.push(`installed ${upgrade.major}`);
         return true;
       } finally {
-        if (upgrade) log.push('closed');
+        log.push('closed');
       }
     },
     offeredVersion: async (major) => {
@@ -144,7 +149,7 @@ describe('a downloaded upgrade that waits for a restart', () => {
     await settings(false);
     service.answer = SECURITY;
     await later(DAY * 1.2);
-    expect(log).toEqual(['closed', 'installed update']);
+    expect(log).toEqual(['closed', 'installed 4.4.1']);
     expect(notice()).toEqual(['Security update ready']);
     await settings(true);
     await press('Upgrade to OpenBook 5.1.0');
@@ -274,17 +279,20 @@ describe('the update and the upgrade on offer', () => {
     expect(shown().slice(0, 2)).toEqual(['Couldn’t check for updates. Try again. Last checked just now', 'Security update available: v4.4.1']);
   });
 
-  it('installs only the version on the button', async () => {
+  // Listed before its build is there, and replaced since it was listed.
+  it.each(['4.4.1', '4.4.3'])('installs only the version on the button, and shows it when that is %s', async (build) => {
     const {log, service, updates} = fakeUpdater();
-    service.answer = SECURITY;
+    service.answer = {...SECURITY, latestForCurrentMajor: '4.4.2', security: {updateAvailable: true, fixedIn: '4.4.2'}};
+    service.builds[4] = build;
     app(updates, false);
     await flush();
-    service.answer = {...SECURITY, latestForCurrentMajor: '4.4.2'};
-    await press('Update to OpenBook 4.4.1');
-    expect(log).toEqual([]);
-    expect(screen.getByTestId('install-note').textContent).toBe('The available update has changed to v4.4.2.');
     await press('Update to OpenBook 4.4.2');
-    expect(log).toEqual(['installed update', 'restarted']);
+    expect(log).toEqual([]);
+    expect(screen.getByTestId('install-note').textContent).toBe(`OpenBook ${build} is the update you can install now.`);
+    // Only one that brings the fix is called a security update.
+    expect(screen.getByTestId('update-available').textContent).toBe(`${build === '4.4.1' ? 'Update' : 'Security update'} available: v${build}`);
+    await press(`Update to OpenBook ${build}`);
+    expect(log).toEqual([`installed ${build}`, 'restarted']);
   });
 
   it('does not look by itself with automatic checks off', async () => {
