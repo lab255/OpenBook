@@ -3715,7 +3715,7 @@ export const en = {
     comment: 'They can also comment',
     commentHint: 'That includes suggesting changes.',
     commentStill: 'Comments without signing in are still on',
-    commentStillHint: 'It does nothing while everyone signs in. It applies again when the web address is opened.',
+    commentStillHint: 'Nobody can use it at the web address while everyone signs in. It applies there again when the address is opened.',
     edit: 'They can also change pages',
     nothingAtAddress: 'Nothing at the web address',
     signInAt: 'Everyone signs in at {host}.',

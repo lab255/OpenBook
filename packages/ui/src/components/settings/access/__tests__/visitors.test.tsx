@@ -237,16 +237,18 @@ it('turns comments off without touching what can be opened', async () => {
   const {save} = library({info: {guestAccess: 'write'}, gate: 'restricted'});
   // Nobody can comment there now, so it doesn’t say that they can.
   expect(screen.queryByText('They can also comment')).toBeNull();
-  expect(screen.getByText('It does nothing while everyone signs in. It applies again when the web address is opened.')).toBeTruthy();
+  expect(screen.getByText('Nobody can use it at the web address while everyone signs in. It applies there again when the address is opened.')).toBeTruthy();
   const comments = screen.getByRole('switch', {name: /Comments without signing in are still on/});
   expect(comments.getAttribute('aria-checked')).toBe('true');
   // It stands inside the choice that holds, and the arrow keys stay its own.
   expect(comments.closest('[role=radiogroup]')).toBeTruthy();
   expect(comments.closest('[role=radio]')).toBeNull();
+  comments.focus();
   fireEvent.click(comments);
   await waitFor(() => expect(save).toHaveBeenCalledWith({guestAccess: 'read', defaultVisibility: 'members'}));
-  // Comments on shared pages only aren't offered again.
+  // Comments on shared pages only aren't offered again. The keyboard goes to the choice they belonged to.
   await waitFor(() => expect(screen.queryByRole('switch')).toBeNull());
+  expect(document.activeElement).toBe(radio('Nothing at the web address'));
   expect(marked()).toEqual(['nothingAtAddress']);
 });
 

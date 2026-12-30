@@ -1950,7 +1950,7 @@ export const ja: PartialMessages = {
     comment: 'コメントもできる',
     commentHint: '変更の提案も含まれます。',
     commentStill: 'サインインなしのコメントがまだオンです',
-    commentStillHint: '全員がサインインする間は何も起きません。Webアドレスを公開すると、また有効になります。',
+    commentStillHint: '全員がサインインする間、Webアドレスでは誰も使えません。アドレスを公開すると、そこでまた有効になります。',
     edit: 'ページの変更もできる',
     nothingAtAddress: 'Webアドレスではなし',
     signInAt: '{host} では全員がサインインします。',

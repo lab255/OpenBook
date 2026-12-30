@@ -1,4 +1,4 @@
-import {useRef, type KeyboardEvent, type ReactNode} from 'react';
+import {useLayoutEffect, useRef, type KeyboardEvent, type ReactNode} from 'react';
 import {cn} from '@/lib/utils';
 
 export interface Choice<T extends string> {
@@ -10,6 +10,21 @@ export interface Choice<T extends string> {
   disabled?: boolean;
   /** What else can be set for it, inside it and below its line. */
   more?: ReactNode;
+}
+
+/** What else a choice has to set. If it goes away while it has the keyboard, the choice gets it. */
+function More({children}: {children: ReactNode}) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const own = box.current;
+    const choice = own?.previousElementSibling;
+    return () => {
+      // A switch that was turned off in the meantime has let go of it.
+      const here = document.activeElement === document.body || own?.contains(document.activeElement);
+      if (here && choice instanceof HTMLElement) choice.focus({preventScroll: true});
+    };
+  }, []);
+  return <div ref={box} className="pb-2 pl-8.5 pr-2">{children}</div>;
 }
 
 /**
@@ -64,7 +79,7 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
                   {hint && <span className="block break-words text-xs text-muted-foreground">{hint}</span>}
                 </span>
               </button>
-              {more && <div className="pb-2 pl-8.5 pr-2">{more}</div>}
+              {more && <More>{more}</More>}
             </div>
           );
         })}

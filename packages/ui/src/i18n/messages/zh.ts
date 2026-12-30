@@ -1949,7 +1949,7 @@ export const zh: PartialMessages = {
     comment: '他们还可以评论',
     commentHint: '包括提出修改建议。',
     commentStill: '无需登录即可评论的设置仍处于开启状态',
-    commentStillHint: '在所有人都需要登录期间，它不起作用。开放网址后，它会再次生效。',
+    commentStillHint: '在所有人都需要登录期间，没有人能通过网址使用它。开放网址后，它会在那里再次生效。',
     edit: '他们还可以更改页面',
     nothingAtAddress: '通过网址无法打开',
     signInAt: '在 {host}，所有人都需要登录。',

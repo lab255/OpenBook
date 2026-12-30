@@ -110,7 +110,7 @@ export function Visitors({info, summary, web, host, network, again}: {
     nothingAtAddress: say(t('visitors.signInAt', {host: host ?? ''}), network === 'on' && t(inside === 'every' ? 'visitors.networkEvery' : 'visitors.networkShared'), network === 'unknown' && t('access.lanUnknownHint')),
     accounts: t('visitors.accountsHint'),
   };
-  // Where everyone signs in, an older setting for comments is still there, but does nothing.
+  // An older setting for comments is still there where everyone signs in, but nobody can use it.
   const still = shown.access === 'nothingAtAddress';
   const writes = t(still ? 'visitors.commentStill' : owned ? 'visitors.comment' : 'visitors.edit');
   const writesHint = still ? t('visitors.commentStillHint') : owned && t('visitors.commentHint');

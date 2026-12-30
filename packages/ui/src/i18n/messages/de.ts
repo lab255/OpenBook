@@ -1951,7 +1951,7 @@ export const de: PartialMessages = {
     comment: 'Man kann auch kommentieren',
     commentHint: 'Dazu gehört auch, Änderungen vorzuschlagen.',
     commentStill: 'Kommentieren ohne Anmeldung ist noch an',
-    commentStillHint: 'Das bewirkt nichts, solange sich alle anmelden. Es gilt wieder, wenn die Webadresse geöffnet wird.',
+    commentStillHint: 'Unter der Webadresse kann das niemand nutzen, solange sich dort alle anmelden. Es gilt dort wieder, wenn die Adresse geöffnet wird.',
     edit: 'Man kann Seiten auch ändern',
     nothingAtAddress: 'Nichts über die Webadresse',
     signInAt: 'Unter {host} melden sich alle an.',
