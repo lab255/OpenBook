@@ -125,7 +125,8 @@ closed as it was:
 The Share dialog says how many pages of each kind there will be before the change
 is made (`keeps` in the answer of `GET /api/pages/:id/sharing`). It counts those
 the person can open, and says "at least" if there are others. The pages under one
-of them are not counted if they need nothing themselves.
+of them are not counted if they need nothing themselves. `lose` is the number of these
+pages that the person making the change could no longer open, and the dialog says so.
 
 **When a page stops sharing its setting** with the pages under it, they have what
 their place gives them, but never more than before. `underAfter` in the same answer
@@ -175,9 +176,10 @@ What the tests cover:
   the page they opened, until somebody includes the pages under it.
 - **What is handed on is stored by itself**: the setting, and each person's level,
   for the pages below. It never counts for more than the page's own. An update
-  that doesn't mention `under` leaves it as it is, or closes the pages below along
-  with the page. `under: false` always ends it. `underVisibility` in the answer is
-  the setting handed on, where that isn't the page's own.
+  that doesn't mention `under` leaves it at what the page handed on until then, or
+  closes the pages below along with the page. `under: false` always ends it.
+  `underVisibility` in the answer is the setting handed on, where that isn't the
+  page's own.
 - **Pages that stay out.** Nothing from above reaches a page set to "only people
   added here", or one that is kept separate (`ownAccess`). A page with another
   setting of its own keeps it, but people added above still reach it. The ledger
@@ -201,5 +203,19 @@ What the tests cover:
 - **Agent tokens** can't share. A page or row they add under a shared page stays
   out of the share, unless agents may edit that page directly. Their moves never
   open a page. Rows that the built-in assistant adds follow the same rule.
+- **A row that waits to be shown** is open to nobody from above until somebody accepts
+  it. The suggestion says who that lets in, by the rule on names above (`wouldReach`).
+- **Whoever a page is shared with from above is one of its people.** They see its
+  comments and suggestions and files that wait for review, and they keep the page while it
+  is in the trash. Whoever only reaches it through a general setting from above does not.
+- **Search** ranks the pages that somebody could find in the lists, by the same rules.
 - **Imports** open no page because of where it lands. A backup brings its own
   shares back as they were.
+
+**Going back to an older version.** Versions before this one don't know what a page
+shares with the pages under it. There, a page that is closed only because of a page above
+it follows the library's default. So before going back, set such pages to "Only people
+invited" one by one. The same goes for restoring a backup from this version in an older one.
+Pages that were moved or opened there have what their place gives them once this version
+runs again: a page moved under a shared page is open to its people, and the pages under a
+closed page inside a shared section open with that page.

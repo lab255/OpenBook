@@ -84,6 +84,9 @@ export interface PageSharing {
   moreAbove: number;
   /** For a page that is kept separate: who would reach it otherwise. */
   apartFrom?: {names: string[]; more: number};
+  /** For a page that only people added there can open: who from above could as well, if it
+   *  had no setting of its own. */
+  wouldReach?: {names: string[]; more: number};
   /**
    * What would keep the pages under it as closed as they are, if you shared this page
    * `only`, or gave it another general setting without the pages under it. Changes that
@@ -115,6 +118,8 @@ export interface SharingKept {
   setting: number;
   /** Whether there are pages under it that you can't open, so there may be more. */
   atLeast: boolean;
+  /** How many of them all you could no longer open yourself. Left out for none. */
+  lose?: number;
 }
 
 /** Who could newly open a page, and those under it, at the place it would move to. */

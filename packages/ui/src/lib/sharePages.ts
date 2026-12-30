@@ -4,14 +4,14 @@ import type {EffectiveVisibility, PageSharing, PageVisibility, PageVisibilitySet
 
 const OPENNESS: Record<EffectiveVisibility, number> = {restricted: 0, members: 1, authenticated: 2, public: 3};
 
-/** Who can really open the page, or `null` while the library's default isn't known. */
+/** Who can really open the page, or `null` while that takes the library's default and it isn't known. */
 export function effectiveScope(
   scope: PageVisibility, {above, ownAccess}: Pick<PageVisibilitySettings, 'above' | 'ownAccess'>, library: EffectiveVisibility | null,
 ): EffectiveVisibility | null {
   if (scope !== 'inherit') return scope;
   if (!above) return library;
   // A page kept out of a share still never opens wider than what is above it.
-  if (ownAccess) return library && OPENNESS[library] < OPENNESS[above.visibility] ? library : above.visibility;
+  if (ownAccess) return library && (OPENNESS[library] < OPENNESS[above.visibility] ? library : above.visibility);
   return above.visibility;
 }
 

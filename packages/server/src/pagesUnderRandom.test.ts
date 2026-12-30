@@ -15,7 +15,7 @@ import {
 } from '@book.dev/sdk';
 import {idsWithin, readAccessNodes, type AccessNodes} from './accessTree';
 import {PgliteDb} from './db';
-import {foldAccess} from './pageAccess';
+import {accessAt, foldAccess} from './pageAccess';
 import {PageStore} from './store';
 
 const TREES = 400;
@@ -145,6 +145,8 @@ interface Change {
   under: boolean;
   /** Who makes it, where that isn't the owner. */
   by?: string;
+  /** It says nothing at all of the pages under it. */
+  silent?: boolean;
   /** What the answer before it said about pages it would keep separate. */
   keeps?: 'only' | PageVisibility;
   /** Adds a page or row here, and answers with it. */
@@ -205,6 +207,7 @@ const change = async (roll: Dice, ids: string[], nodes: AccessNodes, could: Map<
     if (chance(20)) update.ownAccess = chance(30);
     return {
       says: `${name} ${JSON.stringify(update)}`, page, under: update.underForAll ?? update.under ?? false, by,
+      silent: update.underForAll === undefined && update.under === undefined,
       ...(Object.keys(update).length === 1 && update.visibility !== node.visibility ? {keeps: update.visibility} : {}),
       run: () => store.setPageVisibility(page, update, {by: as}),
     };
@@ -222,7 +225,7 @@ const change = async (roll: Dice, ids: string[], nodes: AccessNodes, could: Map<
     const under = pick([undefined, true, false]);
     const [who, level] = [pick(ADDED), pick(LEVELS)];
     return {
-      says: `${name} + ${who} ${level} ${under}`, page, under: under === true, by,
+      says: `${name} + ${who} ${level} ${under}`, page, under: under === true, by, silent: under === undefined,
       run: () => store.setPageAcl(page, {subject: user(who).subject!, level, ...(under === undefined ? {} : {under})}, as),
     };
   }
@@ -253,6 +256,8 @@ describe('any change to who can open a page', () => {
     let refused = 0;
     let forbidden = 0;
     let separated = 0;
+    let lost = 0;
+    let marked = 0;
     let added = 0;
     let copied = 0;
     for (let seed = 1; seed <= TREES; seed += 1) {
@@ -266,12 +271,14 @@ describe('any change to who can open a page', () => {
       for (let i = 0; i < CHANGES; i += 1) {
         const before = await readAccessNodes(db, null);
         const could = await whoCan(before);
-        const {says, page, under, by, keeps, addsTo, copies, run} = await change(roll, ids, before, could, moved);
+        const {says, page, under, by, silent, keeps, addsTo, copies, run} = await change(roll, ids, before, could, moved);
         said.push(by ? `${by}: ${says}` : says);
         const tell = (what: string) => wrong.push(`tree ${seed}, library ${library}: ${JSON.stringify(pages)}\n  ${said.join('; ')}\n  ${what}`);
         moved = says.includes(' moves to ') ? ids.find((id) => before.get(id)?.name === says.split(' ')[0]) ?? null : moved;
         const expected = keeps && !before.get(page!)!.trashed
           ? (await store.pageSharing(page!, owner)).keeps?.[keeps] ?? {separate: 0, same: true, setting: 0, atLeast: false} : null;
+        // What the person who makes it is told that they would lose.
+        const theirs = keeps && by && !before.get(page!)!.trashed ? (await store.pageSharing(page!, user(by))).keeps?.[keeps]?.lose ?? 0 : null;
         if (page && before.get(page)!.up && (before.get(page)!.visibility === 'restricted' || before.get(page)!.ownAccess)) closedInShared += 1;
         const inside = new Set(page && under ? await idsWithin(db, [page]) : []);
         const actor = by ? ADDED.indexOf(by) : null;
@@ -280,9 +287,9 @@ describe('any change to who can open a page', () => {
           if (/in trash/.test(error.message)) refused += 1;
           else if (actor !== null && /change every page/.test(error.message)) {
             forbidden += 1;
-            const theirs = [...before.keys()].every((id) => id === page || before.get(id)!.trashed || could.get(id)![actor] === 2
+            const allTheirs = [...before.keys()].every((id) => id === page || before.get(id)!.trashed || could.get(id)![actor] === 2
               || !(inside.has(id) || goesWith(before, id, page!)));
-            if (theirs) tell(`${by} was refused, but nothing opens that they can't change`);
+            if (allTheirs) tell(`${by} was refused, but nothing opens that they can't change`);
           } else throw error;
           return null;
         });
@@ -295,6 +302,26 @@ describe('any change to who can open a page', () => {
           if (fixed.length !== expected.setting) tell(`gave ${fixed.length} pages the setting they had, but said ${expected.setting}`);
           if (expected.same && newly.some(({id}) => `${can.get(id)}` !== `${could.get(id)}`)) tell('said that nothing changes on pages it keeps separate');
           separated += newly.length;
+          const gone = [...newly, ...fixed].filter(({id}) => could.get(id)![actor ?? -1] > 0 && can.get(id)![actor!] === 0).length;
+          if (theirs !== null && theirs !== gone) tell(`${by} lost ${gone} of them, but was told ${theirs}`);
+          if (gone) lost += 1;
+        }
+        // Without a word on the pages under it, a page that is added there later has no more
+        // of what this page handed on than one added before the change.
+        if (silent && made !== null && !before.get(page!)!.trashed) {
+          const handedOn = (nodes: AccessNodes, row: boolean) => {
+            const access = accessAt(nodes, {id: 'later', up: page, row}, library);
+            const level = (who: string) => access.grants.filter(({from, grant}) => from === page && grant.subject === user(who).subject).map(({grant}) => LEVELS.indexOf(grant.level) + 1)[0] ?? 0;
+            return {open: LIBRARY.indexOf(access.visibility), levels: ADDED.map(level)};
+          };
+          for (const row of [false, true]) {
+            const [was, now] = [handedOn(before, row), handedOn(after, row)];
+            if (before.get(page!)!.visibilityUnder) {
+              marked += 1;
+              if (now.open > was.open) tell(`a ${row ? 'row' : 'page'} added there later would be ${LIBRARY[now.open]}, not ${LIBRARY[was.open]}`);
+            }
+            if (now.levels.some((level, who) => level > was.levels[who])) tell(`a ${row ? 'row' : 'page'} added there later gives ${now.levels}, not ${was.levels}`);
+          }
         }
         if (copies && typeof made === 'string') {
           copied += 1;
@@ -335,6 +362,7 @@ describe('any change to who can open a page', () => {
     expect(opened).toBeGreaterThan(TREES / 4);
     expect(closedInShared).toBeGreaterThan(TREES);
     expect(refused).toBeLessThan(TREES / 2);
-    expect(Math.min(forbidden, separated, added, copied)).toBeGreaterThan(TREES / 40);
+    expect(Math.min(forbidden, separated, added, copied, marked)).toBeGreaterThan(TREES / 40);
+    expect(lost).toBeGreaterThan(0);
   }, 300_000);
 });

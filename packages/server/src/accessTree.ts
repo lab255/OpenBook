@@ -170,13 +170,16 @@ export async function changeSharing(
   return {nodes: before.nodes, access: affected};
 }
 
-/** What the pages under a page keep when its own setting changes: no more than they had.
- *  Nothing is left to keep when the page takes its place's setting, and that is as closed.
- *  "Only people added here" is always kept: it holds back people as well. */
-export function keptUnder(nodes: AccessNodes, id: string, had: EffectiveVisibility, setting: PageVisibility, library: EffectiveVisibility): EffectiveVisibility | null {
+/** What the pages under a page keep when its own setting changes: no more than it handed on
+ *  until then, which can be less than what is stored for them. Nothing is left to keep when
+ *  the page takes its place's setting, and that is as closed. "Only people added here" is
+ *  always kept: it holds back people as well. */
+export function keptUnder(nodes: AccessNodes, id: string, setting: PageVisibility, ownAccess: boolean, library: EffectiveVisibility): EffectiveVisibility | null {
+  const {up, row, visibilityUnder} = nodes.get(id)!;
+  const had = visibilityUnder && foldAccess(nodes, library)(id)!.passes.visibility;
+  if (!had) return null;
   if (setting !== 'inherit') return narrowerSetting(had, setting);
   if (had === 'restricted') return had;
-  const {up, row, ownAccess} = nodes.get(id)!;
   const place = accessAt(nodes, {id, up, row, ownAccess}, library).visibility;
   return narrowerSetting(place, had) === place ? null : had;
 }
@@ -184,12 +187,13 @@ export function keptUnder(nodes: AccessNodes, id: string, had: EffectiveVisibili
 /**
  * What sharing only the page itself (`only`), or giving it another general setting that
  * says nothing of the live pages under it, would do to keep those as closed as they are.
- * Only pages that `counts` allows are counted, and changes without any are left out.
+ * Only pages that `reads` allows are counted, and changes without any are left out. It is
+ * asked again with what a page would have then, for those that the person would lose.
  */
-export function keptAlone(before: AccessWithin, id: string, library: EffectiveVisibility, counts: (id: string) => boolean): NonNullable<PageSharing['keeps']> {
+export function keptAlone(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string, then?: {node: StoredAccessNode; access: PageAccess}) => boolean): NonNullable<PageSharing['keeps']> {
   const page = before.nodes.get(id)!;
   const live = [...before.access.keys()].filter((one) => one !== id && !before.nodes.get(one)!.trashed);
-  const seen = new Set(live.filter(counts));
+  const seen = new Set(live.filter((one) => reads(one)));
   const out: NonNullable<PageSharing['keeps']> = {};
   const note = (what: keyof typeof out, change: Partial<AccessNode>): void => {
     const nodes: AccessNodes = new Map(before.nodes).set(id, {...page, ...change});
@@ -199,12 +203,16 @@ export function keptAlone(before: AccessWithin, id: string, library: EffectiveVi
     if (!patches.length) return;
     for (const [one, patch] of patches) nodes.set(one, {...nodes.get(one)!, ...patch});
     const after = foldAccess(nodes, library);
-    out[what] = {separate: separate.length, same: separate.every((one) => sameAccess(before.access.get(one)!, after(one)!)), setting, atLeast: seen.size < live.length};
+    const lose = patches.filter(([one]) => !reads(one, {node: nodes.get(one)!, access: after(one)!})).length;
+    out[what] = {
+      separate: separate.length, same: separate.every((one) => sameAccess(before.access.get(one)!, after(one)!)), setting, atLeast: seen.size < live.length,
+      ...(lose ? {lose} : {}),
+    };
   };
   note('only', {visibilityUnder: null, grants: page.grants.map((grant) => ({...grant, under: null}))});
   for (const visibility of PAGE_VISIBILITIES) {
     if (visibility === page.visibility) continue;
-    note(visibility, {visibility, visibilityUnder: page.visibilityUnder && keptUnder(before.nodes, id, page.visibilityUnder, visibility, library)});
+    note(visibility, {visibility, visibilityUnder: keptUnder(before.nodes, id, visibility, page.ownAccess, library)});
   }
   return out;
 }

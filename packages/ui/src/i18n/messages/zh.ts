@@ -1841,7 +1841,7 @@ export const zh: PartialMessages = {
     appsTitle: '此地址仅供应用使用',
     apps: {mac: '如果它属于这台 Mac，请在资料库菜单中选择这台 Mac 的资料库。', computer: '如果它属于这台电脑，请在资料库菜单中选择这台电脑的资料库。'},
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast', string>} : {sharePages: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast' | 'lose' | 'loseAll' | 'loseSome' | 'comma' | 'rowAlso' | 'rowAlsoMore' | 'rowAlsoOne' | 'rowAlsoMany', string>} : {sharePages: {
     label: '共享范围',
     withOne: '包括其下 1 个页面',
     withMany: '包括其下 {n} 个页面',
@@ -1896,6 +1896,14 @@ export const zh: PartialMessages = {
     bothManyOne: '{n} 个其下页面将单独管理，另有 {m} 个将保留当前设置。',
     bothManyMany: '{n} 个其下页面将单独管理，另有 {m} 个将保留当前设置。',
     atLeast: '至少 {n}',
+    lose: '你将无法再打开它。',
+    loseAll: '你将无法再打开它们。',
+    loseSome: '你将无法再打开其中 {n} 个。',
+    comma: '、',
+    rowAlso: '让所有能看到此数据库的人（包括{names}）都能看到这一行。',
+    rowAlsoMore: '让所有能看到此数据库的人（包括{names}及另外 {n} 人）都能看到这一行。',
+    rowAlsoOne: '让所有能看到此数据库的人（包括上层页面的 1 位共享对象）都能看到这一行。',
+    rowAlsoMany: '让所有能看到此数据库的人（包括上层页面的 {n} 位共享对象）都能看到这一行。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {moveAccess: Record<'title' | 'titleTop' | 'public' | 'authenticated' | 'members' | 'onePerson' | 'people' | 'onePersonHidden' | 'peopleHidden' | 'inAll' | 'closes' | 'closesToo' | 'if' | 'ifShared' | 'cannot' | 'go' | 'keep' | 'move', string>} : {moveAccess: {
     if: '如果在那里共享“{page}”：',

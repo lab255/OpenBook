@@ -4452,11 +4452,12 @@ export class PageStore {
   }
 
   /** What a principal can do on each of the pages that were read. */
-  private async accessCheck(tx: Db, principal: Principal, {nodes}: {nodes: AccessNodes}): Promise<(id: string) => Decision> {
+  private async accessCheck(tx: Db, principal: Principal, {nodes}: {nodes: AccessNodes}): Promise<(id: string, then?: {node: StoredAccessNode; access: PageAccess}) => Decision> {
     const base = await new PageStore(tx).accessBase(principal);
     const access = foldAccess(nodes, base.full.defaultVisibility ?? 'members');
     const known = new Map<string, Decision>();
-    return (id) => {
+    return (id, then) => {
+      if (then) return this.decide(principal, then.node, then.access, base);
       const decision = known.get(id) ?? this.decide(principal, nodes.get(id)!, access(id)!, base);
       known.set(id, decision);
       return decision;
@@ -6001,9 +6002,9 @@ export class PageStore {
       // becomes more closed than that.
       const stated = update.underForAll ?? update.under;
       const had = before.visibility_under;
-      const under = stated !== undefined ? (stated && visibility !== 'inherit' ? visibility : null)
-        : had && update.visibility !== undefined ? keptUnder(await readAccessNodes(tx, [pageId]), pageId, had, visibility, await this.libraryVisibility(tx)) : had;
       const ownAccess = update.ownAccess ?? before.own_access;
+      const under = stated !== undefined ? (stated && visibility !== 'inherit' ? visibility : null)
+        : had && update.visibility !== undefined ? keptUnder(await readAccessNodes(tx, [pageId]), pageId, visibility, ownAccess, await this.libraryVisibility(tx)) : had;
       // To put a page back with what is above it, and nothing else, is for all of them.
       const includes = stated ?? (update.ownAccess === false && update.visibility === undefined);
       const listed = update.listed ?? before.listed;
@@ -6182,9 +6183,9 @@ export class PageStore {
       await lockAccessTree(tx);
       await this.assertPageLiveTx(tx, pageId);
       const key = subject ? 'subject = $2' : 'lower(email) = $2';
-      const [had] = await tx.query<{under: AclLevel | null}>(`SELECT under FROM page_acl WHERE page_id = $1 AND ${key}`, [pageId, subject ?? email]);
+      const [had] = await tx.query<{level: AclLevel; under: AclLevel | null}>(`SELECT level, under FROM page_acl WHERE page_id = $1 AND ${key}`, [pageId, subject ?? email]);
       // Left out, the person can do no more on the pages under this one than before.
-      const under = grant.under === undefined ? had?.under && lowerLevel(had.under, grant.level) : grant.under ? grant.level : null;
+      const under = grant.under === undefined ? had?.under && lowerLevel(lowerLevel(had.under, had.level), grant.level) : grant.under ? grant.level : null;
       const replace = async (): Promise<PageAcl> => {
         await tx.query(`DELETE FROM page_acl WHERE page_id = $1 AND ${key}`, [pageId, subject ?? email]);
         const rows = await tx.query<AclRow>(
@@ -6236,7 +6237,7 @@ export class PageStore {
       const can = await this.accessCheck(tx, principal, {nodes});
       const page = nodes.get(pageId)!;
       // What anybody was added to above is for those to know who manage that page.
-      const above = page.up && page.visibility !== 'restricted' ? foldAccess(nodes, library)(page.up)!.passes.grants : [];
+      const above = page.up ? foldAccess(nodes, library)(page.up)!.passes.grants : [];
       const shown = above.filter(({from}) => can(from).canWrite).map(({from, grant}) => ({
         subject: grant.subject ?? null, email: grant.email ?? null, level: grant.level, page: {id: from, name: nodes.get(from)!.name},
       }));
@@ -6244,14 +6245,16 @@ export class PageStore {
       const known = new Set(shown.map(who));
       const after = underAfter(nodes, pageId, library, (id) => can(id).canRead);
       const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
+      const others = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
       return {
         people: sharingUnder(nodes, pageId, library, 'people', can),
         visibility: sharingUnder(nodes, pageId, library, 'visibility', can),
-        keeps: keptAlone(within, pageId, library, (id) => can(id).canRead),
+        keeps: keptAlone(within, pageId, library, (id, then) => can(id, then).canRead),
         ...(after ? {underAfter: after} : {}),
         above: standsAlone(page) ? [] : shown,
         moreAbove: standsAlone(page) ? 0 : more,
-        ...(standsAlone(page) && above.length ? {apartFrom: {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more}} : {}),
+        // One that is closed and also kept separate would still be kept separate without its setting.
+        ...(!above.length ? {} : page.visibility === 'restricted' ? page.ownAccess ? {} : {wouldReach: others} : page.ownAccess ? {apartFrom: others} : {}),
       };
     });
   }

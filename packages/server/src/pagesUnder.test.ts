@@ -434,6 +434,40 @@ describe('a page under one that is opened alone', () => {
     expect(await readers(under)).toEqual(['ann', 'bo*']);
   });
 
+  it('says so to somebody who loses it that way', async () => {
+    const top = await page('Section');
+    await share(top, 'ann');
+    const middle = await page('Pay', top, 'restricted');
+    const under = [await page('Notes', middle), await page('More notes', middle), await page('Later', middle)];
+    await share(middle, 'bo', {level: 'write', under: true}, principal('owner'));
+    await share(under[1], 'bo', {level: 'read'});
+    const keeps = async (who: string) => (await send<PageSharing>(who, 'GET', `/api/pages/${middle}/sharing`)).body.keeps!.public;
+    // They see one of the three in its own right, and the others only through this page.
+    expect(await keeps('bo')).toEqual({separate: 3, same: false, setting: 0, atLeast: false, lose: 2});
+    expect(await keeps('owner')).toEqual({separate: 3, same: false, setting: 0, atLeast: false});
+    expect((await send('bo', 'PUT', `/api/pages/${middle}/visibility`, {visibility: 'public'})).status).toBe(200);
+    expect(await Promise.all(under.map(readers))).toEqual([[], ['bo'], []]);
+  });
+
+  it('hands on no more than before to pages that are added later', async () => {
+    // Stored while the library was open: now the page hands on what the library has.
+    const top = await page('Guide', null, 'public');
+    await store.setPageVisibility(top, {underForAll: true});
+    await store.updateInstanceConfig({defaultVisibility: 'restricted'});
+    await db.query('UPDATE pages SET visibility = \'inherit\' WHERE id = $1', [top]);
+    await store.setPageVisibility(top, 'authenticated');
+    expect(await readers(top)).toEqual(['ann', 'bo', 'cy', 'stranger']);
+    expect(await readers(await page('Later', top))).toEqual([]);
+
+    // The same for a person whose level here was lower than the one stored for the pages under it.
+    await db.query('INSERT INTO page_acl (page_id, subject, level, under) VALUES ($1, $2, \'read\', \'write\')', [top, subjectOf('ann')]);
+    const before = await page('Before', top);
+    expect(await readers(before)).toEqual(['ann']);
+    await share(top, 'ann', {level: 'write'});
+    expect(await readers(top)).toContain('ann*');
+    for (const id of [before, await page('Later', top)]) expect(await readers(id)).toEqual(['ann']);
+  });
+
   it('goes on following the library, so that a stricter default closes it', async () => {
     await store.updateInstanceConfig({defaultVisibility: 'authenticated'});
     const top = await page('Section');
@@ -639,6 +673,11 @@ describe('before sharing', () => {
       expect(body).toMatchObject({above: [], moreAbove: 0});
       expect(body).not.toHaveProperty('apartFrom');
     }
+    // Who could open it as well without that setting, by the same rule on names.
+    expect((await sharing('owner')).wouldReach).toEqual({names: [subjectOf('ann'), 'kim@example.com'], more: 0});
+    expect((await hidden()).wouldReach).toEqual({names: [], more: 2});
+    await store.setPageVisibility(under, {ownAccess: true});
+    expect(await sharing('owner')).not.toHaveProperty('wouldReach');
   });
 
   it('names the page a setting comes from only to somebody who can open it', async () => {

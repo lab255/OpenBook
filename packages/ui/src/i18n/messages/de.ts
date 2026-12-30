@@ -1844,7 +1844,7 @@ export const de: PartialMessages = {
     appsTitle: 'Diese Adresse ist nur für Apps',
     apps: {mac: 'Wenn sie zu diesem Mac gehört, wähle die Bibliothek dieses Macs im Bibliotheksmenü.', computer: 'Wenn sie zu diesem Computer gehört, wähle die Bibliothek dieses Computers im Bibliotheksmenü.'},
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast', string>} : {sharePages: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast' | 'lose' | 'loseAll' | 'loseSome' | 'comma' | 'rowAlso' | 'rowAlsoMore' | 'rowAlsoOne' | 'rowAlsoMany', string>} : {sharePages: {
     label: 'Was teilen',
     withOne: 'Mit der Seite darunter',
     withMany: 'Mit den {n} Seiten darunter',
@@ -1899,6 +1899,14 @@ export const de: PartialMessages = {
     bothManyOne: '{n} Seiten darunter werden getrennt gehalten, und {m} behält ihre jetzige Einstellung.',
     bothManyMany: '{n} Seiten darunter werden getrennt gehalten, und {m} behalten ihre jetzige Einstellung.',
     atLeast: 'Mindestens {n}',
+    lose: 'Du kannst sie dann nicht mehr öffnen.',
+    loseAll: 'Du kannst sie dann nicht mehr öffnen.',
+    loseSome: 'Du kannst {n} davon dann nicht mehr öffnen.',
+    comma: ', ',
+    rowAlso: 'Diese Zeile für alle sichtbar machen, die ihre Datenbank sehen können, auch für {names}.',
+    rowAlsoMore: 'Diese Zeile für alle sichtbar machen, die ihre Datenbank sehen können, auch für {names} und {n} weitere.',
+    rowAlsoOne: 'Diese Zeile für alle sichtbar machen, die ihre Datenbank sehen können, auch für 1 Person, mit der die Seiten darüber geteilt sind.',
+    rowAlsoMany: 'Diese Zeile für alle sichtbar machen, die ihre Datenbank sehen können, auch für {n} Personen, mit denen die Seiten darüber geteilt sind.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {moveAccess: Record<'title' | 'titleTop' | 'public' | 'authenticated' | 'members' | 'onePerson' | 'people' | 'onePersonHidden' | 'peopleHidden' | 'inAll' | 'closes' | 'closesToo' | 'if' | 'ifShared' | 'cannot' | 'go' | 'keep' | 'move', string>} : {moveAccess: {
     if: 'Wenn du „{page}“ dort teilst:',

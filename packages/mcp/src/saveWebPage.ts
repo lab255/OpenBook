@@ -341,6 +341,8 @@ async function storeArticle(article: Article, asked: string, input: SaveWebPageI
   const saved = today();
   const data = snapshotOf(article, saved);
   const values = database ? columnValues(database, {url: article.url, author: article.author, site: article.site, published: article.published, saved}) : {};
+  // Nobody has looked at the page yet. So whoever the parent is shared with gets it only where agents may change that page right away.
+  const under = input.parentId ? {parentId: input.parentId, ...((await writePolicy(input.parentId)) === 'direct' ? {} : {ownAccess: true as const})} : {};
   type Outcome = {answer: string} | {page: {id: string; name: string | null}; unchecked: boolean; filled: string[]; intoRow: boolean; note?: string};
   // Looked up again: the page may have led to another address than the one asked for.
   const outcome = await oneAtATime(addressKey(article.url), async (): Promise<Outcome> => {
@@ -363,7 +365,7 @@ async function storeArticle(article: Article, asked: string, input: SaveWebPageI
     }
     const {row: {id, name}, note} = database
       ? await createRow(database, {name: article.title, properties: values, data})
-      : {row: await client.savePage({name: article.title, data, ...(input.parentId ? {parentId: input.parentId} : {})}), note: ''};
+      : {row: await client.savePage({name: article.title, data, ...under}), note: ''};
     return {page: {id, name}, unchecked: found === 'unknown', filled: Object.keys(values), intoRow: false, note};
   });
   if ('answer' in outcome) return outcome.answer;

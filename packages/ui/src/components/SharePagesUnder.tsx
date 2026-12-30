@@ -13,17 +13,19 @@ const NAMED = 3;
 
 /** Asked before a change for one page keeps pages under it separate, or gives them the
  *  setting they had as their own. Both are hard to undo. */
-export function KeptAsTheyAre({kept: {separate, same, setting, atLeast}, action, busy, onCancel, onGo}: {kept: SharingKept; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
-  const {t} = useTranslation();
+export function KeptAsTheyAre({kept: {separate, same, setting, atLeast, lose}, action, busy, onCancel, onGo}: {kept: SharingKept; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
+  const {t, locale} = useTranslation();
   const some = (n: number) => (n === 1 ? 'One' : 'Many');
   const first = separate || setting;
   const text = t(
     separate && setting ? `sharePages.both${some(separate)}${some(setting)}` : `sharePages.${!separate ? 'keepSetting' : same ? 'staysSeparate' : 'separates'}${some(first)}`,
     {n: atLeast ? t('sharePages.atLeast', {n: first}) : first, m: setting},
   );
+  const all = separate + setting;
+  const lost = lose && t(lose < all ? 'sharePages.loseSome' : all === 1 && !atLeast ? 'sharePages.lose' : 'sharePages.loseAll', {n: lose});
   return (
     <div role="group" data-share-line className="flex items-center justify-between gap-3 text-xs">
-      <span aria-live="polite" className="min-w-0 break-words">{text}</span>
+      <span aria-live="polite" className="min-w-0 break-words">{lost ? `${text}${locale === 'ja' || locale === 'zh' ? '' : ' '}${lost}` : text}</span>
       <span className="flex shrink-0 gap-2">
         <Button variant="outline" size="xs" onClick={onCancel}>{t('common.cancel')}</Button>
         <Button size="xs" disabled={busy} onClick={onGo}>{action}</Button>

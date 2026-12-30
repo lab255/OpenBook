@@ -125,6 +125,14 @@ html.ob-app [data-share-name] { flex-wrap: wrap; row-gap: 0; }
 html.ob-app [data-share-name] > :first-child { flex: none; max-width: 100%; }
 html.ob-app [data-share-name] > :nth-child(2) { flex: 0 1 auto; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 
+/* With room for it, each person is one line, and all lines are as high as those with a button. */
+@media (min-width: 30.01rem) {
+  html.ob-app [data-share-person] { min-height: 2.625rem; }
+  html.ob-app [data-share-name]:is([data-share-person], [data-share-person] > *) { flex-wrap: nowrap; }
+  html.ob-app [data-share-name]:is([data-share-person], [data-share-person] > *) > :first-child { flex: 1 1 0; min-width: 0; }
+  html.ob-app [data-share-name]:is([data-share-person], [data-share-person] > *) > :nth-child(2) { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
 /* The three answers to a move, one under the other at every width. */
 html.ob-app [data-share-answers] { flex-flow: column-reverse nowrap; }
 

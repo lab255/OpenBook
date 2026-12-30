@@ -1843,7 +1843,7 @@ export const ja: PartialMessages = {
     appsTitle: 'このアドレスはアプリ専用です',
     apps: {mac: 'このMacのアドレスであれば、ライブラリメニューからこのMacのライブラリを選んでください。', computer: 'このコンピューターのアドレスであれば、ライブラリメニューからこのコンピューターのライブラリを選んでください。'},
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast', string>} : {sharePages: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast' | 'lose' | 'loseAll' | 'loseSome' | 'comma' | 'rowAlso' | 'rowAlsoMore' | 'rowAlsoOne' | 'rowAlsoMany', string>} : {sharePages: {
     label: '共有する範囲',
     withOne: '配下の1ページも含む',
     withMany: '配下の{n}ページも含む',
@@ -1898,6 +1898,14 @@ export const ja: PartialMessages = {
     bothManyOne: '配下の{n}ページは別に管理され、{m}ページは現在の設定のままになります。',
     bothManyMany: '配下の{n}ページは別に管理され、{m}ページは現在の設定のままになります。',
     atLeast: '少なくとも{n}',
+    lose: 'あなたはそのページを開けなくなります。',
+    loseAll: 'あなたはそれらのページを開けなくなります。',
+    loseSome: 'あなたはそのうち{n}ページを開けなくなります。',
+    comma: '、',
+    rowAlso: 'この行を、データベースを見られる全員（{names}を含む）に表示します。',
+    rowAlsoMore: 'この行を、データベースを見られる全員（{names}、ほか{n}人を含む）に表示します。',
+    rowAlsoOne: 'この行を、データベースを見られる全員（上のページを共有している1人を含む）に表示します。',
+    rowAlsoMany: 'この行を、データベースを見られる全員（上のページを共有している{n}人を含む）に表示します。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {moveAccess: Record<'title' | 'titleTop' | 'public' | 'authenticated' | 'members' | 'onePerson' | 'people' | 'onePersonHidden' | 'peopleHidden' | 'inAll' | 'closes' | 'closesToo' | 'if' | 'ifShared' | 'cannot' | 'go' | 'keep' | 'move', string>} : {moveAccess: {
     if: '「{page}」をそこで共有すると：',

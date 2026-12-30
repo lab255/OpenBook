@@ -1,3 +1,5 @@
+// @ts-expect-error -- Vitest runs in Node; the browser package omits Node ambient types.
+import {readFileSync} from 'node:fs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {guestPrincipal, type DataClient, type PageAcl, type PageSharing, type PageVisibilitySettings, type SharingKept, type SharingUnder, type SharingUnderAfter} from '@book.dev/sdk';
@@ -189,6 +191,44 @@ describe('sharing a page with the pages under it', () => {
       await choose('Who can access', option);
       expect(screen.getByText(text)).toBeTruthy();
     }
+  });
+
+  it('says so to somebody who could no longer open those pages', async () => {
+    const kept = (over: Partial<SharingKept>): SharingKept => ({separate: 0, same: false, setting: 0, atLeast: false, ...over});
+    await dialog({settings: {visibility: 'restricted', under: false}, sharing: {keeps: {
+      public: kept({separate: 1, lose: 1}), authenticated: kept({separate: 2, setting: 1, lose: 2}), inherit: kept({separate: 2, atLeast: true, lose: 2}),
+    }}});
+    await act(async () => {fireEvent.click(screen.getByText('More options'));});
+    for (const [option, text] of [
+      ['^Anyone with the link', '1 page under it will be kept separate. You will no longer be able to open it.'],
+      ['^Anyone signed in', '2 pages under it will be kept separate, and 1 will keep its current setting. You will no longer be able to open 2 of them.'],
+      ['^Library default', 'At least 2 pages under it will be kept separate. You will no longer be able to open them.'],
+    ]) {
+      await choose('Who can access', option);
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+  });
+
+  it('has no other link beside a question about who can open the page', async () => {
+    await dialog({settings: {visibility: 'restricted', under: false}, sharing: {keeps: {inherit: {separate: 1, same: false, setting: 0, atLeast: false}}}});
+    expect(screen.getByText('More options')).toBeTruthy();
+    await choose('Who can access', 'Library default');
+    expect(screen.queryByText('More options')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+    expect(screen.getByText('More options')).toBeTruthy();
+  });
+
+  it('has everybody in a row of the same kind, wherever they were added', async () => {
+    await dialog({
+      settings: {above: {visibility: 'public', page: {id: 'top', name: 'Handbook'}}}, grants: [grant('cy@example.com', {level: 'write', under: true})],
+      sharing: {above: [{subject: null, email: 'ann@example.com', level: 'write', page: {id: 'top', name: 'Handbook'}}], moreAbove: 2},
+    });
+    const rows = [...document.querySelectorAll('[data-share-person]')];
+    expect(rows.map((row) => row.textContent!.match(/cy@|ann@|2 people/)?.[0])).toEqual(['cy@', 'ann@', '2 people']);
+    // The styles in tableCells.css are for a name and one note in each.
+    for (const row of rows) expect((row.matches('[data-share-name]') ? row : row.querySelector(':scope > [data-share-name]'))?.children).toHaveLength(2);
+    const css = readFileSync('src/lib/tableCells.css', 'utf8');
+    expect(css).toMatch(/min-width: 30\.01rem\) \{\s*html\.ob-app \[data-share-person\] \{ min-height/);
   });
 
   it('shows only a setting that the page has, or is asked about', async () => {

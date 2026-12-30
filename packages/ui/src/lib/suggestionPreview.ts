@@ -37,7 +37,7 @@ export type SuggestionPreview =
   /** What it was meant for is gone, has changed since, or is that way already. */
   | {state: 'nothing'; what: string};
 
-export type PreviewClient = Pick<DataClient, 'getPage' | 'getDatabase' | 'listPages' | 'listRows'>;
+export type PreviewClient = Pick<DataClient, 'getPage' | 'getDatabase' | 'listPages' | 'listRows' | 'getPageSharing'>;
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 type Kind = NonNullable<ReturnType<typeof suggestionKind>>;
@@ -296,7 +296,7 @@ export function previewRound(client: PreviewClient, t: Translate): PreviewRound 
   const pages = once(() => client.listPages());
   const reads: PreviewClient = {
     getPage: once((id) => client.getPage(id)), getDatabase: once((id) => client.getDatabase(id)),
-    listRows: once((id) => client.listRows(id)), listPages: () => pages(''),
+    listRows: once((id) => client.listRows(id)), listPages: () => pages(''), getPageSharing: once(async (id) => client.getPageSharing(id)),
   };
   let before: Promise<PageBefore> | undefined;
   return {client: reads, before: (page) => (before ??= readBefore(reads, page, t))};
@@ -467,7 +467,17 @@ export async function previewSuggestion({client, before}: PreviewRound, s: Store
     ]);
   }
 
-  if (p.kind === 'show_row') return page.databaseId ? {state: 'ready', what: t('review.showRow'), lines: []} : {state: 'elsewhere'};
+  if (p.kind === 'show_row') {
+    if (!page.databaseId) return {state: 'elsewhere'};
+    // Older servers don't say, and neither do others to somebody who can't show the row.
+    const also = (await client.getPageSharing(page.id).catch(() => null))?.wouldReach;
+    const [first, rest] = [(also?.names ?? []).slice(0, 3), (also?.names ?? []).slice(3)];
+    const names = first.map((name) => shownName(name)).join(t('sharePages.comma'));
+    const more = rest.length + (also?.more ?? 0);
+    const what = names ? t(more ? 'sharePages.rowAlsoMore' : 'sharePages.rowAlso', {names, n: more})
+      : more ? t(more === 1 ? 'sharePages.rowAlsoOne' : 'sharePages.rowAlsoMany', {n: more}) : t('review.showRow');
+    return {state: 'ready', what, lines: []};
+  }
   if (p.kind === 'move_page') {
     const pages = await client.listPages();
     const move = payload.move as {parentId: string | null; afterId?: string; index?: number};

@@ -11,6 +11,7 @@ it('says who can really open a page', () => {
   // Kept separate: the library's default, but never wider than what is above.
   expect(effectiveScope('inherit', {above, ownAccess: true}, 'members')).toBe('members');
   expect(effectiveScope('inherit', {above, ownAccess: true}, 'public')).toBe('authenticated');
+  expect(effectiveScope('inherit', {above, ownAccess: true}, null)).toBeNull();
 });
 
 it('lists what the next share takes in', () => {

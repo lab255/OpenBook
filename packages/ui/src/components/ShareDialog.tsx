@@ -945,7 +945,7 @@ export default function ShareDialog({
                     onGo={() => void changeScope(askedScope)}
                   />
                 )}
-                {!showAdvanced && canManage && <button type="button" onClick={() => {setShowAdvanced(true); scopeSelectRef.current?.focus();}} className="mt-0.5 ml-auto block text-xs text-muted-foreground underline">{t('share.scopeAdvancedShort')}</button>}
+                {!showAdvanced && canManage && !(askedScope && asked) && <button type="button" onClick={() => {setShowAdvanced(true); scopeSelectRef.current?.focus();}} className="mt-0.5 ml-auto block text-xs text-muted-foreground underline">{t('share.scopeAdvancedShort')}</button>}
                 {/* Reveal the power-user scopes on demand (SHR-4). Hidden once
                   expanded, and suppressed for a read-only viewer who can't change
                   the scope anyway. Moving focus to the scope Select on reveal makes
@@ -1074,6 +1074,7 @@ export default function ShareDialog({
                         return (
                           <li
                             key={'subject' in key ? `s:${key.subject}` : `e:${key.email}`}
+                            data-share-person
                             className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5"
                           >
                             <span data-share-name className="flex min-w-0 flex-1 items-baseline justify-between gap-2">
@@ -1107,15 +1108,15 @@ export default function ShareDialog({
               {reached && abovePeople.length + moreAbove > 0 && (
                 <ul className="flex flex-col gap-1" data-testid="share-from-above">
                   {abovePeople.map(({subject, email, level: can, page}) => (
-                    <li key={`${page.id} ${subject ?? email}`} data-share-name className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5">
+                    <li key={`${page.id} ${subject ?? email}`} data-share-person data-share-name className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5">
                       <span className="min-w-0 flex-1 truncate text-sm" title={email ?? subject ?? ''}>{email ?? subject}</span>
-                      <span className="max-w-48 truncate text-xs text-muted-foreground">
+                      <span className="max-w-48 truncate text-xs text-muted-foreground" title={t('sharePages.from', {page: nameOf(page)})}>
                         {t(can === 'write' ? 'share.levelWrite' : 'share.levelRead')} · {t('sharePages.from', {page: nameOf(page)})}
                       </span>
                     </li>
                   ))}
                   {moreAbove > 0 && (
-                    <li data-share-name className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5">
+                    <li data-share-person data-share-name className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5">
                       <span className="min-w-0 flex-1 truncate text-sm">{abovePeople.length > 0 ? `+ ${peopleCount(moreAbove)}` : peopleCount(moreAbove)}</span>
                       <span className="max-w-48 truncate text-xs text-muted-foreground">{t('sharePages.fromAbove')}</span>
                     </li>
