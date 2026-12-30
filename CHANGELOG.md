@@ -1,3 +1,14 @@
+## 4.8.0 (2026-12-30)
+
+### 🚀 Features
+
+- sharing with subpages, an Updates tab and calmer tables for 4.8.0 ([#575](https://github.com/lab255/OpenBook/pull/575))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.7.1 (2026-12-30)
 
 ### 🩹 Fixes
