@@ -79,25 +79,27 @@ export function useRights(pageId: string | null | undefined): Rights {
 }
 
 /** What each settings screen is about. */
-const TABS: Record<SettingsTab, 'anybody' | 'person' | 'library' | 'computer'> = {
+const TABS: Record<SettingsTab, 'anybody' | 'person' | 'signed in' | 'library' | 'computer'> = {
   general: 'anybody', appearance: 'anybody', customisation: 'anybody', libraries: 'anybody', diagnostics: 'anybody',
   // Nobody signs in to a library on the local network.
   profile: 'person', signin: 'person',
-  // For whoever can't change the library, these show what is kept on this device.
-  ai: 'anybody', extensions: 'anybody',
-  access: 'library', admin: 'library', agents: 'library',
+  // Whoever can't change the library sets only which AI features show on this device. The
+  // assistant answers nobody without a sign-in.
+  ai: 'signed in',
+  // Extensions run only for those who can change the library.
+  extensions: 'library', access: 'library', admin: 'library', agents: 'library',
   // In the desktop app this is also about the computer's own web address and network.
   sharing: 'computer',
 };
 
 /** Whether a settings screen can do anything for whoever is here. */
 export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
-  const {change} = useLibraryRights();
+  const {change, person} = useLibraryRights();
   const viewOnly = useNetworkViewOnly();
   const inApp = !!usePlatformCapabilities().serverControls;
   return useCallback((tab) => {
     const about = TABS[tab];
-    return about === 'anybody' || (about === 'library' ? change : about === 'person' ? inApp || !viewOnly : inApp || change);
-  }, [change, viewOnly, inApp]);
+    return about === 'anybody' || (about === 'library' ? change : about === 'signed in' ? person : about === 'person' ? inApp || !viewOnly : inApp || change);
+  }, [change, person, viewOnly, inApp]);
 }
 

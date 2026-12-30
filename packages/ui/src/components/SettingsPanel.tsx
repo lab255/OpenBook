@@ -36,7 +36,7 @@ import {PERSON_AVATAR} from '@/components/ui/menu-app-classes';
 import {useLibraryRights, useSettingsTabWorks} from '@/lib/rights';
 import {useHud, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
-import {DEFAULT_SETTINGS_TAB, SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, type SettingsMode, type SettingsTab} from '@/lib/hud';
+import {DEFAULT_SETTINGS_TAB, SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, SETTINGS_TABS, type SettingsMode, type SettingsTab} from '@/lib/hud';
 import {filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
 
 const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{className?: string}>}> = {
@@ -109,7 +109,7 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
   const {t} = useTranslation();
   const {hud, setHud} = useHud();
   const tabWorks = useSettingsTabWorks();
-  const {settled} = useLibraryRights();
+  const {settled, change} = useLibraryRights();
   const tab = tabWorks(chosenTab) || !settled ? chosenTab : DEFAULT_SETTINGS_TAB;
   const Panel = PANELS[tab];
   // Fetched as Settings opens, so they are ready by the tab or dialog that shows them.
@@ -159,7 +159,12 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
   const [activeIndex, setActiveIndex] = useState(0);
   const searching = query.trim().length > 0;
   // A group with nothing for whoever is here goes with its heading.
-  const sections = SETTINGS_SECTIONS.map(({id, tabs}) => ({id, tabs: tabs.filter(tabWorks)})).filter(({tabs}) => tabs.length > 0);
+  // What is left of AI for whoever can't change the library is their own preference.
+  const own = (id: SettingsTab) => id === 'ai' && !change;
+  const sections = SETTINGS_SECTIONS.map(({id, tabs}) => ({
+    id,
+    tabs: (id === 'preferences' ? [...tabs, ...SETTINGS_TABS.filter(own)] : tabs.filter((tab) => !own(tab))).filter(tabWorks),
+  })).filter(({tabs}) => tabs.length > 0);
   // Below 640px the rail sits on top of the panel, so a picker stands in for the
   // list and search waits behind its icon.
   const narrow = useMediaQuery('(max-width: 639px)');

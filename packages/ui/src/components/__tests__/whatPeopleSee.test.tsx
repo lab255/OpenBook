@@ -220,11 +220,11 @@ describe('each kind of person is offered what they can do', () => {
       {
         "admin": "General · Appearance · Shortcuts · Profile · Account · Access · Sharing & publishing · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
         "owner": "General · Appearance · Shortcuts · Profile · Account · Access · Sharing & publishing · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
-        "reader": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
-        "reader who edits this page": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
-        "stranger": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
-        "stranger who edits this page": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
-        "visitor": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
+        "reader": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
+        "reader who edits this page": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
+        "stranger": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
+        "stranger who edits this page": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
+        "visitor": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
       }
     `);
   });
@@ -244,8 +244,13 @@ describe('what is known only later', () => {
   }
   it('shows the items of a menu together, so that none moves', async () => {
     const {say, items} = await menuOf(true);
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(items()).toBe('');
+    // Not an empty box, but open: the keyboard is in it.
+    expect(menu.style.opacity).toBe('0');
+    expect(menu.contains(document.activeElement)).toBe(true);
     await say();
+    expect(menu.style.opacity).toBe('');
     expect(items()).toBe('Add to favorites · Rename · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Move to trash');
   });
   it('and shows them without what it waited for when that takes too long, for as long as the menu is open', async () => {
@@ -263,20 +268,23 @@ describe('what is known only later', () => {
   });
 });
 
-it('a reader still sets what is kept on their own device', async () => {
-  const headings = async (who: Person, tab: 'ai' | 'extensions') => {
-    const {container} = await show(who, <SettingsPanel tab={tab} onTabChange={() => undefined} mode="modal" onModeChange={() => undefined} onClose={() => undefined} />);
-    const all = [...container.querySelectorAll('h3, h4, h5')].map((heading) => heading.textContent).filter((text) => text !== 'Settings').join(' · ');
-    cleanup();
-    return all;
+it('shows a reader their own part of AI among their preferences', async () => {
+  const look = async (who: Person) => {
+    const {container} = await show(who, <SettingsPanel tab="ai" onTabChange={() => undefined} mode="modal" onModeChange={() => undefined} onClose={() => undefined} />);
+    const group = container.querySelector('[data-settings-tab="ai"]')?.parentElement?.firstElementChild?.textContent;
+    const headings = [...container.querySelectorAll('h3, h4, h5')].map((heading) => heading.textContent).filter((text) => text !== 'Settings').join(' · ');
+    cleanup(); setIdentityToken(null); personLeft();
+    return `${group}: ${headings}`;
   };
-  expect([await headings('reader', 'ai'), await headings('reader', 'extensions'), await headings('visitor', 'extensions')]).toMatchInlineSnapshot(`
+  // The assistant answers no visitor, so they get the first tab instead.
+  expect([await look('reader'), await look('stranger'), await look('visitor')]).toMatchInlineSnapshot(`
     [
-      "AI · Features",
-      "Extensions · Trusted registries",
-      "Extensions · Trusted registries",
+      "Preferences: AI · Features",
+      "Preferences: AI · Features",
+      "undefined: General · Language · Behavior · Danger zone",
     ]
   `);
+  expect(await look('admin')).toMatch(/^Library: /);
 });
 
 describe('a shortcut for what somebody can’t do', () => {

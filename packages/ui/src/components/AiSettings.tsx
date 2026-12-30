@@ -29,18 +29,17 @@ export default function AiSettings() {
   const {settled, change} = useLibraryRights();
   // Somebody whose sign-in is on its way again keeps what they typed.
   if (change || !settled) return <LibraryAi />;
-  return <SettingsScreen title={t('ai.title')}><AiFeatures /></SettingsScreen>;
+  return <SettingsScreen title={t('ai.title')} scope="device"><AiFeatures /></SettingsScreen>;
 }
 
 /** Which AI features show. Everybody's own choice, because it is kept on this device. */
-function AiFeatures() {
+function AiFeatures({chip = false}: {chip?: boolean}) {
   const {t} = useTranslation();
   const {preferences, update: updatePreferences} = usePreferences();
   return (
     <SettingsSection title={t('ai.features')} description={t('ai.featuresHint')}>
-      {/* Feature visibility is stored locally, so it's a per-device exception
-          to the rest of this screen. */}
-      <ScopeChip scope="device" />
+      {/* Beside the library's settings, this is the exception. */}
+      {chip && <ScopeChip scope="device" />}
       <div className="flex flex-col gap-2">
         {AI_FEATURES.map((f) => (
           <div key={f.id} className="flex items-center justify-between gap-4">
@@ -434,7 +433,7 @@ function LibraryAi() {
         </SettingsSection>
       )}
 
-      <AiFeatures />
+      <AiFeatures chip />
 
       <SettingsSection title={t('ai.skills')} description={t('ai.skillsHint')}>
         <SkillsEditor skills={skills} onChange={refreshSkills} confirm={confirm} />
