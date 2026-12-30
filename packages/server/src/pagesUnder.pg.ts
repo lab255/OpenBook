@@ -191,6 +191,21 @@ const CASES: Case[] = [
       }],
       held: ['UPDATE pages SET visibility|INSERT INTO page_acl', 'INSERT INTO pages'],
     },
+    {
+      // It takes the lock in the middle, when it already holds the pages above. Where that ends
+      // in a deadlock, one of the two starts again.
+      says: `a section ${how} while a row that has to stay closed is added to a table in it`, waits: true,
+      tree: async () => {
+        const Section = await page('Section', null, 'restricted');
+        const Table = await page('Table', Section);
+        await store.createDatabase({pageId: Table, name: 'Table', schema: {properties: [], views: []}});
+        return {Section, Table};
+      },
+      acts: [above, async (one, tree) => {
+        const table = await one.getDatabaseByPage(tree.Table);
+        tree.Added = (await one.createRow(table!.id, {name: 'Added', restrictIfPublic: true}, owner)).id;
+      }],
+    },
   ]),
 ];
 
