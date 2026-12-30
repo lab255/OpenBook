@@ -79,6 +79,10 @@ export function followText(from: Y.Doc, to: Y.Doc, moved: Map<string, string>): 
   });
 }
 
+const docOf = async (client: DataClient, {id, data}: StoredPage): Promise<Y.Doc> => data.blockdoc
+  ? decodeSnapshot(data.blockdoc as BlockDocSnapshot)
+  : openLegacyPage(id, data, (linked) => client.getPage(linked));
+
 /** Stores what was written in a new page that isn't on screen any more, in its own page. */
 export async function storeNewPage(client: DataClient, page: NewPage): Promise<void> {
   if (!hasContent(page)) return;
@@ -87,8 +91,7 @@ export async function storeNewPage(client: DataClient, page: NewPage): Promise<v
   let stored: StoredPage | null = await client.getPage(id);
   for (let attempt = 0; ; attempt++) {
     if (!stored) throw new Error('The page is gone');
-    const snapshot = stored.data.blockdoc as BlockDocSnapshot | undefined;
-    const doc = snapshot ? decodeSnapshot(snapshot) : await openLegacyPage(id, stored.data, (linked) => client.getPage(linked));
+    const doc = await docOf(client, stored);
     takeBack(doc, {sent});
     const name = nameFor({...page, sent}, stored.name ?? '');
     const theirs = written(doc).map((block) => JSON.stringify(block));
@@ -106,4 +109,18 @@ export async function storeNewPage(client: DataClient, page: NewPage): Promise<v
       stored = error.page; // Somebody else was faster. It goes before their text.
     }
   }
+}
+
+/** Puts the page of a new page that was given up in the Trash, if it holds nothing but what was sent
+ *  from here. With anything else in it, or pages or rows under it, it stays. */
+export async function trashNewPage(client: DataClient, page: NewPage, id: string): Promise<void> {
+  const [stored, pages] = await Promise.all([client.getPage(id), client.listPages()]);
+  if (!stored || pages.some(({parentId}) => parentId === id) || Object.keys(stored.properties ?? {}).length) return;
+  if (![page.name, ...page.sent?.names ?? []].includes(stored.name ?? '')) return;
+  if (stored.hostedDatabaseId && (await client.listRows(stored.hostedDatabaseId)).length) return;
+  const doc = await docOf(client, stored);
+  takeBack(doc, page);
+  const empty = written(doc).every(isEmpty);
+  doc.destroy();
+  if (empty) await client.deletePage(id);
 }

@@ -1917,6 +1917,7 @@ export const zh: PartialMessages = {
     discardTitle: '放弃这些更改？',
     discardBody: '未保存的更改将被删除，页面会以上次保存的状态打开。此操作无法撤销。',
     discardClose: '未保存的更改将被删除，页面会关闭。此操作无法撤销。',
+    discardNewPage: '未保存的更改将被删除。如果页面中没有其他内容，页面会移到回收站。',
     discardChanges: '放弃更改',
     coverTitle: '另一个账户的未保存更改',
     coverTitleBy: '{name} 的未保存更改',

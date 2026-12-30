@@ -39,11 +39,12 @@ export interface NewPage {
   seen(): void;
   /** It isn't on screen any more. `store` puts what is in it in its page. */
   leave(store: StoreNewPage): void;
-  /** Gives up what is in it. */
-  discard(): void;
+  /** Gives up what is in it. `trash` puts away its page in the library, if there is one. */
+  discard(trash: TrashNewPage): void;
 }
 
 export type StoreNewPage = (client: DataClient, page: NewPage) => Promise<void>;
+export type TrashNewPage = (client: DataClient, page: NewPage, pageId: string) => Promise<void>;
 
 const PREFIX = 'new:';
 export const isNewPage = (id: string | null | undefined): boolean => !!id?.startsWith(PREFIX);

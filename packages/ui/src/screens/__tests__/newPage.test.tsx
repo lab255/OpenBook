@@ -29,8 +29,7 @@ function library() {
   put('old', 'Old', [{id: 'o', type: 'paragraph', text: 'old text'}]);
   put('other', 'Other', [{id: 't', type: 'paragraph', text: 'other text'}]);
   let failures = 0, loses = 0, losesStored = 0, count = 0, readable = true, reachable = true;
-  const trashed: string[] = [];
-  const reconnected = new Set<() => void>();
+  const trashed: string[] = [], rows: object[] = [];
   const methods: Partial<Record<keyof DataClient, unknown>> = {
     connectionBaseUrl: 'https://books.example',
     listPages: async () => [...pages.values()],
@@ -38,7 +37,7 @@ function library() {
     getMyPageAccess: undefined,
     getPage: async (id: string) => { await pause('load'); if (!readable) throw new Error('offline'); return pages.get(id) ?? null; },
     deletePage: async (id: string) => { if (!reachable) throw new Error('offline'); trashed.push(id); return pages.delete(id); },
-    subscribeReconnect: (back: () => void) => { reconnected.add(back); return () => { reconnected.delete(back); }; },
+    listRows: async () => rows,
     renamePage: async (id: string, name: string | null) => Object.assign(pages.get(id)!, {name}),
     savePage: async (input: PageInput & {expectedRev?: number}) => {
       if (input.id) {
@@ -63,8 +62,8 @@ function library() {
     has: (all, key) => key in all,
   }) as unknown as DataClient;
   return {
-    client, pages, put, trashed,
-    reach: async (can: boolean) => { reachable = can; if (can) await act(async () => { for (const back of [...reconnected]) back(); }); },
+    client, pages, put, trashed, rows,
+    reach: (can: boolean) => { reachable = can; },
     hold: (what: string) => held.add(what),
     go: async (what: string) => {
       held.delete(what);
@@ -568,30 +567,61 @@ it('gives up what is in a page that can’t be made only when you say so', async
   expect(books.trashed).toEqual([]);
 });
 
-it.each(['at once', 'when the library is back', 'not if you opened it since'])('puts the page of a new page you discard in the Trash: %s', async (when) => {
+it('puts the page of a new page you discard in the Trash, with what was sent to it', async () => {
+  await open();
+  books.hold('make');
+  await start();
+  name('Plan');
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  await act(async () => nav.selectPage('old'));
+  books.loseStored();
+  await books.go('make');
+  await waitFor(() => expect(showToast).toHaveBeenCalled());
+  expect(books.text('p1')).toEqual(['milk']); // it arrived, but not the answer
+  await act(async () => showToast.mock.lastCall![0].onAction());
+  fireEvent.click(await screen.findByRole('button', {name: 'Discard'}));
+  expect((await screen.findByRole('dialog')).textContent).toContain('goes to the Trash');
+  expect(screen.getByRole('dialog').textContent).not.toContain('undone');
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name: 'Discard'}));
+  await waitFor(() => expect(books.trashed).toEqual(['p1']));
+  await waitFor(() => expect(nav.pages.map(({id}) => id)).not.toContain('p1'));
+});
+
+it.each<[string, () => void]>([
+  ['has another name', () => { books.pages.get('p1')!.name = 'Team notes'; }],
+  ['has text', () => { Object.assign(books.pages.get('p1')!, {data: books.put('draft', null, [{type: 'paragraph', text: 'theirs'}]).data}); }],
+  ['has an icon', () => { books.pages.get('p1')!.properties = {sys_icon: '🌱'} as never; }],
+  ['has a page in it', () => { books.put('child', 'Its child').parentId = 'p1'; }],
+  ['has rows', () => { books.pages.get('p1')!.hostedDatabaseId = 'db'; books.rows.push({id: 'row'}); }],
+  ['can’t be reached', () => { books.reach(false); }],
+])('leaves the page of a new page you discard where it is if it %s', async (_, happens) => {
   await open();
   books.read(false);
   await start();
   name('Plan');
   await waitFor(() => expect(books.made()).toEqual(['p1']));
-  if (when !== 'at once') await books.reach(false);
+  await screen.findByRole('button', {name: 'Discard'});
+  books.read(true);
+  happens();
   await answer('Discard');
   await waitFor(() => expect(nav.currentPageId).toBe('old'));
-  if (when !== 'at once') {
-    await settle();
-    expect(nav.pages.map(({id}) => id)).toContain('p1');
-    books.read(true);
-    if (when !== 'when the library is back') await act(async () => nav.selectPage('p1'));
-    await books.reach(true);
-    await books.reach(true); // and only once
-  }
-  if (when === 'not if you opened it since') {
-    await settle();
-    expect(books.trashed).toEqual([]);
-    return;
-  }
-  await waitFor(() => expect(nav.pages.map(({id}) => id)).not.toContain('p1'));
-  expect(books.trashed).toEqual(['p1']);
+  await settle(100);
+  books.reach(true);
+  await settle(100);
+  expect(books.trashed).toEqual([]);
+  expect(books.made()).toEqual(['p1']);
+});
+
+it('puts an untouched page in the Trash', async () => {
+  await open();
+  books.read(false);
+  await start();
+  name('Plan');
+  await screen.findByRole('button', {name: 'Discard'});
+  books.read(true);
+  await answer('Discard');
+  await waitFor(() => expect(books.trashed).toEqual(['p1']));
 });
 
 it('is in the lists under the title that was typed', async () => {

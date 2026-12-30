@@ -123,6 +123,31 @@ test('a new page that can’t be stored stays within reach, and has its text onc
   expect(pages.filter(({name}) => name === 'Plan')).toHaveLength(1);
 });
 
+test('a new page you discard goes to the Trash, unless there is a page in it', {tag: ['@shell']}, async ({page, request}) => {
+  await openPage(page, request, 'Before');
+  const down = {PUT: 'answer'} as Record<string, 'answer'>;
+  await slow(page, 300, (method) => down[method] ?? null);
+  const all = async (path: string) => (await (await request.get(`${SERVER}/api/${path}`)).json()) as {name: string | null; parentId: string | null; id: string}[];
+  const discard = async (keys: string, child?: string) => {
+    await add(page).click();
+    await page.keyboard.type(keys);
+    await expect(page.locator('[data-new-page]')).toBeVisible();
+    await page.getByRole('treeitem', {name: 'Before'}).first().click();
+    await page.locator('[data-toast-id]').getByRole('button', {name: 'Show'}).click();
+    if (child) await request.post(`${SERVER}/api/pages`, {data: {name: child, parentId: (await all('pages')).find(({name}) => name === keys)!.id, data: {editorjs: {blocks: []}, values: [], names: []}}});
+    await page.getByRole('alert').getByRole('button', {name: 'Discard'}).click();
+    await page.getByRole('dialog').getByRole('button', {name: 'Discard'}).click();
+    await expect(page.locator('[data-new-page]')).toHaveCount(0);
+  };
+  await discard('Errands\nmilk');
+  await expect(page.getByRole('treeitem', {name: 'Errands'})).toHaveCount(0);
+  await expect.poll(async () => (await all('trash')).map(({name}) => name)).toContain('Errands');
+
+  await discard('Trip', 'Packing');
+  await page.waitForTimeout(1500); // time enough to be put away
+  expect((await all('pages')).map(({name}) => name)).toEqual(expect.arrayContaining(['Trip', 'Packing']));
+});
+
 test('a picture chosen, and a page made with [[, while the library gets the page', {tag: ['@shell', '@editor']}, async ({page, request}) => {
   await openPage(page, request, 'Before');
   await slow(page, 400);

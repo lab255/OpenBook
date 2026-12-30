@@ -1919,6 +1919,7 @@ export const ja: PartialMessages = {
     discardTitle: 'この変更を破棄しますか？',
     discardBody: '保存されていない変更は削除されます。ページは最後に保存された状態で開きます。この操作は取り消せません。',
     discardClose: '保存されていない変更は削除され、ページは閉じます。この操作は取り消せません。',
+    discardNewPage: '保存されていない変更は削除されます。ページは、ほかの内容がなければゴミ箱に移動します。',
     discardChanges: '変更を破棄',
     coverTitle: '別のアカウントの保存されていない変更',
     coverTitleBy: '{name}の保存されていない変更',

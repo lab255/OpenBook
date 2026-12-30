@@ -1656,7 +1656,7 @@ export const en = {
     trashEmpty: 'Pages you move to the trash appear here.',
     noPages: 'There are no pages here that you can open.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardNewPage: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string}} : {unsaved: {
     newPage: 'A new page couldn’t be saved',
     newPageText: 'This page couldn’t be saved. What you wrote is still here.',
     showNewPage: 'Show',
@@ -1680,6 +1680,7 @@ export const en = {
     discardTitle: 'Discard these changes?',
     discardBody: 'The unsaved changes are deleted. The page opens as it was last saved. This can’t be undone.',
     discardClose: 'The unsaved changes are deleted and the page closes. This can’t be undone.',
+    discardNewPage: 'The unsaved changes are deleted. The page goes to the Trash, unless there is something else in it.',
     discardChanges: 'Discard changes',
     coverTitle: 'Unsaved changes from another account',
     coverTitleBy: 'Unsaved changes from {name}',

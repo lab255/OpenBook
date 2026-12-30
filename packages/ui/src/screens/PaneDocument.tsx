@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef} from 'react';
 import {flushSync} from 'react-dom';
-import {bringText, followText, storeNewPage, takeBack} from '@/blockeditor/newPageText';
+import {bringText, followText, storeNewPage, takeBack, trashNewPage} from '@/blockeditor/newPageText';
 import {domToOffset} from '@/blockeditor/richtext';
 import HeldPageCover from '@/components/HeldPageCover';
 import {changeNewPage, isNewPage, nameFor, newPage, showNewPage, useNewPage, type NewPage} from '@/lib/newPage';
@@ -103,12 +103,10 @@ export const PaneDocument: React.FC<{pageId: string}> = ({pageId}) => {
     return () => clearTimeout(timer);
   }}), [pageId]);
 
-  if (page && held) {
-    const discard = async () => {
-      if (await confirm({title: t('unsaved.discardTitle'), description: t('unsaved.discardClose'), confirmText: t('unsaved.discardConfirm'), destructive: true})) page.discard();
-    };
-    return <HeldPageCover typedBy={page.by!} onDiscard={() => void discard()} />;
-  }
+  const discard = () => void confirm({
+    title: t('unsaved.discardTitle'), description: t(page?.pageId ? 'unsaved.discardNewPage' : 'unsaved.discardClose'), confirmText: t('unsaved.discardConfirm'), destructive: true,
+  }).then((sure) => { if (sure) page?.discard(trashNewPage); });
+  if (page && held) return <HeldPageCover typedBy={page.by!} onDiscard={discard} />;
   const real = !isNewPage(pageId) ? pageId : page?.state === 'open' || page?.state === 'arrived' ? page.pageId : undefined;
   const waiting = page && page.state !== 'arrived';
   return (
@@ -117,7 +115,7 @@ export const PaneDocument: React.FC<{pageId: string}> = ({pageId}) => {
       onCompositionStart={page && (() => { composing.current = true; })}
       onCompositionEnd={page && (() => { composing.current = false; })}
     >
-      {page && <NewPageStandIn key={page.id} page={page} rootRef={root} className={waiting ? undefined : WAITING} />}
+      {page && <NewPageStandIn key={page.id} page={page} rootRef={root} onDiscard={discard} className={waiting ? undefined : WAITING} />}
       {real && (
         <div key="page" className={waiting ? WAITING : undefined}>
           <ArrivingPage.Provider value={page ? arriving : null}>

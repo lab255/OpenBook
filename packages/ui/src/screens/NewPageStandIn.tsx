@@ -6,15 +6,14 @@ import {IconButton} from '@/components/ui/icon-button';
 import {HEADER_TOOLS} from './page-app-classes';
 import {changeNewPage, type NewPage} from '@/lib/newPage';
 import {cn} from '@/lib/utils';
-import {useConfirm, usePreferences, useTranslation} from '@/providers';
+import {usePreferences, useTranslation} from '@/providers';
 import {PageFrame, pageColumnClass} from './PageFrame';
 import {PageHeader, type PageTitleHandle} from './pageChrome';
 
 /** A new page until the library has it: the same title and editor as on any page. */
-export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<HTMLDivElement | null>; className?: string}> = ({page, rootRef, className}) => {
+export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<HTMLDivElement | null>; onDiscard: () => void; className?: string}> = ({page, rootRef, onDiscard, className}) => {
   const {t} = useTranslation();
   const {preferences} = usePreferences();
-  const confirm = useConfirm();
   const titleRef = useRef<PageTitleHandle>(null);
   const editorRef = useRef<BlockEditorHandle>(null);
   const toTitle = useCallback(() => titleRef.current?.focusEnd(), []);
@@ -31,10 +30,6 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
     return () => clearTimeout(timer);
   }, [rootRef, toTitle]);
 
-  const discard = async () => {
-    if (await confirm({title: t('unsaved.discardTitle'), description: t('unsaved.discardClose'), confirmText: t('unsaved.discardConfirm'), destructive: true})) page.discard();
-  };
-
   return (
     <div ref={rootRef} data-new-page={state} className={className}>
       <PageFrame
@@ -48,7 +43,7 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
               <div role="alert" className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
                 <span className="min-w-0 flex-1 pr-2">{t('unsaved.newPageText')}</span>
                 <Button size="sm" variant="secondary" className="shrink-0" onClick={page.make}>{t('unsaved.tryAgain')}</Button>
-                <IconButton aria-label={t('unsaved.discardConfirm')} title={t('unsaved.discardConfirm')} onClick={() => void discard()}>
+                <IconButton aria-label={t('unsaved.discardConfirm')} title={t('unsaved.discardConfirm')} onClick={onDiscard}>
                   <Trash2 className="h-4 w-4" />
                 </IconButton>
               </div>

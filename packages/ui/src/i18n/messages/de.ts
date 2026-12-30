@@ -1920,6 +1920,7 @@ export const de: PartialMessages = {
     discardTitle: 'Diese Änderungen verwerfen?',
     discardBody: 'Die nicht gespeicherten Änderungen werden gelöscht. Die Seite wird geöffnet, wie sie zuletzt gespeichert wurde. Das lässt sich nicht rückgängig machen.',
     discardClose: 'Die nicht gespeicherten Änderungen werden gelöscht und die Seite wird geschlossen. Das lässt sich nicht rückgängig machen.',
+    discardNewPage: 'Die nicht gespeicherten Änderungen werden gelöscht. Die Seite kommt in den Papierkorb, außer es ist noch etwas anderes darin.',
     discardChanges: 'Änderungen verwerfen',
     coverTitle: 'Nicht gespeicherte Änderungen von einem anderen Konto',
     coverTitleBy: 'Nicht gespeicherte Änderungen von {name}',
