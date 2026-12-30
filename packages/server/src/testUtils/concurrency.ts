@@ -1,4 +1,4 @@
-import type {Db} from '../dbCore';
+import type {Db, TransactionOptions} from '../dbCore';
 
 /**
  * A one-shot rendezvous for deterministic concurrency tests. Every participant
@@ -138,8 +138,8 @@ export function withQueryBarrier(db: Db, options: QueryBarrierOptions): Db {
       }
       return rows;
     },
-    begin: <T>(fn: (tx: Db) => Promise<T>): Promise<T> =>
-      inner.begin((tx) => fn(decorate(tx, {}))),
+    begin: <T>(fn: (tx: Db) => Promise<T>, transaction?: TransactionOptions): Promise<T> =>
+      inner.begin((tx) => fn(decorate(tx, {})), transaction),
     close: (): Promise<void> => inner.close(),
   });
 

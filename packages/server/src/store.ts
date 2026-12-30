@@ -613,6 +613,8 @@ const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string');
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
 const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
+/** Each statement sees everything committed before it. */
+const SEES_COMMITTED = {isolationLevel: 'read committed'} as const;
 /** How many databases in databases are followed to find who decides about a row. */
 const MAX_HOST_DEPTH = 32;
 interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
@@ -3342,12 +3344,14 @@ export class PageStore {
     await this.checkPageAncestry(tx, pageId, true, true);
   }
 
-  /** Retry a deadlock victim in a fresh transaction; never expose a database 500. */
+  /** Retry a deadlock victim in a fresh transaction; never expose a database 500. What is
+   *  read after waiting for a lock has to be what the other transaction left, whatever the
+   *  server's default is: see {@link SEES_COMMITTED}. */
   private async pageWriteTx<T>(write: (tx: Db) => Promise<T>): Promise<T> {
     // The token gate owns its eight-attempt policy, including the final response.
-    if (this.agentRetryOwned) return dependencyTransaction(this.db, write);
+    if (this.agentRetryOwned) return dependencyTransaction(this.db, write, SEES_COMMITTED);
     for (let attempt = 0; ; attempt++) {
-      try { return await dependencyTransaction(this.db, write); }
+      try { return await dependencyTransaction(this.db, write, SEES_COMMITTED); }
       catch (error) {
         if ((error as {code?: string}).code !== '40P01') throw error;
         if (attempt >= 2) throw new HTTPException(409, {message: 'page write conflicted; retry the operation'});
@@ -3557,7 +3561,7 @@ export class PageStore {
           const after = await selected();
           if (JSON.stringify(before) !== JSON.stringify(after)) throw changed;
           return write(new PageStore(tx, this.sharedState, true, this.requireJsonRevision), after.policy);
-        });
+        }, SEES_COMMITTED);
       } catch (error) {
         // 40P01 deadlock_detected, 40001 serialization_failure: this attempt was
         // rolled back (to its savepoint under Idempotency-Key), releasing the

@@ -108,10 +108,11 @@ export const accessOfAll = (nodes: ReadonlyMap<string, AccessNode>, ids: Iterabl
 export async function applyPatches(tx: Db, nodes: AccessNodes, patches: ReadonlyMap<string, AccessPatch>): Promise<void> {
   if (!patches.size) return;
   const all = [...patches.values()];
+  // As text: the driver for PostgreSQL sends a list of booleans as if it were one of them.
   await tx.query(
     `UPDATE pages p SET visibility = n.visibility, visibility_under = n.under, own_access = n.apart
-     FROM unnest($1::uuid[], $2::text[], $3::text[], $4::boolean[]) AS n(id, visibility, under, apart) WHERE p.id = n.id`,
-    [[...patches.keys()], all.map(({visibility}) => visibility), all.map(({visibilityUnder}) => visibilityUnder), all.map(({ownAccess}) => ownAccess)],
+     FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[]::boolean[]) AS n(id, visibility, under, apart) WHERE p.id = n.id`,
+    [[...patches.keys()], all.map(({visibility}) => visibility), all.map(({visibilityUnder}) => visibilityUnder), all.map(({ownAccess}) => String(ownAccess))],
   );
   for (const [id, patch] of patches) Object.assign(nodes.get(id)!, patch);
 }
