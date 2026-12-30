@@ -34,6 +34,7 @@ import {MenuLists} from '@/components/ui/menu-lists';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
 import {useNothingToChange} from '@/lib/libraryClosed';
+import {forTitle} from '@/lib/newPage';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
@@ -376,13 +377,13 @@ export function PageMenuItems({
       )}
 
       {editable && <><C.Separator />
-        <C.Item disabled={!id} onSelect={() => id && void createSubpage(id, 'page').then(selectPage)}>
+        <C.Item disabled={!id} onSelect={() => id && void forTitle(() => createSubpage(id, 'page')).then(selectPage)}>
           <FilePlus2 className="mr-2 h-4 w-4" />
           {t('menu.addSubpage')}
         </C.Item>
         <C.Item
           disabled={!id}
-          onSelect={() => id && void createSubpage(id, 'database').then(selectPage)}
+          onSelect={() => id && void forTitle(() => createSubpage(id, 'database')).then(selectPage)}
         >
           <Table2 className="mr-2 h-4 w-4" />
           {t('menu.addDatabase')}

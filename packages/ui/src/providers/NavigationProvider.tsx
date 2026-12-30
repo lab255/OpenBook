@@ -19,6 +19,7 @@ import {isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
+import {forTitle} from '@/lib/newPage';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {PANE_TARGET_STORES, paneHasTarget} from '@/lib/paneTarget';
 import {registerKitPanelNav} from '@/blockeditor/kit/kitPanel';
@@ -572,8 +573,11 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
 
   const createPage = useCallback(
     async (name: string | null = null, parentId: string | null = null): Promise<string> => {
-      const page = await client.savePage({name, data: emptyPageSnapshot(), parentId});
-      await reload();
+      const page = await forTitle(async () => {
+        const made = await client.savePage({name, data: emptyPageSnapshot(), parentId});
+        await reload();
+        return made;
+      });
       selectPage(page.id);
       return page.id;
     },
@@ -582,9 +586,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
 
   const createDatabasePage = useCallback(
     async (parentId: string | null = null): Promise<string> => {
-      const page = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
-      await client.createDatabase({pageId: page.id, name: null, schema: defaultDatabaseSchema()});
-      await reload();
+      const page = await forTitle(async () => {
+        const made = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
+        await client.createDatabase({pageId: made.id, name: null, schema: defaultDatabaseSchema()});
+        await reload();
+        return made;
+      });
       selectPage(page.id);
       return page.id;
     },
@@ -605,11 +612,16 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
 
   const newPageIn = useCallback(
     async (target: NewViewTarget): Promise<void> => {
-      const page = await client.savePage({name: null, data: emptyPageSnapshot()});
-      await reload();
+      const make = async () => {
+        const made = await client.savePage({name: null, data: emptyPageSnapshot()});
+        await reload();
+        return made;
+      };
+      // Another window takes the cursor by itself.
+      const page = await (target === 'tab' && platform.tabs?.inWindow ? forTitle(make) : make());
       openInNew(page.id, target);
     },
-    [client, reload, openInNew],
+    [client, platform, reload, openInNew],
   );
 
   const duplicatePage = useCallback(

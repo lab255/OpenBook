@@ -1,4 +1,5 @@
-import React, {useCallback, useEffect, useImperativeHandle, useRef} from 'react';
+import React, {useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef} from 'react';
+import {flushSync} from 'react-dom';
 import type {PageSnapshot, StoredPage} from '@book.dev/sdk';
 import {SmilePlus, Trash2} from 'lucide-react';
 import {useTranslation} from '@/providers';
@@ -13,6 +14,7 @@ import {
 } from '@/components/ui/context-menu';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {consumePendingRename, onRenamePageRequest} from '@/lib/pageActions';
+import {takeNewPage} from '@/lib/newPage';
 
 /**
  * Shared page-document chrome: the prop contract a page editor speaks to
@@ -99,6 +101,35 @@ export const PageHeader: React.FC<{
     el.style.height = `${el.scrollHeight}px`;
   }, [title]);
 
+  // A new page takes the cursor, with what was typed while it opened. Its name can arrive
+  // after that, so the cursor is placed again until the person does something.
+  const placing = useRef<{select: boolean} | null>(null);
+  const place = () => {
+    const el = inputRef.current;
+    if (!el || !placing.current || document.activeElement !== el) return;
+    el.setSelectionRange(placing.current.select ? 0 : el.value.length, el.value.length);
+  };
+  const settled = () => { placing.current = null; };
+  useLayoutEffect(place, [title]);
+  const changeRef = useRef(onTitleChange);
+  changeRef.current = onTitleChange;
+  useEffect(() => {
+    if (!pageId || readOnly) return;
+    // Not before the page has set its own title up.
+    const timer = setTimeout(() => {
+      const el = inputRef.current;
+      const page = el && takeNewPage(pageId, el.value);
+      if (!page) return;
+      // The text is in the field before the focus is, or the next key would come before it.
+      if (page.typed) flushSync(() => changeRef.current?.((page.select ? '' : el.value) + page.typed));
+      if (page.left) return;
+      el.focus();
+      placing.current = {select: page.select && !page.typed};
+      place();
+    });
+    return () => clearTimeout(timer);
+  }, [pageId, readOnly]);
+
   // "Rename" from a menu focuses + selects this title field. Handle both a
   // request fired while we're already mounted, and one queued just before a
   // page switch mounted this header (claimed via consumePendingRename).
@@ -110,11 +141,11 @@ export const PageHeader: React.FC<{
       el.focus();
       el.select();
     };
-    // The implicit new-page autofocus can land LATE (the document loads
-    // async): if the user is already typing somewhere — an input, the
-    // editor, an open dropdown's field — stealing focus would also dismiss
-    // whatever they had open. Yield to any text-entry surface; the explicit
-    // Rename request below stays unconditional (deliberate user intent).
+    // The focus can land LATE (the document loads async): if the user is
+    // already typing somewhere — an input, the editor, an open dropdown's
+    // field — stealing focus would also dismiss whatever they had open. Yield
+    // to any text-entry surface; the explicit Rename request below stays
+    // unconditional (deliberate user intent).
     if (consumePendingRename(pageId)) {
       const active = document.activeElement as HTMLElement | null;
       const busy = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
@@ -167,7 +198,9 @@ export const PageHeader: React.FC<{
         value={title}
         placeholder={readOnly ? '' : t('common.untitled')}
         onChange={(e) => onTitleChange?.(e.target.value)}
+        onPointerDown={settled}
         onKeyDown={(e) => {
+          settled();
           // A read-only title is still focusable; never hand off from it (the
           // editor guards too, but don't even invoke the handoff for a viewer).
           if (readOnly) return;
@@ -185,7 +218,10 @@ export const PageHeader: React.FC<{
           }
         }}
         onFocus={() => onTitleActiveChange?.(true)}
-        onBlur={() => onTitleActiveChange?.(false)}
+        onBlur={() => {
+          settled();
+          onTitleActiveChange?.(false);
+        }}
         aria-label={t('page.titleLabel')}
       />
     </div>

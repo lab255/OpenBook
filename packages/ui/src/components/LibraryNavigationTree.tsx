@@ -10,6 +10,7 @@ import {useHud, useNavigation, useTranslation} from '@/providers';
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {useLibraryClosed, useNothingToChange} from '@/lib/libraryClosed';
 import {pressSidebarRow, useForgetSidebarPress} from '@/lib/sidebarPlace';
+import {forTitle} from '@/lib/newPage';
 import {planTreeMove, type DropWhere} from '@/lib/treeMove';
 import {LayoutTemplate, MoreHorizontal, Plus, Table2} from 'lucide-react';
 import {t} from '@/i18n';
@@ -154,7 +155,7 @@ export default function LibraryNavigationTree() {
                 size="inline"
                 aria-label={t('menu.addSubpage')}
                 title={t('menu.addSubpage')}
-                onClick={() => void createSubpage(item.id, 'page').then(openPrimary)}
+                onClick={() => void forTitle(() => createSubpage(item.id, 'page')).then(openPrimary)}
               >
                 <Plus className="h-3.5 w-3.5" />
               </IconButton>}
