@@ -26,7 +26,8 @@ test('share: set the page scope and grant a person view access', {tag: ['@sharin
 
   // The worker instance is unclaimed, so the dialog honestly discloses that these
   // saved but unenforced until the library is claimed (OB-203 pre-claim notice).
-  await expect(dialog.getByText(/Settings apply once you claim this library/)).toBeVisible();
+  await expect(dialog.getByText(/These settings take effect once this library has an owner\. Until then, what people can do depends on the library’s default\./)).toBeVisible();
+  await expect(dialog.getByText('Library default now: anyone who can reach it can edit.')).toBeVisible();
   await takeSnapshot(page, testInfo); // visual: the open Share dialog
 
   // 1. Set the page's visibility scope → persisted via setPageVisibility.
