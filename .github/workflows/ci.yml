@@ -299,17 +299,37 @@ jobs:
         id: pw-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cache/ms-playwright
+          path: |
+            ~/.cache/ms-playwright/chromium*
+            ~/.cache/ms-playwright/ffmpeg*
           key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
-      # On a cache miss, download browsers + OS deps. On a hit the browser
-      # binaries are restored from cache, but the apt-level OS deps never are,
-      # so install just those.
-      - name: Install Playwright browsers
+      - name: Download Chromium
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @book.dev/web exec playwright install --with-deps chromium
-      - name: Install Playwright OS deps
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm --filter @book.dev/web exec playwright install-deps chromium
+        run: pnpm --filter @book.dev/web exec playwright install chromium
+      # The cache has the browser only, never its system packages.
+      - name: Install Chromium's system packages
+        run: bash .github/workflows/browser-packages.sh chromium
+
+      # Explicit list keeps failures in the log alongside GitHub annotations.
+      - name: Choose this shard's specs
+        id: specs
+        run: |
+          node .github/workflows/browser-shard.mjs ${{ matrix.shard }} "$RUNNER_TEMP/specs.txt"
+          # The one spec that WebKit runs too (playwright.config.ts) is in one of the shards.
+          if grep -q '^new-page\.' "$RUNNER_TEMP/specs.txt"; then echo "webkit=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Cache WebKit
+        id: webkit-cache
+        if: steps.specs.outputs.webkit == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright/webkit-*
+          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}-webkit
+      - name: Download WebKit
+        if: steps.specs.outputs.webkit == 'true' && steps.webkit-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @book.dev/web exec playwright install webkit
+      - name: Install WebKit's system packages
+        if: steps.specs.outputs.webkit == 'true'
+        run: bash .github/workflows/browser-packages.sh webkit
 
       # Cache the Next.js dev compile cache to speed `next dev` startup.
       - name: Cache Next.js dev cache
@@ -323,15 +343,11 @@ jobs:
       # Exclude @flaky from the gating full-suite: a demonstrated flake (T1
       # contract) must never red `main`. Those quarantined specs are still
       # monitored nightly (nightly-e2e.yml runs the full suite INCLUDING @flaky).
-      # Explicit list keeps failures in the log alongside GitHub annotations.
       # The custom summary reporter suppresses Playwright's automatic console reporter.
       - name: Run Playwright e2e (shard ${{ matrix.shard }}/5)
         env:
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
         run: |
-          node .github/workflows/browser-shard.mjs ${{ matrix.shard }} "$RUNNER_TEMP/specs.txt"
-          # The one spec that WebKit runs too (playwright.config.ts) is in one of the shards.
-          if grep -q '^new-page\.' "$RUNNER_TEMP/specs.txt"; then pnpm --filter @book.dev/web exec playwright install --with-deps webkit; fi
           pnpm --dir packages/web exec playwright test --grep-invert @flaky --test-list="$RUNNER_TEMP/specs.txt" --reporter=blob,list,github,../../.github/workflows/first-screen.mjs
 
       - name: Upload blob report
@@ -399,14 +415,16 @@ jobs:
         id: pw-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cache/ms-playwright
+          path: |
+            ~/.cache/ms-playwright/chromium*
+            ~/.cache/ms-playwright/ffmpeg*
           key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
-      - name: Install Playwright browsers
+      - name: Download Chromium
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @book.dev/web exec playwright install --with-deps chromium
-      - name: Install Playwright OS deps
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm --filter @book.dev/web exec playwright install-deps chromium
+        run: pnpm --filter @book.dev/web exec playwright install chromium
+      # The cache has the browser only, never its system packages.
+      - name: Install Chromium's system packages
+        run: bash .github/workflows/browser-packages.sh chromium
       # File-based tests share Chromium here, outside the web server shards.
       - name: Verify offline exports and viewer interactions
         env:

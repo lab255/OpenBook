@@ -90,6 +90,10 @@ including new files without recorded timings. Every test in a selected file
 runs unless it matches `@flaky`, regardless of priority. For a local subset,
 run `pnpm --dir packages/web run test:e2e:core`.
 
+`new-page` runs in WebKit too. Only the shard with it installs WebKit, in steps of its own, and
+the browser comes from a cache of its own. The nightly run is split by Playwright, so there each
+shard first lists its tests to see whether WebKit is among them.
+
 ## Access and identity suites
 
 These 35 suites guard who may do what. The access workflow runs them in three groups of
