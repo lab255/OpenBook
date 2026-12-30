@@ -371,8 +371,9 @@ describe('mcpHttp scope is enforced by the PAT loop-back', () => {
     await store.updateInstanceConfig({defaultVisibility: 'restricted'});
     const viewer = await rpc(a, await mintPat('write', `${ISS}#viewer`), call);
     expect(toolText(viewer.json)).toMatch(/may not add anything there/);
+    await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true, remote: true});
     const remote = await rpc(a, await mintPat('write', OWNER, true), call);
-    expect(toolText(remote.json)).toMatch(/off for agents that reach this library over the internet/);
+    expect(toolText(remote.json)).toMatch(/Saving web pages is off for this app/);
     expect(await asked()).toEqual([]);
     // An address that was tried is in the edit log, though nothing came of it.
     const own = await rpc(a, await mintPat('write'), call);

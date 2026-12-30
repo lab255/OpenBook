@@ -122,6 +122,10 @@ export interface WebFetchOptions {
   /** For everything: lookup, redirects and the whole download. */
   timeoutMs: number;
   signal?: AbortSignal;
+  /** Told each address, also after a redirect, before its name is looked up. Nothing is requested when this throws. */
+  before?: (address: string, redirected: boolean) => Promise<void>;
+  /** Asked once more right before each request, because looking up a name can take long. Nothing more is requested when this throws. */
+  goOn?: () => Promise<void>;
 }
 
 export interface WebResponse {
@@ -288,10 +292,13 @@ export function createWebFetch(network: WebFetchNetwork = {}): WebFetch {
     const signal = AbortSignal.any([AbortSignal.timeout(options.timeoutMs), ...(options.signal ? [options.signal] : [])]);
     let url = parseWebAddress(raw);
     const asked = url.hostname;
+    const tooLong = `${asked} took too long to answer.`;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const addresses = await orAborted(publicAddresses(url, asked, network.resolve ?? resolveAll), signal, `${asked} took too long to answer.`);
+      if (options.before) await orAborted(options.before(url.href, hop > 0), signal, tooLong);
+      const addresses = await orAborted(publicAddresses(url, asked, network.resolve ?? resolveAll), signal, tooLong);
       let answer: Answer | undefined;
       for (const address of addresses.slice(0, 3)) {
+        if (options.goOn) await orAborted(options.goOn(), signal, tooLong);
         try {
           answer = await requestOnce(url, asked, address, options, network, signal);
           break;

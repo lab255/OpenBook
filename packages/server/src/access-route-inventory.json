@@ -240,6 +240,21 @@
     "patScopes": []
   },
   {
+    "method": "GET",
+    "path": "/api/agent-tokens/web-pages",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/agent-tokens/:id",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "The path uses a non-token UUID; who may change a token is checked here, and changing one in agentWebPages.test.ts."
+  },
+  {
     "method": "DELETE",
     "path": "/api/agent-tokens/:id",
     "gate": "admin",

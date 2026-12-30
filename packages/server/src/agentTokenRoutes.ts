@@ -14,6 +14,7 @@
  */
 
 import {Hono, type Context} from 'hono';
+import {isSavingWebPagesOff} from '@book.dev/mcp';
 import {API, DEFAULT_ACCOUNT_URL, type AgentTokenScope, type InstanceConfig, type Principal} from '@book.dev/sdk';
 import type {AppEnv} from './appEnv';
 import type {PageStore} from './store';
@@ -83,7 +84,7 @@ export function mountAgentTokenRoutes(app: Hono<AppEnv>, store: PageStore, logEd
       isAgentRemoteEnabled(store),
       store.listAgentTokens(),
     ]);
-    return c.json({enabled, remote, tokens});
+    return c.json({enabled, remote, webPages: !isSavingWebPagesOff(), tokens});
   });
 
   // Toggle the dark `agentApi` setting (+ the `agentApi.remote` remote-MCP opt-in).
@@ -118,8 +119,10 @@ export function mountAgentTokenRoutes(app: Hono<AppEnv>, store: PageStore, logEd
       return c.json({error: 'agent API is disabled on this instance'}, 404);
     }
     const body = await c.req
-      .json<{name?: unknown; scope?: unknown; expiresInDays?: unknown; remote?: unknown}>()
-      .catch(() => ({}) as {name?: unknown; scope?: unknown; expiresInDays?: unknown; remote?: unknown});
+      .json<{name?: unknown; scope?: unknown; expiresInDays?: unknown; remote?: unknown; webPages?: unknown}>()
+      .catch(() => ({}) as {name?: unknown; scope?: unknown; expiresInDays?: unknown; remote?: unknown; webPages?: unknown});
+    // Said out loud, so that nobody takes the new token for one that may.
+    if (body.webPages !== undefined) return c.json({error: 'webPages is off for a new token; turn it on afterwards'}, 400);
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, MAX_NAME_LEN) : '';
     if (!name) return c.json({error: 'a token name is required'}, 400);
     if (body.scope !== undefined && body.scope !== 'read' && body.scope !== 'write') {
@@ -167,6 +170,27 @@ export function mountAgentTokenRoutes(app: Hono<AppEnv>, store: PageStore, logEd
     logEdit(c, null, 'agent.mint', `${remote ? 'remote ' : ''}${scope} ${name}`);
     // The plaintext is returned HERE and NOWHERE ELSE — the store keeps only the hash.
     return c.json({token, meta}, 201);
+  });
+
+  // What agents asked for from the web, and who let them.
+  app.get(API.agentWebLog, async (c) => {
+    await requireInstanceAdmin(c, store);
+    const limit = Number(c.req.query('limit') ?? 50);
+    return c.json(await store.listAgentWebPages({before: c.req.query('before'), limit: Number.isFinite(limit) ? limit : 50}));
+  });
+
+  // Let one token that works over the internet save web pages, or stop it. An agent that was
+  // tricked can use that to send text from the library to any site, so nothing implies it.
+  app.patch(`${API.agentTokens}/:id`, async (c) => {
+    await requireInstanceAdmin(c, store);
+    const body = await c.req.json<unknown>().catch(() => null);
+    const on = body !== null && typeof body === 'object' && Object.keys(body).join() === 'webPages' ? (body as {webPages: unknown}).webPages : undefined;
+    if (typeof on !== 'boolean') return c.json({error: 'send {"webPages": true} or {"webPages": false}'}, 400);
+    if (on && isSavingWebPagesOff()) return c.json({error: 'saving web pages is turned off on this server (OPENBOOK_SAVE_WEB_PAGE)'}, 409);
+    const meta = await store.setAgentTokenWebPages(c.req.param('id'), on, c.get('principal'));
+    if (meta === null) return c.json({error: 'agent token not found'}, 404);
+    if (meta === 'refused') return c.json({error: 'only a token that can write and works over the internet can have this, until it expires'}, 409);
+    return c.json(meta);
   });
 
   // Revoke a token by id (instant — the next request with it 401s). Reachable

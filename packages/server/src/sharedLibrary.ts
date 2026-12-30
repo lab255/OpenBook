@@ -131,7 +131,7 @@ export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'h
   listPageAcl: 'read', sharePage: 'write', unsharePage: 'write',
   getAccessSummary: 'read',
   listMembers: 'read', inviteMember: 'write', updateMember: 'write', removeMember: 'write',
-  listAgentTokens: 'read', setAgentApiEnabled: 'write', createAgentToken: 'write', revokeAgentToken: 'write',
+  listAgentTokens: 'read', setAgentApiEnabled: 'write', createAgentToken: 'write', revokeAgentToken: 'write', setAgentTokenWebPages: 'write', listAgentWebPages: 'read',
   getBackupStatus: 'read', setBackupConfig: 'write', runBackup: 'write',
   listPlugins: 'read', installPlugin: 'write', setPluginEnabled: 'write', removePlugin: 'write',
   // AI

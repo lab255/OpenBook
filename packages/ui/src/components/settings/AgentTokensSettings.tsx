@@ -11,6 +11,7 @@ import {SettingsField, SettingsScreen, SettingsSection, SettingsToggle} from '@/
 import {isForbidden, useIsSettingsAdmin} from '@/components/settings/adminGate';
 import McpSettings from '@/components/settings/McpSettings';
 import AiUsageSettings from '@/components/settings/AiUsageSettings';
+import AgentWebPages from '@/components/settings/AgentWebPages';
 import AgentEditsSettings from '@/components/settings/AgentEditsSettings';
 import {SETTINGS_SECTION_AGENTS_MCP, SETTINGS_SECTION_AGENTS_USAGE} from '@/lib/settingsIndex';
 import {AgentTokenSetup, CLAUDE_CODE_REMOVE, RemoteAddress, useRemoteEndpoint, type Copied} from '@/components/settings/AgentTokenSetup';
@@ -60,6 +61,8 @@ export default function AgentTokensSettings() {
   const [unavailable, setUnavailable] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [remoteEnabled, setRemoteEnabled] = useState(false);
+  /** Whether the server saves web pages for apps. `null` when it doesn't know about it. */
+  const [webPages, setWebPages] = useState<boolean | null>(null);
   const [tokens, setTokens] = useState<AgentTokenMeta[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -99,6 +102,7 @@ export default function AgentTokensSettings() {
       setEnabled(res.enabled);
       setRemoteEnabled(res.remote);
       if (!res.remote) setRemote(false); // can't mint remote while remote MCP is off
+      setWebPages(res.webPages ?? null);
       setTokens(res.tokens);
       setCanManage(true);
       setLoadError(null);
@@ -435,6 +439,16 @@ export default function AgentTokensSettings() {
               </ul>
             )}
           </SettingsSection>
+
+          {webPages !== null && (
+            <AgentWebPages
+              tokens={tokens}
+              remoteEnabled={enabled && remoteEnabled}
+              allowed={webPages}
+              onChanged={(changed) => setTokens((all) => all.map((token) => (token.id === changed.id ? changed : token)))}
+              cleanError={cleanError}
+            />
+          )}
         </>
       )}
 

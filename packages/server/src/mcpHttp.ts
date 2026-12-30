@@ -39,12 +39,12 @@ import type {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import {createOpenBookMcpServer, type OpenBookMcpOptions} from '@book.dev/mcp';
-import {API, FORWARDED_HEADER, HttpDataClient, type FetchLike} from '@book.dev/sdk';
+import {API, FORWARDED_HEADER, HttpDataClient, WEB_PAGE_LIMITS, type FetchLike} from '@book.dev/sdk';
 import {throughWebAddress, WITHIN_WEB_REQUEST} from './webAddress';
 import {requireAccess} from './access';
 import type {AppEnv} from './appEnv';
 import type {PageStore} from './store';
-import {bearerAgentToken, isAgentApiEnabled, remoteMcpAdmitted} from './agentTokens';
+import {bearerAgentToken, isAgentApiEnabled, isAgentRemoteEnabled, remoteMcpAdmitted} from './agentTokens';
 
 /**
  * Max inbound body for a JSON-RPC tool call (DoS parity with the asset/relay/awareness
@@ -53,6 +53,8 @@ import {bearerAgentToken, isAgentApiEnabled, remoteMcpAdmitted} from './agentTok
  * tool arguments (matching the `/updates` relay cap) — oversized → 413.
  */
 const MCP_MAX_BODY_BYTES = 1024 * 1024; // 1 MiB per JSON-RPC POST
+
+const WEB_PAGES_OFF = 'Saving web pages is off for this app. The owner of the library can turn it on in OpenBook (Settings → Agents & AI admin → Save web pages).';
 
 /**
  * Mount the remote MCP transport at `ALL /api/mcp`. Wired in `createApp` beside the
@@ -141,19 +143,31 @@ export function mountMcpHttp(app: Hono<AppEnv>, store: PageStore): void {
       // `save_web_page` is the one tool that reaches beyond the library: THIS process
       // requests the address, and what is in the address reaches the site. So the checks come
       // before the request, not only when the result is stored, and each address is logged.
+      // They read the stored token each time: turning something off works on a running save too.
+      const webPageStopped = async (): Promise<string | null> => {
+        if (within && (await store.getInstanceConfig()).webAddressOff) return 'This library is not on the web at the moment.';
+        const token = await store.getStreamAgentToken(agentToken.id);
+        if (!token || !(await isAgentApiEnabled(store))) return 'This agent no longer has access to the library.';
+        if (token.scope !== 'write') return 'This agent may only read. Saving a web page needs write access.';
+        if (!token.remote) return null;
+        if (!(await isAgentRemoteEnabled(store))) return 'This library is not open to agents over the internet.';
+        return token.webPages ? null : WEB_PAGES_OFF;
+      };
       const refuseWebPage: OpenBookMcpOptions['refuseWebPage'] = async ({databasePageId}) => {
-        if (agentToken.scope !== 'write') return 'This agent may only read. Saving a web page needs write access.';
-        if (agentToken.remote) return 'Saving web pages is off for agents that reach this library over the internet.';
+        const stopped = await webPageStopped();
+        if (stopped) return stopped;
         const allowed = databasePageId
           ? await requireAccess(c, store, 'write', databasePageId).then(() => true, () => false)
           : (await store.decideCreateAccess(c.get('principal'))).canWrite;
         return allowed ? null : 'This agent may not add anything there.';
       };
-      const logWebAddress = (address: string): void => {
-        void store.logEdit({pageId: null, author: c.get('principal'), kind: 'agent.web', summary: address})
-          .catch((error) => console.error('OpenBook edit-log write failed:', error));
+      const logWebAddress = async (address: string, redirected: boolean): Promise<string | null> => {
+        const refused = await store.noteWebAddress(agentToken.id, c.get('principal'), address, redirected);
+        if (!refused) return null;
+        return refused === 'off' ? WEB_PAGES_OFF
+          : `This agent has asked for ${WEB_PAGE_LIMITS[refused]} web pages in the last ${refused === 'hour' ? 'hour' : '24 hours'}, which is the most it may. Nothing was requested.`;
       };
-      const server = createOpenBookMcpServer(client, {refuseWebPage, logWebAddress});
+      const server = createOpenBookMcpServer(client, {refuseWebPage, webPageStopped, logWebAddress});
 
       // Stateless transport: no session id to hijack, no per-session memory growth, and
       // (JSON mode) a single buffered JSON response per request. A fresh transport +

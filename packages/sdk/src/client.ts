@@ -41,7 +41,7 @@ import {
 } from './forms.js';
 import {FORM_VALIDATION_ERROR_CODES, type FormValidationError} from './formSchema.js';
 import type {AccessSummary, MyPageAccess} from './access.js';
-import type {AgentTokenMeta, AgentTokenScope} from './identity.js';
+import type {AgentTokenMeta, AgentTokenScope, AgentWebLog} from './identity.js';
 import type {BackupCadence, BackupConfig, BackupStatus, ImportRequest, ImportResult, LibraryBackup} from './backup.js';
 import type {LedgerExportSection, LedgerSectionRestoreResult} from './ledgerExportSection.js';
 import type {
@@ -127,6 +127,8 @@ export interface AgentTokenList {
   /** Whether REMOTE MCP is effectively enabled (AGENT-7): the `agentApi.remote`
    *  setting AND the local feature on AND neither kill-switch set. */
   remote: boolean;
+  /** Whether this server saves web pages for agents at all. Missing on one that can't. */
+  webPages?: boolean;
   tokens: AgentTokenMeta[];
 }
 
@@ -621,6 +623,11 @@ export interface DataClient {
   createAgentToken(input: CreateAgentTokenInput): Promise<CreatedAgentToken>;
   /** Revoke a token by id. `true` if one was removed. */
   revokeAgentToken(id: string): Promise<boolean>;
+  /** Let an app that connects over the web save web pages, or stop it. Fails unless the
+   *  server confirms the new state. */
+  setAgentTokenWebPages(id: string, on: boolean): Promise<AgentTokenMeta>;
+  /** What agents asked for from the web, newest first (admin-only). */
+  listAgentWebPages(opts?: {before?: string; limit?: number}): Promise<AgentWebLog>;
 
   // ── Scheduled backups (OB-166) ───────────────────────────────────────────────
   /** Scheduled-backup policy + per-cadence status. */
@@ -2258,6 +2265,17 @@ export class HttpDataClient implements DataClient {
     if (probe.status === 403 && !isNetworkViewOnly(this)) return {edit: false};
     await throwIfNotOk(probe);
     return {edit: true};
+  }
+
+  async setAgentTokenWebPages(id: string, on: boolean): Promise<AgentTokenMeta> {
+    const meta = await this.request<AgentTokenMeta | undefined>('PATCH', API.agentToken(id), {webPages: on});
+    if (meta?.webPages !== on) throw new Error('The server did not confirm the change.');
+    return meta;
+  }
+
+  async listAgentWebPages({before, limit}: {before?: string; limit?: number} = {}): Promise<AgentWebLog> {
+    const query = new URLSearchParams({...(before ? {before} : {}), ...(limit ? {limit: String(limit)} : {})}).toString();
+    return this.request<AgentWebLog>('GET', `${API.agentWebLog}${query ? `?${query}` : ''}`);
   }
 
   /** A page's stored audience scope and independent discovery posture. */

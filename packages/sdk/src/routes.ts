@@ -297,7 +297,9 @@ export const API = {
    * `{name, scope?, expiresInDays?}` mints a token (404 while `agentApi` is off) and
    * returns the plaintext exactly ONCE. */
   agentTokens: '/api/agent-tokens',
-  /** Revoke one agent token by id: `DELETE`. `true` if one was removed. */
+  /** What agents asked for from the web, newest first: `GET ?before=&limit=` (admin-only). */
+  agentWebLog: '/api/agent-tokens/web-pages',
+  /** One agent token by id: `DELETE` revokes it, `PATCH {webPages}` lets it save web pages or stops it. */
   agentToken: (id: string): string => `/api/agent-tokens/${encodeURIComponent(id)}`,
   /**
    * Remote streamable-HTTP MCP transport (AGENT-5 — handler built separately).

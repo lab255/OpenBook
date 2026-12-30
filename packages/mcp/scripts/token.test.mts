@@ -159,7 +159,7 @@ async function main(): Promise<void> {
     const run = await connected(() => false, {OPENBOOK_TOKEN: (await mint('web remote', 'write', true)).token});
     const result = await run.client.callTool({name: 'save_web_page', arguments: {url: 'https://openbook-test.invalid/a-secret'}});
     check('a token that also works over the internet gets nothing requested here either', result.isError === true && !run.stderr().includes('requesting '));
-    check('and is told why, and what to do', /over the internet.*create a token without internet access/.test(JSON.stringify(result.content)));
+    check('and is told why, and what to do', /over the internet.*create a token without internet access.*\/api\/mcp/i.test(JSON.stringify(result.content)));
     check('the rest works for it as before', (await run.listPages()).text.includes('Token note'));
     await run.client.close();
   }

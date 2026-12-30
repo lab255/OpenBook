@@ -314,7 +314,7 @@ it('every table is either in the summary or grants nothing', async () => {
 it('every column of those tables is either in the summary or grants nothing', async () => {
   // `settings` holds a value per key; the test below covers those.
   const known = {
-    agent_tokens: 'created_at created_by expires_at id issuer last_used_at name preview remote_ok revoked_at scope subject token_hash',
+    agent_tokens: 'created_at created_by expires_at id issuer last_used_at name preview remote_ok revoked_at scope subject token_hash web_pages',
     database_form_capabilities: 'capability_hash created_at database_id updated_at view_id',
     databases: 'created_at id name page_id rev schema updated_at',
     members: 'created_at email id invited_by issuer role source status subject',

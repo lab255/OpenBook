@@ -86,6 +86,39 @@ export interface AgentTokenMeta {
    *  never be replayed remotely. Set at mint only, requires the instance's
    *  `agentApi.remote` setting to already be on. */
   remote: boolean;
+  /**
+   * Whether the owner lets this app save web pages (`save_web_page`), as it is stored. Only
+   * a token with `remote` and `write` can have it. Off for every new one. Tokens without
+   * `remote` don't need it. Missing in the answer of a server that doesn't know it.
+   */
+  webPages?: boolean;
+}
+
+/** The most web addresses one agent token may ask a library to save. */
+export const WEB_PAGE_LIMITS = {hour: 30, day: 100} as const;
+
+/** One line of the owner's list of what agents asked for from the web. */
+export interface AgentWebEntry {
+  id: string;
+  /** ISO timestamp. */
+  at: string;
+  /** An address an agent asked for, one that it was redirected to, or a change to {@link AgentTokenMeta.webPages}. */
+  kind: 'address' | 'redirect' | 'on' | 'off';
+  /** What was requested. Text from an agent or a site: show it, don't link it. Empty for a change. */
+  address: string;
+  /** The address was longer than what is kept here, which is its first 2,000 characters and `…`. */
+  cut?: boolean;
+  tokenId: string;
+  /** The token's name, or null when it is gone. */
+  tokenName: string | null;
+  /** Who made the change. Empty for an address. */
+  by: string;
+}
+
+/** Newest first. `more` says that older entries follow: ask again with `before` the last id. */
+export interface AgentWebLog {
+  entries: AgentWebEntry[];
+  more: boolean;
 }
 
 /** The actor behind a request, resolved by the server and stamped onto changes. */

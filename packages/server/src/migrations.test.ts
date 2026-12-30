@@ -265,6 +265,8 @@ describe('migration 0011 — existing database with data', () => {
       id UUID PRIMARY KEY, page_id UUID NOT NULL, name TEXT,
       schema JSONB NOT NULL DEFAULT '{"properties":[],"views":[]}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    // From 0009. The one for saving web pages builds an index over it.
+    await db.query('CREATE TABLE edit_log (id UUID PRIMARY KEY, kind TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())');
     for (const n of [
       '0001_init', '0002_databases', '0003_page_nesting', '0004_soft_delete', '0005_page_order',
       '0006_settings', '0007_plugins', '0008_suggestions', '0009_provenance', '0010_review_authors',
