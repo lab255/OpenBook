@@ -141,6 +141,48 @@ export const en = {
     addedLast: string;
     addedIn: string;
     changedSince: string;
+    newPage: string;
+    newRow: string;
+    newDatabase: string;
+    makePage: string;
+    makeRow: string;
+    makeDatabase: string;
+    members: string;
+    invited: string;
+    shared: string;
+    rowShared: string;
+    sharedOpen: string;
+    rowSharedOpen: string;
+    also: string;
+    moreText: string;
+    formula: string;
+    formulas: string;
+    embed: string;
+    embeds: string;
+    image: string;
+    images: string;
+    tableOne: string;
+    tables: string;
+    link: string;
+    links: string;
+    other: string;
+    others: string;
+    file: string;
+    files: string;
+    needsAdmin: string;
+    needsAdminDatabase: string;
+    someone: string;
+    deletes: string;
+    all: string;
+    asText: string;
+    unfit: string;
+    again: string;
+    notDone: string;
+    notShown: string;
+    appRemoved: string;
+    someApp: string;
+    noText: string;
+    columns: string;
   }} : {
     review: {
       visitor: 'Visitor',
@@ -224,6 +266,48 @@ export const en = {
       addedLast: 'At the end of the page',
       addedIn: 'At the start of “{container}”',
       changedSince: 'This has changed since you last looked. Check it, then accept.',
+      newPage: 'New page',
+      newRow: 'New row',
+      newDatabase: 'New database',
+      makePage: 'Accepting makes this page under “{page}”.',
+      makeRow: 'Accepting adds this row to “{page}”.',
+      makeDatabase: 'Accepting makes this database under “{page}”.',
+      members: 'Every member of this library can open it then.',
+      invited: 'Only the owner, admins and people invited to it can open it then.',
+      shared: 'More people can open the page it goes under, but not this one until you share it.',
+      rowShared: 'More people can open the database, but not this row until you share it.',
+      sharedOpen: 'More people can open the page it goes under, but not this one until you share it or open this library to more people.',
+      rowSharedOpen: 'More people can open the database, but not this row until you share it or open this library to more people.',
+      also: 'Also has {what}.',
+      moreText: 'more text',
+      formula: 'a formula',
+      formulas: '{count} formulas',
+      embed: 'an embed',
+      embeds: '{count} embeds',
+      image: 'a picture',
+      images: '{count} pictures',
+      tableOne: 'a table',
+      tables: '{count} tables',
+      link: 'a link',
+      links: '{count} links',
+      other: 'another block',
+      others: '{count} other blocks',
+      file: 'a file',
+      files: '{count} files',
+      needsAdmin: 'Only the owner and admins can accept this, because it adds a page to the library.',
+      needsAdminDatabase: 'Only the owner and admins can accept this, because it adds a database to the library.',
+      someone: 'Unknown sender',
+      deletes: 'Rejecting deletes the proposed content.',
+      all: 'Show everything',
+      asText: 'Formulas and embeds are shown as text.',
+      unfit: 'The database has changed, so this row no longer fits. Reject it and ask for a new one.',
+      again: 'This couldn’t be accepted. Check it again before you accept it.',
+      notDone: 'This couldn’t be rejected. Try again.',
+      notShown: 'This couldn’t be shown. Try again.',
+      appRemoved: 'App removed',
+      someApp: 'An app',
+      noText: 'No text',
+      columns: 'Properties',
     },
   }),
   common: {

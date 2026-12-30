@@ -138,7 +138,7 @@ export async function boundaryTrashRace(db: Db, writerDb: Db, kind: BoundaryRace
   };
   const snapshot = async (q: Db) => {
     const result: Record<string, unknown> = {};
-    for (const table of ['pages', 'databases', 'comments', 'suggestions', 'page_versions', 'assets', 'asset_refs', 'page_acl', 'database_form_capabilities', 'form_uploads', 'write_keys']) {
+    for (const table of ['pages', 'databases', 'comments', 'suggestions', 'proposals', 'page_versions', 'assets', 'asset_refs', 'page_acl', 'database_form_capabilities', 'form_uploads', 'write_keys']) {
       result[table] = await q.query(`SELECT row_to_json(t)::text AS row FROM ${table} t ORDER BY row_to_json(t)::text`);
     }
     return result;

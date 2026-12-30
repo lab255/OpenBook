@@ -41,7 +41,7 @@ it('keeps what belongs to the page, and refuses the rest', async () => {
     {applyKind: 'delete_row', databaseId, rowId},
     {applyKind: 'update_row', databaseId: databaseId.toUpperCase(), rowId, patch: {name: 'New'}},
     {applyKind: 'update_database', databaseId, patch: {name: 'New'}},
-    {applyKind: 'create_database', parentId: pageId, title: 'New', schema: {properties: [], views: []}},
+    {applyKind: 'create_database', pageId, title: 'New', schema: {properties: [], views: []}},
     {applyKind: 'set_page_properties', pageId, properties: {sys_icon: '🌱'}},
     {},
   ];
@@ -55,7 +55,9 @@ it('keeps what belongs to the page, and refuses the rest', async () => {
     {applyKind: 'delete_row', databaseId, rowId: randomUUID()},
     {applyKind: 'delete_row', databaseId, rowId: 'nothing'},
     {applyKind: 'update_database', databaseId: there.databaseId, patch: {name: 'New'}},
-    {applyKind: 'create_database', parentId: there.pageId, title: 'New'},
+    {applyKind: 'create_database', pageId: there.pageId, title: 'New'},
+    // One that isn't there yet waits as a proposal (proposals.ts).
+    {applyKind: 'create_database', parentId: pageId, title: 'New', schema: {properties: [], views: []}},
     {applyKind: 'move_page', pageId: there.pageId, move: {parentId: null}},
     {pageId: there.pageId, blockId: 'b', text: 'the'},
     {applyKind: 'delete_row', databaseId, rowId: [rowId]},

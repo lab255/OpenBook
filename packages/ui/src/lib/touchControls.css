@@ -23,6 +23,8 @@
     width: 36px;
     height: 36px;
   }
+  /* A link in small text takes them along its whole length. */
+  html.ob-app .ob-hit-line::before { inset-inline: 0; width: auto; }
 
   /* The tab strip clips what leaves it, so New tab fills the strip instead. */
   html.ob-app .ob-tab-add {

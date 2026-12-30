@@ -93,6 +93,7 @@ async function exercise(f: AccessFixture, route: Route, decision: Case, app = f.
     await f.store.setPageAgentEdits(page.id, 'direct');
     body = {parentId: parent.id, orderedIds: [page.id]};
   }
+  if (route.path.endsWith('/proposals')) body = {kind: 'page', name: 'proposed'};
   if (route.path === '/api/assets') {
     path += `?pageId=${page.id}`;
     body = {data: 'AQID', mime: 'image/png'};

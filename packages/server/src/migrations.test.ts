@@ -267,6 +267,11 @@ describe('migration 0011 — existing database with data', () => {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
     // From 0009. The one for saving web pages builds an index over it.
     await db.query('CREATE TABLE edit_log (id UUID PRIMARY KEY, kind TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+    // 0047 looks for databases that wait as suggestions (0008 and 0010).
+    await db.query(`CREATE TABLE suggestions (
+      id UUID PRIMARY KEY, page_id UUID NOT NULL, author_kind TEXT, author_subject TEXT, author_verified TEXT,
+      status TEXT, payload JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await db.query('CREATE TABLE comments (id UUID PRIMARY KEY, page_id UUID NOT NULL, suggestion_id UUID)');
     for (const n of [
       '0001_init', '0002_databases', '0003_page_nesting', '0004_soft_delete', '0005_page_order',
       '0006_settings', '0007_plugins', '0008_suggestions', '0009_provenance', '0010_review_authors',

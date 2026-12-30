@@ -195,6 +195,14 @@ export const API = {
   suggestions: (pageId: string): string => `/api/pages/${encodeURIComponent(pageId)}/suggestions`,
   /** A single suggestion: `PATCH` (status: accepted/rejected) / `DELETE`. */
   suggestion: (id: string): string => `/api/suggestions/${encodeURIComponent(id)}`,
+  /** New pages, rows and databases that wait at a page: `GET` (list) / `POST` (propose one). */
+  proposals: (pageId: string): string => `/api/pages/${encodeURIComponent(pageId)}/proposals`,
+  /** All of one proposal: `GET`. */
+  proposal: (id: string): string => `/api/proposals/${encodeURIComponent(id)}`,
+  /** Make what was proposed: `POST {fingerprint}`. */
+  proposalAccept: (id: string): string => `/api/proposals/${encodeURIComponent(id)}/accept`,
+  /** Turn a proposal down and delete its text: `POST`. */
+  proposalReject: (id: string): string => `/api/proposals/${encodeURIComponent(id)}/reject`,
   /** A page's comments (standalone block comments + suggestion threads): `GET` / `POST` (create). */
   comments: (pageId: string): string => `/api/pages/${encodeURIComponent(pageId)}/comments`,
   /** A single comment: `DELETE`. */

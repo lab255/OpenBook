@@ -23,6 +23,7 @@ const PLACES: Array<{table: string; key?: string; text: string; only?: string}> 
   {table: 'page_versions', text: 'data::text'},
   {table: 'databases', text: 'schema::text'},
   {table: 'suggestions', text: 'concat_ws(\' \', payload::text, target::text, after_text)', only: `(status = 'open' OR updated_at > ${RECENT})`},
+  {table: 'proposals', text: 'content::text', only: 'status = \'open\''},
   {table: 'comments', text: 'body::text'},
   {table: 'settings', key: 'key', text: 'value::text'},
   {table: 'plugins', text: 'manifest::text || \' \' || files::text'},

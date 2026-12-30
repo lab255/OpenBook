@@ -108,7 +108,10 @@ connector uploads nothing there in **Suggest**.
 
 A **new database** is different, because a token may not create one itself. It is always
 proposed, on the page the agent wants to put it in, and nothing appears in your library
-until you accept it.
+until you accept it. Accepting a new page or database adds a page to the library, so it takes
+somebody who may add pages: the owner or an admin. Whoever is only invited to edit the page it
+waits on can read and reject it. A proposal can only show files that were uploaded to the page it
+waits on.
 
 **Saving a web page** (`save_web_page`) creates a page or a row, so it applies at once
 in every mode. The mode decides about its pictures. In **Direct** they are copied into

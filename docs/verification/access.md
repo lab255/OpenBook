@@ -71,14 +71,14 @@ states, redaction transport, or stale UI caches.
 
 ## Route inventory and its limits
 
-`packages/server/src/access-route-inventory.json` covers 141 method/path pairs
+`packages/server/src/access-route-inventory.json` covers 150 method/path pairs
 registered by the real Hono application, with AI, OIDC, MCP, plugin, token and UI
 routers enabled. Multiple handlers for one pair are one route. Global middleware
 registrations are excluded; endpoint `ALL` registrations remain included.
 Every entry declares a gate, enumeration flag and explicit allowed PAT scopes.
 A newly registered route without a reviewed entry fails set equality.
 
-The matrix covers 11 principal classes × 141 entries = 1,551 requests.
+The matrix covers 11 principal classes × 150 entries = 1,650 requests.
 Each principal gets a fresh database, configuration and app. Fixtures seed the
 ledger, a referenced audio asset, form view, stored version, row and trash before
 requests run. Mutating content requests get fresh resources. Asset upload carries
@@ -88,8 +88,8 @@ requests run. Mutating content requests get fresh resources. Asset upload carrie
 `admitted` requires 2xx; `gate-denied` requires the gate's exact status and JSON
 error. Middleware guest-write and PAT-scope refusals take precedence. Each protected
 route must demonstrate both outcomes or carry an explicit `unexercised` reason in
-the inventory: **54 of 127 protected entries are unexercised for admission**;
-73 demonstrate both outcomes. Denial assertions still run on unexercised routes; the exception is
+the inventory: **54 of 135 protected entries are unexercised for admission**;
+81 demonstrate both outcomes. Denial assertions still run on unexercised routes; the exception is
 only for demonstrating successful admission. The status JSON is solely a change
 detector and is regenerated only after declared checks pass.
 

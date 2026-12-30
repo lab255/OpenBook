@@ -1,5 +1,6 @@
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import type {Db} from './dbCore';
+import {adoptSuggestedDatabases} from './proposals';
 import {backfillTrashBatches} from './trashBatches';
 
 interface Migration {
@@ -1021,6 +1022,33 @@ const MIGRATIONS: Migration[] = [
        RETURN NEW;
      END; $$ LANGUAGE plpgsql`,
   ]},
+  {name: '0047_proposals', statements: [
+    // New pages, rows and databases that wait for a person (see proposals.ts). `new_id` is the
+    // page that accepting makes; name and content are emptied once somebody has decided.
+    `CREATE TABLE proposals (
+      id UUID PRIMARY KEY,
+      page_id UUID NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      new_id UUID NOT NULL UNIQUE,
+      kind TEXT NOT NULL CHECK (kind IN ('page', 'row', 'database')),
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'rejected')),
+      name TEXT,
+      content JSONB,
+      sender_key TEXT NOT NULL,
+      sender_token UUID,
+      sender_name TEXT NOT NULL DEFAULT '',
+      sender_app BOOLEAN NOT NULL DEFAULT true,
+      sender_author TEXT NOT NULL DEFAULT '',
+      sender_visitor BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      decided_at TIMESTAMPTZ,
+      CHECK (status = 'open' OR (name IS NULL AND content IS NULL))
+    )`,
+    'CREATE INDEX proposals_page_idx ON proposals (page_id, created_at)',
+    'CREATE INDEX proposals_waiting_idx ON proposals (sender_key) WHERE status = \'open\'',
+    // What people wrote about one while it was a suggestion.
+    'ALTER TABLE comments ADD COLUMN proposal_id UUID REFERENCES proposals(id) ON DELETE CASCADE',
+    'CREATE INDEX comments_proposal_idx ON comments (page_id) WHERE proposal_id IS NOT NULL',
+  ], after: adoptSuggestedDatabases},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

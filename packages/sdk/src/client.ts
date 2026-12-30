@@ -61,6 +61,7 @@ import type {
   SuggestionStatus,
   SuggestionUpdate,
 } from './suggestions.js';
+import type {AcceptedProposal, ProposalInput, ProposalList, ProposalReceipt, StoredProposal} from './proposals.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
 import {heedAddressRefusal} from './addressRefusal.js';
@@ -568,6 +569,16 @@ export interface DataClient {
   updateSuggestion(id: string, patch: SuggestionUpdate): Promise<StoredSuggestion>;
   /** Delete a suggestion (and its thread). Resolves `true` if removed. */
   deleteSuggestion(id: string): Promise<boolean>;
+  /** New pages, rows and databases that wait at a page, newest first. */
+  listProposals(pageId: string): Promise<ProposalList>;
+  /** One of them with its whole text. */
+  getProposal(id: string): Promise<StoredProposal>;
+  /** Propose a new page, row or database under a page. Nothing is made until a person accepts it. */
+  createProposal(pageId: string, input: ProposalInput): Promise<ProposalReceipt>;
+  /** Make what was proposed. `fingerprint` stands for what the person was shown. */
+  acceptProposal(id: string, fingerprint: string): Promise<AcceptedProposal>;
+  /** Turn a proposal down, which deletes its text. */
+  rejectProposal(id: string): Promise<void>;
   /** List a page's comments, oldest first (so a thread reads top-to-bottom). */
   listComments(pageId: string): Promise<StoredComment[]>;
   /** Persist a new comment (on a suggestion or a block). */
@@ -2158,6 +2169,26 @@ export class HttpDataClient implements DataClient {
     if (res.status === 404) return false;
     await throwIfNotOk(res);
     return true;
+  }
+
+  async listProposals(pageId: string): Promise<ProposalList> {
+    return this.request<ProposalList>('GET', API.proposals(pageId));
+  }
+
+  async getProposal(id: string): Promise<StoredProposal> {
+    return this.request<StoredProposal>('GET', API.proposal(id));
+  }
+
+  async createProposal(pageId: string, input: ProposalInput): Promise<ProposalReceipt> {
+    return this.request<ProposalReceipt>('POST', API.proposals(pageId), input);
+  }
+
+  async acceptProposal(id: string, fingerprint: string): Promise<AcceptedProposal> {
+    return this.request<AcceptedProposal>('POST', API.proposalAccept(id), {fingerprint});
+  }
+
+  async rejectProposal(id: string): Promise<void> {
+    await this.request<{ok: true}>('POST', API.proposalReject(id), {});
   }
 
   async listComments(pageId: string): Promise<StoredComment[]> {
