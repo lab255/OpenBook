@@ -165,8 +165,8 @@ export function SettingsToggle({
   return (
     <label
       className={cn(
-        'flex items-center justify-between gap-6',
-        plain ? 'py-1 pr-3.75' : 'rounded-md border border-border px-3.5 py-3',
+        'flex items-center justify-between gap-6 border',
+        plain ? 'mr-1 border-l-0 border-transparent py-1 pr-2.5' : 'rounded-md border-border px-3.5 py-3',
         disabled && 'opacity-60',
       )}
     >
