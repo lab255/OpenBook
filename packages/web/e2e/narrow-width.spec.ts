@@ -301,4 +301,19 @@ test.describe('on a phone', () => {
       expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(36);
     }
   });
+
+  test('a table row has only "…", beside its name', {tag: ['@database']}, async ({page, request}) => {
+    await page.setViewportSize({width: 390, height: 844});
+    await page.goto(`/?page=${await seedDatabase(request)}`);
+    const row = page.locator('tr[data-row-anchor]').first();
+    const more = row.getByRole('button', {name: 'Row actions'});
+    await expect(more).toBeVisible();
+    await expect(row.getByRole('button', {name: 'Open row'})).toBeHidden();
+    await expect(row.getByRole('button', {name: 'Add sub-item'})).toBeHidden();
+    const name = (await row.locator('[data-row-title]').boundingBox())!;
+    expect(name.x + name.width).toBeLessThanOrEqual((await more.boundingBox())!.x);
+    await more.tap();
+    await page.getByRole('menuitem', {name: 'Add sub-item'}).tap();
+    await expect(page.locator('tr[data-row-anchor]')).toHaveCount(2);
+  });
 });

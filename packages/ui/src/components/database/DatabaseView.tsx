@@ -64,7 +64,7 @@ import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
 import {isComposing} from '@/lib/composing';
 import {useFolds, usePrinting, type Folds} from '@/lib/printing';
-import {TOOLBAR, UNDER_TOOLBAR} from '@/screens/page-app-classes';
+import {ROW_TOOLS, TOOLBAR, UNDER_TOOLBAR} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
@@ -105,19 +105,19 @@ const exprValueOf = (row: DatabaseRow, property: DatabaseProperty): unknown =>
 /** Per-row `⋯` overflow menu: the shared row item list ({@link RowMenuItems})
  *  rendered through the dropdown family — the same items as the right-click
  *  menus, so the two surfaces can't drift (TBL-9). */
-const RowMenu: React.FC<{db: UseDatabase; rowId: string; bulk?: RowMenuBulk | null}> = ({db, rowId, bulk}) => (
+const RowMenu: React.FC<{db: UseDatabase; rowId: string; bulk?: RowMenuBulk | null; onAddSub?: () => void}> = ({db, rowId, bulk, onAddSub}) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
       <IconButton
         size="sm"
-        className="text-muted-foreground/80 opacity-0 transition group-hover:opacity-100"
+        className={cn('text-muted-foreground/80', ROW_TOOLS.tool)}
         aria-label={t('database.table.rowActions')}
       >
         <MoreHorizontal className="h-4 w-4" />
       </IconButton>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className={MENU_WIDTH_MD}>
-      <RowMenuItems db={db} rowId={rowId} menu="dropdown" withTemplate bulk={bulk} />
+      <RowMenuItems db={db} rowId={rowId} menu="dropdown" withTemplate bulk={bulk} onAddSub={onAddSub} />
     </DropdownMenuContent>
   </DropdownMenu>
 );
@@ -135,8 +135,7 @@ interface RowTreeInfo {
 }
 
 /** The title cell: indent + expand toggle (sub-items), drag handle, icon + name.
- *  Row actions (add-sub / open / menu) live in {@link DataRow}'s hover overlay so
- *  they don't steal width from the name. */
+ *  Row actions (add-sub / open / menu) are {@link DataRow}'s, at the cell's edge. */
 const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React.ReactNode; tree?: RowTreeInfo; entry: RowEntry}> = ({
   row,
   db,
@@ -177,7 +176,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
         if (!viewOnly && !isComposing(e.nativeEvent)) entry.onKeyDown(row.id, e);
       }}
       placeholder={t('common.untitled')}
-      className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
+      className={cn('w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground', ROW_TOOLS.name)}
     />
     {unsaved && <UnsavedMark />}
   </div>;
@@ -267,8 +266,9 @@ export const CellContextMenu: React.FC<{
   property?: DatabaseProperty;
   value?: unknown;
   bulk?: RowMenuBulk | null;
+  onAddSub?: () => void;
   children: React.ReactNode;
-}> = ({db, view, row, property, value, bulk, children}) => {
+}> = ({db, view, row, property, value, bulk, onAddSub, children}) => {
   const {t} = useTranslation();
   const filter = property && view ? quickFilter(property, value) : null;
   const filterPhrase = filter ? t(filter.phraseKey, filter.phraseValue === undefined ? undefined : {value: filter.phraseValue}) : '';
@@ -321,7 +321,7 @@ export const CellContextMenu: React.FC<{
             </>
           )}
         </WhenEditable>
-        <RowMenuItems db={db} rowId={row.id} menu="context" bulk={bulk} />
+        <RowMenuItems db={db} rowId={row.id} menu="context" bulk={bulk} onAddSub={onAddSub} />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -415,8 +415,8 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
       >
         {/* The title cell right-clicks into the same row menu as every other
             cell (no property section — there's no title quick-filter). */}
-        <CellContextMenu db={db} view={db.activeView} row={row} bulk={bulk}>
-          <div className="relative flex min-h-7 items-center">
+        <CellContextMenu db={db} view={db.activeView} row={row} bulk={bulk} onAddSub={tree?.onAddSub}>
+          <div className={cn('flex min-h-7 items-center', ROW_TOOLS.cell)}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {selection && (
                 <input
@@ -435,16 +435,15 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 <TitleCell row={row} db={db} dragHandle={handle} tree={tree} entry={entry} />
               </div>
             </div>
-            {/* Row actions float over the cell's tail on hover instead of
-                reserving permanent width — the name keeps the full column.
-                (Centered via inset-y + items-center, not translate: the desktop
-                WKWebView doesn't apply Tailwind v4's `translate` property.) */}
-            <div className="absolute inset-y-0 right-0 z-raised flex items-center gap-0.5 rounded-md bg-card pl-0.5 opacity-0 print:hidden shadow-sm ring-1 ring-border/60 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            {/* The name gives way to these while they show, so they never lie over it.
+                Tailwind also reads this file for the exported viewer, whose bytes stay the
+                same with two classes that nothing here needs: pl-0.5 ring-border/60 */}
+            <div className={ROW_TOOLS.bar}>
               {tree && <WhenEditable>
                 <IconButton
                   size="sm"
                   onClick={tree.onAddSub}
-                  className="text-muted-foreground/80"
+                  className={cn('text-muted-foreground/80', ROW_TOOLS.add)}
                   aria-label={t('database.table.addChild')}
                   title={t('database.table.addChild')}
                 >
@@ -454,13 +453,13 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
               <IconButton
                 size="sm"
                 onClick={() => db.openRow(row.id)}
-                className="text-muted-foreground/80"
+                className={cn('text-muted-foreground/80', ROW_TOOLS.open)}
                 aria-label={t('database.table.openRow')}
                 title={t('database.table.openSplit')}
               >
                 <PanelRightOpen className="h-3.5 w-3.5" />
               </IconButton>
-              <RowMenu db={db} rowId={row.id} bulk={bulk} />
+              <RowMenu db={db} rowId={row.id} bulk={bulk} onAddSub={tree?.onAddSub} />
             </div>
           </div>
         </CellContextMenu>
@@ -484,7 +483,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         return (
           <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
             {headings?.names.has(key) && <span className="ob-print-group" data-lined={headings.lined || undefined}>{headings.names.get(key)}</span>}
-            <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
+            <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk} onAddSub={tree?.onAddSub}>
               {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
             </CellContextMenu>
           </td>
@@ -563,7 +562,7 @@ const NewRows: React.FC<{
       {drafting && (
         <tr className="group h-[33px] border-b border-border/70 print:hidden">
           <td className="sticky left-0 z-sticky border-r border-border bg-background px-2 py-0 align-middle">
-            <div className="flex items-center gap-1.5">
+            <div className={cn('flex items-center gap-1.5', ROW_TOOLS.cell)}>
               <span className="w-3.5 shrink-0" />
               <div className="flex min-w-0 flex-1 items-center gap-1">
                 {inset}

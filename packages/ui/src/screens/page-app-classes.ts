@@ -98,6 +98,19 @@ export const UNDER_TOOLBAR = {
   fold: '@max-lg/dbunder:hidden',
 };
 
+/** A table row's tools stand at the edge of its name, which gives way while they show, so
+ *  they never cover it. Until then they wait there unseen. The cell counts as one fixed
+ *  width in the table: otherwise every column would move when they come. On touch they
+ *  always show, 36px apart. In a narrow window only "…" is left, whose menu has the others. */
+export const ROW_TOOLS = {
+  cell: 'relative not-print:[contain:inline-size] not-print:[contain-intrinsic-inline-size:12.5rem]',
+  name: 'text-ellipsis',
+  bar: 'absolute inset-y-0 right-0 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity print:hidden group-hover:static group-hover:pl-1 group-hover:opacity-100 focus-within:static focus-within:pl-1 focus-within:opacity-100 has-[[data-state=open]]:static has-[[data-state=open]]:pl-1 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:gap-3 pointer-coarse:pl-2 pointer-coarse:opacity-100',
+  tool: 'ob-hit',
+  open: 'ob-hit max-sm:hidden',
+  add: 'pointer-coarse:hidden max-sm:hidden',
+};
+
 /** The page's own text, above its database. While that is one line of text, it sits close
  *  under the title, so an empty page has no gap there. The line keeps its height: focus
  *  must not move the database. Read-only pages hide an empty line anyway. */
