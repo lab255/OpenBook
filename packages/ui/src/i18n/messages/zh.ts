@@ -1883,6 +1883,7 @@ export const zh: PartialMessages = {
     library: '你不能在此资料库中添加或移除页面。',
     page: '你只能阅读此页面。',
     refused: '你没有权限在此执行此操作。',
+    refusedRows: '{total} 行中有 {count} 行，你没有权限执行此操作。',
     noVersions: '没有更早的版本。',
     signInToComment: '登录后评论',
     ownerInstalls: '只有所有者可以安装扩展。',

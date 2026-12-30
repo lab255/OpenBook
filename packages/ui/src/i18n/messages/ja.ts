@@ -1885,6 +1885,7 @@ export const ja: PartialMessages = {
     library: 'このライブラリでは、ページを追加したり削除したりできません。',
     page: 'このページは閲覧のみです。',
     refused: 'ここではこの操作を行う権限がありません。',
+    refusedRows: '{total} 行のうち {count} 行では、この操作を行う権限がありません。',
     noVersions: '以前のバージョンはありません。',
     signInToComment: 'サインインしてコメント',
     ownerInstalls: '拡張機能をインストールできるのはオーナーだけです。',
