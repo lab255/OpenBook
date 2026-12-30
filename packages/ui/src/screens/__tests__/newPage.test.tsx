@@ -524,6 +524,20 @@ it('is the parent of a page made with [[ in it, also before the library has it',
   expect(books.pages.get('p2')).toMatchObject({name: 'Child', parentId: 'p1'});
 });
 
+it.each(['at another moment', 'at that very moment'])('makes the page that you choose with [[ when the list of pages changes %s', async (when) => {
+  await open();
+  click(document.querySelector<HTMLElement>('[data-block-text]')!);
+  fireEvent.keyDown(focused(), {key: 'Enter'});
+  await type('[[Child');
+  await act(async () => {
+    if (when === 'at that very moment') nav.setPageHint('old', 'Renamed');
+    fireEvent.keyDown(focused(), {key: 'Enter'});
+  });
+  await waitFor(() => expect(document.querySelector('.obe-text a')?.textContent).toContain('Child'));
+  expect([...books.pages.values()].map(({name}) => name)).toContain('Child');
+  expect(document.querySelector('.obe-slash')).toBeNull();
+});
+
 it('comes back with its library when another one is open by the time it fails', async () => {
   await open();
   const first = books;

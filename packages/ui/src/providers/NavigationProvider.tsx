@@ -1189,8 +1189,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       createPage: createLinkedPage,
       canAdd,
     });
-    return () => setPageLinkBridge(null);
   }, [createSubpage, selectPage, selectPageInPane, pageLabel, searchPages, searchRows, createLinkedPage, canAdd]);
+  // Taken away only at the end, not whenever it changes: a menu can choose in that same update,
+  // and what is chosen would be lost.
+  useEffect(() => () => setPageLinkBridge(null), []);
 
   // Let an interactive block "Expand" its settings into the side pane (reusing
   // the split mechanism rather than a bespoke drawer).
