@@ -223,7 +223,8 @@ export default function UpdatesSettings() {
     } catch (e) {
       if (e instanceof UpdateChanged) {
         // Show what can really be installed, and let them choose again.
-        setResult((r) => r && {...r, latestForCurrentMajor: e.version});
+        // A security fix that names no version is only known to be in the one that was offered.
+        setResult((r) => r && {...r, latestForCurrentMajor: e.version, security: r.security && {...r.security, fixedIn: r.security.fixedIn ?? chosen}});
         setInstallNote(t('updates.offerChanged', {version: e.version}));
       } else if (!(e instanceof UpgradeCancelled)) { // they kept the app open
         console.error('OpenBook: update install failed:', e);

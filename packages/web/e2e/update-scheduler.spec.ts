@@ -88,7 +88,7 @@ test('new major: announced once by toast, surfaced durably in Settings, never in
   // updates.latestMajorSeen, recorded by the shared runner) — the toast being
   // missable is exactly why this exists.
   await majorToast.getByRole('button', {name: 'Show'}).click();
-  await expect(page.getByTestId('major-available')).toHaveText('Upgrade available: v2.3.0');
+  await expect(page.getByTestId('major-available')).toHaveText('Upgrade available: 2.3.0');
 
   // Reload: the scheduler is throttled (fresh lastCheckAt) so no new check —
   // no second toast (once per major) — yet the Settings line survives.
@@ -97,7 +97,7 @@ test('new major: announced once by toast, surfaced durably in Settings, never in
   await page.waitForTimeout(500);
   await expect(toasts(page)).toHaveCount(0);
   await openUpdates(page);
-  await expect(page.getByTestId('major-available')).toHaveText('Upgrade available: v2.3.0');
+  await expect(page.getByTestId('major-available')).toHaveText('Upgrade available: 2.3.0');
 });
 
 test('Settings install button: appears after a check finds an update, drives install+relaunch', async ({page}) => {
@@ -117,7 +117,7 @@ test('Settings install button: appears after a check finds an update, drives ins
 
   // Run a manual check; it reports the available update.
   await page.getByTestId('check-for-updates').click();
-  await expect(page.getByTestId('update-available')).toHaveText('Update available: v1.72.0');
+  await expect(page.getByTestId('update-available')).toHaveText('Update available: 1.72.0');
 
   // Now the one-click action appears, and nothing has been installed yet.
   const installBtn = page.getByTestId('install-update');

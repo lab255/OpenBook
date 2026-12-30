@@ -1,6 +1,7 @@
 import {useState, type ReactNode, type Ref} from 'react';
 import {ChevronDown, ChevronRight} from 'lucide-react';
 import {inputVariants} from '@/components/ui/input';
+import {useHere, usePlace} from '@/components/account/accountPerson';
 import {Switch} from '@/components/ui/switch';
 import {useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
@@ -24,9 +25,12 @@ const SCOPE_LABEL: Record<SettingsScope, TKey> = {
 };
 
 /** A small muted pill naming where a setting applies (device / library /
- *  account). Used under a screen title, and inline to flag an exception. */
+ *  account). In the Mac app a device is "This Mac". Used under a screen title, and inline to flag
+ *  an exception. */
 export function ScopeChip({scope, className}: {scope: SettingsScope; className?: string}) {
   const {t} = useTranslation();
+  const {title: here} = usePlace();
+  const thisMac = useHere() === 'mac' && scope === 'device';
   return (
     <span
       className={cn(
@@ -34,7 +38,7 @@ export function ScopeChip({scope, className}: {scope: SettingsScope; className?:
         className,
       )}
     >
-      {t(SCOPE_LABEL[scope])}
+      {thisMac ? here : t(SCOPE_LABEL[scope])}
     </span>
   );
 }

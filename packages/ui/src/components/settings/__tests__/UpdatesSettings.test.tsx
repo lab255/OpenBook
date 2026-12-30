@@ -248,19 +248,23 @@ describe('the update and the upgrade on offer', () => {
 
   it.each<[string, Record<string, unknown>, Array<string | null>]>([
     ['both', {latestVersion: '5.1.0', latestMajor: 5, latestForCurrentMajor: '4.4.2', offers: {update: '4.4.2', upgrade: '5.1.0'}},
-      ['Last checked just now', 'Update available: v4.4.2', 'Upgrade available: v5.1.0', 'Update to OpenBook 4.4.2', 'Upgrade to OpenBook 5.1.0']],
+      ['Last checked just now', 'Update available: 4.4.2', 'Upgrade available: 5.1.0', 'Update to OpenBook 4.4.2', 'Upgrade to OpenBook 5.1.0']],
     ['an update only', {latestVersion: '4.4.2', latestMajor: 4, latestForCurrentMajor: '4.4.2', offers: {update: '4.4.2', upgrade: null}},
-      ['Last checked just now', 'Update available: v4.4.2', null, 'Update to OpenBook 4.4.2', null]],
+      ['Last checked just now', 'Update available: 4.4.2', null, 'Update to OpenBook 4.4.2', null]],
     ['a security update', {latestVersion: '4.4.2', latestMajor: 4, latestForCurrentMajor: '4.4.2', security: {updateAvailable: true, fixedIn: '4.4.1'}, offers: {update: '4.4.2', upgrade: null}},
-      ['Last checked just now', 'Security update available: v4.4.2', null, 'Update to OpenBook 4.4.2', null]],
+      ['Last checked just now', 'Security update available: 4.4.2', null, 'Update to OpenBook 4.4.2', null]],
+    ['an ordinary update when the service marks none', {latestVersion: '4.4.2', latestMajor: 4, latestForCurrentMajor: '4.4.2', security: {updateAvailable: false, fixedIn: null}, offers: {update: '4.4.2', upgrade: null}},
+      ['Last checked just now', 'Update available: 4.4.2', null, 'Update to OpenBook 4.4.2', null]],
+    ['an ordinary update when the fix is only in the upgrade', {latestVersion: '5.1.0', latestMajor: 5, latestForCurrentMajor: '4.4.2', security: {updateAvailable: true, fixedIn: '5.1.0'}, offers: {update: '4.4.2', upgrade: '5.1.0'}},
+      ['Last checked just now', 'Update available: 4.4.2', 'Upgrade available: 5.1.0', 'Update to OpenBook 4.4.2', 'Upgrade to OpenBook 5.1.0']],
     ['an upgrade only', {latestVersion: '5.1.0', latestMajor: 5, latestForCurrentMajor: '4.4.0', offers: {update: null, upgrade: '5.1.0'}},
-      ['You have the latest OpenBook 4 · checked just now', null, 'Upgrade available: v5.1.0', null, 'Upgrade to OpenBook 5.1.0']],
+      ['You have the latest OpenBook 4 · checked just now', null, 'Upgrade available: 5.1.0', null, 'Upgrade to OpenBook 5.1.0']],
     ['nothing new', {latestVersion: '4.4.0', latestMajor: 4, latestForCurrentMajor: '4.4.0', offers: {update: null, upgrade: null}},
       ['Up to date · checked just now', null, null, null, null]],
     ['nothing when the new releases have no build for this machine', {latestVersion: '5.1.0', latestMajor: 5, latestForCurrentMajor: '4.4.2', offers: {update: null, upgrade: null}},
       ['Up to date · checked just now', null, null, null, null]],
     ['both from a service that sends no offers', {latestVersion: '5.1.0', latestMajor: 5, latestForCurrentMajor: '4.4.2'},
-      ['Last checked just now', 'Update available: v4.4.2', 'Upgrade available: v5.1.0', 'Update to OpenBook 4.4.2', 'Upgrade to OpenBook 5.1.0']],
+      ['Last checked just now', 'Update available: 4.4.2', 'Upgrade available: 5.1.0', 'Update to OpenBook 4.4.2', 'Upgrade to OpenBook 5.1.0']],
   ])('shows %s', async (_, body, expected) => {
     const {service, updates} = fakeUpdater();
     service.answer = answer(body);
@@ -276,13 +280,13 @@ describe('the update and the upgrade on offer', () => {
     await flush();
     service.answer = {status: 'error', error: 'offline'};
     await press('Check for updates');
-    expect(shown().slice(0, 2)).toEqual(['Couldn’t check for updates. Try again. Last checked just now', 'Security update available: v4.4.1']);
+    expect(shown().slice(0, 2)).toEqual(['Couldn’t check for updates. Last checked just now', 'Security update available: 4.4.1']);
   });
 
   // Listed before its build is there, and replaced since it was listed.
-  it.each(['4.4.1', '4.4.3'])('installs only the version on the button, and shows it when that is %s', async (build) => {
+  it.each([['4.4.1', '4.4.2'], ['4.4.3', '4.4.2'], ['4.4.1', undefined], ['4.4.3', undefined]])('installs only the version on the button, and shows it when that is %s (fixed in %s)', async (build, fixedIn) => {
     const {log, service, updates} = fakeUpdater();
-    service.answer = {...SECURITY, latestForCurrentMajor: '4.4.2', security: {updateAvailable: true, fixedIn: '4.4.2'}};
+    service.answer = {...SECURITY, latestForCurrentMajor: '4.4.2', security: {updateAvailable: true, fixedIn}};
     service.builds[4] = build;
     app(updates, false);
     await flush();
@@ -290,7 +294,7 @@ describe('the update and the upgrade on offer', () => {
     expect(log).toEqual([]);
     expect(screen.getByTestId('install-note').textContent).toBe(`OpenBook ${build} is the update you can install now.`);
     // Only one that brings the fix is called a security update.
-    expect(screen.getByTestId('update-available').textContent).toBe(`${build === '4.4.1' ? 'Update' : 'Security update'} available: v${build}`);
+    expect(screen.getByTestId('update-available').textContent).toBe(`${build === '4.4.1' ? 'Update' : 'Security update'} available: ${build}`);
     await press(`Update to OpenBook ${build}`);
     expect(log).toEqual([`installed ${build}`, 'restarted']);
   });

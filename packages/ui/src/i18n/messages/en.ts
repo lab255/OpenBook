@@ -2836,9 +2836,9 @@ export const en = {
     checking: 'Checking…',
     upToDate: 'Up to date',
     checkedWhen: 'checked {when}',
-    updateAvailable: 'Update available: v{version}',
-    securityUpdateAvailable: 'Security update available: v{version}',
-    checkError: 'Couldn’t check for updates. Try again.',
+    updateAvailable: __OB_SAFE_EXPORT_VIEWER__ ? 'Update available: v{version}' : 'Update available: {version}',
+    securityUpdateAvailable: __OB_SAFE_EXPORT_VIEWER__ ? 'Security update available: v{version}' : 'Security update available: {version}',
+    checkError: __OB_SAFE_EXPORT_VIEWER__ ? 'Couldn’t check for updates. Try again.' : 'Couldn’t check for updates.',
     // One-click install action in Settings (offered when a check finds an
     // update): the idle label, then the two in-progress phases, then the error.
     installAction: __OB_SAFE_EXPORT_VIEWER__ ? 'Install & restart' : 'Update to OpenBook {version}',
@@ -2864,7 +2864,7 @@ export const en = {
       upgradeAction: 'Upgrade to OpenBook {major}',
       upgradeNewer: 'It’s newer than OpenBook {major}, the version you chose. Upgrade to it instead?',
       upgradeHint: 'A new major version. The app restarts to upgrade, so it’s a good idea to back up first.',
-      upgradeAvailable: 'Upgrade available: v{version}',
+      upgradeAvailable: 'Upgrade available: {version}',
       updateHint: 'You stay on OpenBook {major}. The app restarts to update.',
       offerChanged: 'OpenBook {version} is the update you can install now.',
       newestOfMajor: 'You have the latest OpenBook {major}',

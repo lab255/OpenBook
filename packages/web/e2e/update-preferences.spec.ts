@@ -77,7 +77,7 @@ test('check for updates surfaces up-to-date and update-available outcomes', asyn
   await page.goto('/?updates=available');
   await openUpdates(page);
   await page.getByTestId('check-for-updates').click();
-  await expect(page.getByTestId('update-available')).toHaveText('Update available: v1.72.0');
+  await expect(page.getByTestId('update-available')).toHaveText('Update available: 1.72.0');
 });
 
 test('a failed check shows the error but does not refresh "Last checked"', async ({page}) => {
