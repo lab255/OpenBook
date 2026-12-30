@@ -5,6 +5,7 @@ import {createDoc, decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnaps
 import {DataProvider} from '@/data';
 import {isNewPage} from '@/lib/newPage';
 import {pageLinks} from '@/lib/pageLinks';
+import {openPageIds, pageHasUnsavedEdits} from '@/lib/pageSaveStatus';
 import {personLeft} from '@/lib/person';
 import {ConfirmProvider, I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
 import {NavigationProvider, useNavigation, type NavigationContextValue} from '@/providers/NavigationProvider';
@@ -141,7 +142,12 @@ it('is there at once, and hands title, text and cursor to the page when that has
 });
 
 /** What closing the window does now. */
-const closing = () => window.dispatchEvent(new Event('beforeunload', {cancelable: true})) ? 'closes' : 'asks';
+/** The browser asks by its own event, the Mac app when a page here still has something unsaved (`saveBeforeLeaving`). */
+const closing = () => {
+  const [browser, app] = [!window.dispatchEvent(new Event('beforeunload', {cancelable: true})), openPageIds().some(pageHasUnsavedEdits)]
+    .map((asks) => asks ? 'asks' : 'closes');
+  return browser === app ? browser : `browser ${browser}, app ${app}`;
+};
 const newPageIds = () => nav.panes.map(({pageId}) => pageId).filter(isNewPage);
 const ready = () => waitFor(() => expect(standIn()).toBeNull());
 const textOf = (line: string) => [...document.querySelectorAll<HTMLElement>('[data-block-text]')].find((el) => el.textContent === line)!;
