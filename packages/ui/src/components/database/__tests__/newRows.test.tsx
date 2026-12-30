@@ -665,6 +665,26 @@ describe('a new name while an earlier one is still on its way', () => {
     expect(title('one').value).toBe('Third');
   });
 
+  it('is sent again when it went ahead of an earlier one and the window stayed after all', async () => {
+    const library = await failed();
+    const save = held();
+    const answer = held();
+    library.holdRename = save.until;
+    tryAgain();
+    await waitFor(() => expect(library.asked).toEqual(['First']));
+    await rename('Second');
+    library.holdRename = undefined;
+    library.slowAnswer.set('Second', answer.until);
+    act(() => sendUnsavedEdits());
+    await waitFor(() => expect(library.names()).toEqual(['Second']));
+    await save.letGo();
+    await waitFor(() => expect(library.names()).toEqual(['First']));
+    await answer.letGo();
+    await waitFor(() => expect(library.names()).toEqual(['Second']));
+    expect(await saveBeforeLeaving()).toBe('saved');
+    expect(title('one').value).toBe('Second');
+  });
+
   it('stays on screen when only the answer to the earlier one is slow', async () => {
     const {library} = await setup({rows: [row('one', 'Old')]});
     libraries.push(library);

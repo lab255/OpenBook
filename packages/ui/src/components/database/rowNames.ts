@@ -303,6 +303,8 @@ class RowNames implements PageSaveLifecycle {
     if (entry.after) {
       await entry.after;
       entry.after = undefined;
+      // Sent directly meanwhile, it can have landed first. So that one doesn't count.
+      await entry.writing?.catch(() => undefined);
       if (!this.isDue(entry)) return false;
     }
     if (entry.row || !entry.failed || entry.asked) return true;
