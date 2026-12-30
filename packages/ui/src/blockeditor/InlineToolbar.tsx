@@ -2,6 +2,7 @@ import {t, type TKey} from '@/i18n';
 import React, {useLayoutEffect, useRef, useState} from 'react';
 import type {InlineAttrs} from './model';
 import {COLOR_TOKENS} from './colors';
+import {formatShortcut} from '@/lib/shortcuts';
 import {
   INLINE_TOOLBAR_POSITION_OPTIONS,
   observePopupPosition,
@@ -27,6 +28,10 @@ const BUTTONS: {key: keyof InlineAttrs; label: string; title: TKey; className?: 
   {key: 's', label: 'S', title: 'editor.edit.strikethroughS', className: 'obe-tb-strike'},
   {key: 'c', label: '</>', title: 'editor.edit.codeE'},
 ];
+
+/** With its shortcut, as this machine writes it. */
+const named = ({key, title}: (typeof BUTTONS)[number]): string =>
+  t(title, {keys: formatShortcut({key: key === 'c' ? 'e' : key, mod: true, shift: key === 's'})});
 
 export const InlineToolbar: React.FC<{
   state: ToolbarState;
@@ -68,8 +73,8 @@ export const InlineToolbar: React.FC<{
         <button
           key={b.key}
           type="button"
-          title={t(b.title)}
-          aria-label={t(b.title)}
+          title={__OB_SAFE_EXPORT_VIEWER__ ? t(b.title) : named(b)}
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? t(b.title) : named(b)}
           aria-pressed={Boolean(state.active[b.key])}
           className={`obe-tb-btn ${b.className ?? ''}${state.active[b.key] ? ' obe-tb-on' : ''}`}
           onMouseDown={(e) => {

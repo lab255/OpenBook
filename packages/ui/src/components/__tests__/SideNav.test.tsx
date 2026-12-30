@@ -60,3 +60,10 @@ it('draws a line under the heading of the pages while the list is scrolled', () 
   rerender(<SideNav />);
   expect(heading.classList).toContain('border-transparent');
 });
+
+it('has one quiet line where the pages will be, and no second set of first steps', () => {
+  Object.assign(nav, {loading: false, pages: []});
+  render(<SideNav />);
+  expect(document.querySelector('[data-pages-empty]')?.textContent).toBe('nav.emptyPagesHint');
+  expect(document.querySelectorAll('[data-pages-empty] button')).toHaveLength(0);
+});

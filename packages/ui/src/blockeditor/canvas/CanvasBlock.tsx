@@ -5,7 +5,7 @@ import {createPortal} from 'react-dom';
 import {useAwareness} from '../../components/presence/useAwareness';
 import {getPageIdForDoc} from '../../lib/aiBridge';
 import {pageLinks, subscribePageLinks} from '../../lib/pageLinks';
-import {shortcutKey} from '../../lib/shortcuts';
+import {formatShortcut, isMacPlatform, shortcutKey} from '../../lib/shortcuts';
 import {useCanvasProducer, CanvasPresence} from './CanvasPresence';
 import {MeetingPageContext} from '../meetingPageContext';
 import {useExpansion} from './useExpansion';
@@ -22,6 +22,13 @@ import {CommittedSceneCache} from './paintCache';
 import {arrowValues, bounds, contains, endpoints, hit, number, paint, pointBounds, resized, screen, union, world, type Bounds, type Camera, type Point} from './geometry';
 import './canvas.css';
 import {t as translate, type TKey} from '@/i18n';
+
+/** The keys that the help names, on this machine. */
+const helpKeys = () => ({
+  mod: isMacPlatform ? '⌘' : 'Ctrl',
+  done: formatShortcut({key: 'enter', mod: true}),
+  redo: formatShortcut(isMacPlatform ? {key: 'z', mod: true, shift: true} : {key: 'y', mod: true}),
+});
 
 type Tool='select'|'stroke'|'rect'|'ellipse'|'arrow'|'text'|'erase'|'pan';
 const tools:readonly [Tool,TKey,string][]=[['select','editor.canvas.select','V'],['stroke','editor.canvas.pen','P'],['rect','editor.canvas.rectangle','R'],['ellipse','editor.canvas.ellipse','O'],['arrow','editor.canvas.arrow','A'],['text','editor.canvas.text','T'],['erase','editor.canvas.erase','E'],['pan','editor.canvas.pan','H']];
@@ -388,7 +395,7 @@ export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
       <div className="ob-canvas-popup-anchor"><button type="button" tabIndex={tab} aria-label={translate('editor.canvas.help')} aria-expanded={help} onClick={()=>{setObjects(false);setArrangeOpen(false);setHelp(v=>!v);}}><HelpCircle size={16} aria-hidden="true"/></button>      {help&&<CanvasPopup expanded={expansion.expanded} className="ob-canvas-help" role="dialog" aria-label={translate('editor.canvas.canvasHelp')} onPointerDown={e=>e.stopPropagation()}>
         <strong>{translate('editor.canvas.canvasShortcuts')}</strong><p>{translate('editor.canvas.penDrawsFingersMoveTheView')}</p>
         <p>{readOnly?translate('editor.canvas.shortcutsViewOnly'):translate('editor.canvas.shortcuts')} {translate('editor.canvas.zoomFitActualSizeFExpand')}</p>
-        {!readOnly&&<><p>{translate('editor.canvas.penEnterStartsAPathArrows')}</p><p>{translate('editor.canvas.selectionArrowsMoveUnitShiftCmd')}</p></>}
+        {!readOnly&&<><p>{__OB_SAFE_EXPORT_VIEWER__?translate('editor.canvas.penEnterStartsAPathArrows'):translate('editor.canvas.penEnterStartsAPathArrows',helpKeys())}</p><p>{__OB_SAFE_EXPORT_VIEWER__?translate('editor.canvas.selectionArrowsMoveUnitShiftCmd'):translate('editor.canvas.selectionArrowsMoveUnitShiftCmd',helpKeys())}</p></>}
         <p>{translate('editor.canvas.gridUnitsSnapWithinScreenPixels')}</p><p>{translate('editor.canvas.peersPointAndSelectWithoutLocking')}</p>
         <p>{translate('editor.canvas.panArrowsMovePixelsShiftSpace')}</p>
         <button type="button" tabIndex={tab} onClick={()=>{setHelp(false);viewport.current?.focus();}}>{translate('editor.canvas.closeHelp')}</button>

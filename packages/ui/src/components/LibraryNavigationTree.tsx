@@ -2,8 +2,6 @@ import {templatesFocus} from '@/components/ui/dialog-focus';
 import {useEffect, useMemo, useState} from 'react';
 import type {PageMeta} from '@book.dev/sdk';
 import {Tree, TreeDataItem} from '@/components/ui/tree';
-import {Button} from '@/components/ui/button';
-import {EmptyState} from '@/components/ui/empty-state';
 import {IconButton} from '@/components/ui/icon-button';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {useHud, useNavigation, useTranslation} from '@/providers';
@@ -116,37 +114,8 @@ export default function LibraryNavigationTree() {
       ) : data.length === 0 && !editable ? (
         <p className="px-3 py-2 text-sm text-muted-foreground">{t('networkView.noPages')}</p>
       ) : data.length === 0 ? (
-        // A brand-new (or emptied-out) library: the empty tree would just be a
-        // blank gap, so lead with the same starters Home offers — a plain new
-        // page and the template gallery — right where pages will appear.
-        <EmptyState
-          variant="overlay"
-          className="px-1 py-2 items-stretch text-left"
-          data-pages-empty
-          title={<span className="block px-2">{t('nav.emptyPagesHint')}</span>}
-          action={
-            <div className="flex w-full flex-col">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground"
-                onClick={() => void createPage()}
-              >
-                <Plus className="h-4 w-4 shrink-0" />
-                {t('nav.newPage')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground"
-                onClick={showTemplates}
-              >
-                <LayoutTemplate className="h-4 w-4 shrink-0" />
-                {t('nav.templates')}
-              </Button>
-            </div>
-          }
-        />
+        // Home has the first steps, and the buttons above are the same ones.
+        <p className="px-3 py-2 text-sm text-muted-foreground" data-pages-empty>{t('nav.emptyPagesHint')}</p>
       ) : (
         <Tree
           data={data}

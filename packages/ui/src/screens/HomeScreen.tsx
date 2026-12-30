@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
+import {useIsMac} from '@/components/ui/key-cap';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {useData} from '@/data';
 import {useHud, useNavigation, usePreferences, useTranslation} from '@/providers';
@@ -27,6 +28,7 @@ import {
   writeHomeWidgets,
   type HomeWidgets,
 } from '@/lib/homePage';
+import {formatShortcut, SHORTCUTS} from '@/lib/shortcuts';
 import {t as bareT} from '@/i18n';
 import {cn} from '@/lib/utils';
 
@@ -82,6 +84,7 @@ function WidgetHeading({icon: Icon, children}: {icon: typeof Clock; children: st
 export default function HomeScreen() {
   const {t, locale} = useTranslation();
   const editable = !useNetworkViewOnly();
+  const mac = useIsMac();
   const {setHud} = useHud();
   const {pages, asVisitor, selectPage, createPage, createDatabasePage, reload} = useNavigation();
   const {profile} = usePreferences().preferences;
@@ -283,7 +286,7 @@ export default function HomeScreen() {
           {firstRun && editable && (
             <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5" data-home-widget="get-started">
               <WidgetHeading icon={Sparkles}>{t('home.getStarted')}</WidgetHeading>
-              <p className="text-sm text-muted-foreground">{t('home.firstRunHint')}</p>
+              <p className="text-sm text-muted-foreground">{t('home.firstRunHint', {shortcut: formatShortcut(SHORTCUTS.commandPalette, mac)})}</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {starterActions.map(({icon: Icon, label, run}) => (
                   <button
