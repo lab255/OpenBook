@@ -1893,10 +1893,10 @@ export const zh: PartialMessages = {
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
     row: '“{name}”未保存',
     rows: '{count}个名称未保存',
+    count: '{count}个名称未保存',
     tryAgain: '重试',
-    tryAll: '全部重试',
     retry: '未保存。重试',
-    retryAll: '未保存。全部重试',
+    keepOld: '保留“{name}”',
     discardRow: '放弃“{name}”',
     refused: '未保存：你只能查看此页面。请复制文本或导出副本以保留内容',
     cell: '未保存。你只能查看此内容。',

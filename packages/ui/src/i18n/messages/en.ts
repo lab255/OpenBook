@@ -1653,13 +1653,13 @@ export const en = {
     trashEmpty: 'Pages you move to the trash appear here.',
     noPages: 'There are no pages here that you can open.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; tryAgain: string; tryAll: string; retry: string; retryAll: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
     row: '“{name}” wasn’t saved',
     rows: '{count} names weren’t saved',
+    count: '{count} names not saved',
     tryAgain: 'Try again',
-    tryAll: 'Try all again',
     retry: 'Not saved. Try again',
-    retryAll: 'Not saved. Try all again',
+    keepOld: 'Keep “{name}”',
     discardRow: 'Discard “{name}”',
     refused: 'Not saved: you can only view this page. Copy your text, or export a copy to keep it',
     cell: 'Not saved. You can only view this.',

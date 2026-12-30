@@ -1895,10 +1895,10 @@ export const ja: PartialMessages = {
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
     row: '「{name}」は保存されませんでした',
     rows: '{count}件の名前は保存されませんでした',
+    count: '{count}件の名前が未保存',
     tryAgain: 'もう一度試す',
-    tryAll: 'すべてもう一度試す',
     retry: '未保存。もう一度試す',
-    retryAll: '未保存。すべてもう一度試す',
+    keepOld: '「{name}」のままにする',
     discardRow: '「{name}」を破棄',
     refused: '未保存: このページは閲覧のみです。残すには、テキストをコピーするか、コピーをエクスポートしてください',
     cell: '保存されていません。ここは閲覧のみです。',

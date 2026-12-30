@@ -42,7 +42,7 @@ import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type Col
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
 import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
-import {isGone, rowNames, tellRowGone} from './rowNames';
+import {rowNames} from './rowNames';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 import {sayRefused} from '@/lib/sayRefused';
@@ -804,40 +804,28 @@ export function useDatabase(
   const renameRow = useCallback(
     async (rowId: string, name: string): Promise<void> => {
       if (!database) return;
-      const names = rowNames(client, database.id);
       const next = name.trim().length > 0 ? name : null;
-      changes.sent(rowId, TITLE_PROPERTY_ID, rowsRef.current.find((r) => r.id === rowId)?.name ?? null, next);
+      const shown = rowsRef.current.find((r) => r.id === rowId)?.name ?? null;
       setPageHint(rowId, name);
       // Optimistic: reflect the new title at once so a `formula`/`title` column
       // recomputes immediately (the row stream then confirms it).
+      const show = (title: string | null) => setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: title} : r)));
       rowsMutationVersion.current += 1;
-      setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: next} : r)));
-      const earlier = names.drop(rowId);
-      try {
-        // An earlier name on its way again must not land after this one.
-        if (earlier) await earlier;
-        await client.updateRow(database.id, rowId, {name: next});
-        if (changes.accepted(rowId, TITLE_PROPERTY_ID, next)) {
-          void names.drop(rowId);
-          dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
-        } else names.nowSaved(rowId, next);
-      } catch (error) {
-        const {saved, latest} = changes.refused(rowId, TITLE_PROPERTY_ID);
-        const prevName = saved as string | null;
-        // Names are not unique, so this is no title conflict. The row goes back to the
-        // library's name, and the typed one stays where it was typed, to be tried again.
-        const kept = isKept(error);
-        if (!kept) {
-          if (isGone(error)) tellRowGone(latest as string | null ?? '');
-          else names.keep(rowId, latest as string | null, prevName);
-          dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
-        }
-        setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: prevName} : r)));
-        setPageHint(rowId, prevName ?? '');
-        if (kept) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, prevName, latest);
-      }
+      show(next);
+      let refused = false;
+      const outcome = await rowNames(client, database.id).rename(rowId, next, shown, (error, saved, latest) => {
+        refused = isKept(error);
+        if (refused) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, saved, latest);
+        return refused;
+      });
+      if (outcome === 'replaced') return;
+      if (outcome === 'saved' || !refused) dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
+      if (outcome === 'saved') return;
+      // The row goes back to the library's name. The typed one stays where it was typed.
+      show(outcome.saved);
+      setPageHint(rowId, outcome.saved ?? '');
     },
-    [client, database, setPageHint, changes, isKept],
+    [client, database, setPageHint, isKept],
   );
 
   // Save values already shown in a row. If they are refused, the row

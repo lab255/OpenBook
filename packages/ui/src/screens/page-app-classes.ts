@@ -131,14 +131,16 @@ export const UNSAVED_NAME = {
   trying: 'animate-spin motion-reduce:animate-none',
   inPlace: 'absolute',
   replaced: 'opacity-0',
-  spare: 'invisible',
   /** In a row that exists, the other columns have values, so all of it is in the Name column. */
   cell: '@container',
   tools: 'flex shrink-0 items-center gap-1 pl-1 print:hidden pointer-coarse:gap-3.5 pointer-coarse:pl-2',
+  /** With no button beside it, something red has to be in sight. */
+  markIcon: 'size-3.5 shrink-0 text-destructive',
+  markIfNone: 'size-3.5 shrink-0 text-destructive @min-[18rem]:hidden',
   markIfRoom: 'whitespace-nowrap text-xs text-destructive @max-[18rem]:sr-only',
-  others: 'sticky left-2 flex w-fit max-w-[calc(100cqw-1.25rem)] items-center gap-2',
-  otherMark: 'min-w-0 truncate text-xs text-destructive',
-  retry: 'relative aria-disabled:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
+  foot: 'ob-fixed-controls sticky left-2 flex w-fit max-w-[calc(100cqw-1.25rem)] items-center gap-2 py-0.5',
+  footText: 'min-w-0 text-xs text-destructive',
+  action: 'relative shrink-0 aria-disabled:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
 };
 
 /** The page's own text, above its database. While that is one line of text, it sits close

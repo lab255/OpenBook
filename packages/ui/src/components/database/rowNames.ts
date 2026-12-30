@@ -1,5 +1,5 @@
 import {useMemo, useSyncExternalStore} from 'react';
-import type {DataClient, RowInput} from '@book.dev/sdk';
+import {isPageTrashedError, type DataClient, type RowInput} from '@book.dev/sdk';
 import {dismissToast, isToastOpen, showToast} from '@/components/ui/toast';
 import {useData} from '@/data';
 import {t} from '@/i18n';
@@ -28,6 +28,12 @@ interface Entry {
   row?: {group: string; input: RowInput; answer: (rowId: string | undefined) => void};
   rowId?: string;
   saved?: string | null;
+  /** Hears why the library doesn't take it, and may show that in its own way. */
+  refuse?: (error: unknown, saved: string | null, name: string | null) => boolean;
+  /** An earlier try for the same row, which must not land after this one. */
+  after?: Promise<unknown>;
+  /** The row has been given another name here since. */
+  replaced: boolean;
   /** Waits for its turn. */
   queued: boolean;
   /** Couldn't be saved so far. From then on it shows. */
@@ -38,6 +44,8 @@ interface Entry {
   overtaken: boolean;
   told: boolean;
   sending?: Promise<string | undefined>;
+  /** The request itself. Before it, there can be something to wait for or to look up. */
+  writing?: Promise<string>;
 }
 
 interface Unsaved {
@@ -45,11 +53,12 @@ interface Unsaved {
   renames: Map<string, UnsavedName>;
   /** All of the above. "Try again" is for all of them. */
   count: number;
+  trying: boolean;
   /** How many belong to somebody who isn't here now. */
   others: number;
 }
 
-const NOTHING: Unsaved = {rows: [], renames: new Map(), count: 0, others: 0};
+const NOTHING: Unsaved = {rows: [], renames: new Map(), count: 0, trying: false, others: 0};
 /** A library can come back without the browser noticing, so it is looked for, ever less often. */
 const RETRY_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
@@ -57,20 +66,19 @@ const RETRY_MAX_MS = 60_000;
 const TRYING_MS = 400;
 
 /** An answer that stays the same however often it is asked for. */
-const isFinal = (error: unknown): boolean => /request failed \(4(?!01|08|29)\d\d\b/.test(String(error));
+const isFinal = (error: unknown): boolean => isPageTrashedError(error) || /request failed \(4(?!01|08|29)\d\d\b/.test(String(error));
 /** The row isn't there any more. */
-export const isGone = (error: unknown): boolean => /request failed \(404\b/.test(String(error));
+const isGone = (error: unknown): boolean => /request failed \(404\b/.test(String(error));
 const label = (name: string): string => name.trim() || t('common.untitled');
 
 /** Said once: there is nothing left to try. */
-export const tellRowGone = (name: string): void => { showToast({message: t('unsaved.row', {name: label(name)})}); };
+const tellRowGone = (name: string): void => { showToast({message: t('unsaved.row', {name: label(name)})}); };
 
 /**
- * The names typed in one database, until the library has each of them: for new rows from the
- * start, for other rows once they couldn't be saved. They belong to the window, not to the
- * field or the table, which can both be gone by the time the answer comes. They are sent one
- * after the other, in the order they were typed. One that fails stays here, for a table to
- * show. It is part of what leaving the window saves, and is tried again when somebody asks,
+ * The names typed in one database, for new rows and for others, until the library has each of
+ * them. They belong to the window and to who typed them, not to the field or the table, which
+ * can both be gone by the time the answer comes. New rows are sent one after the other, in the
+ * order they were typed. One that fails stays here, for a table to show. It is part of what leaving the window saves, and is tried again when somebody asks,
  * when the connection returns, and now and then in between.
  */
 class RowNames implements PageSaveLifecycle {
@@ -101,25 +109,26 @@ class RowNames implements PageSaveLifecycle {
     return added;
   }
 
-  /** A new name for a row, that couldn't be saved. `saved` is what the library has. */
-  keep(rowId: string, name: string | null, saved: string | null): void {
-    void this.drop(rowId);
-    if ((name ?? '') !== (saved ?? '')) this.put({name: name ?? '', rowId, saved, queued: false, failed: true});
+  /**
+   * Give a row another name. `shown` is the one it had on screen. Never rejects. The answer is
+   * the name the library still has if this one couldn't be saved.
+   */
+  async rename(rowId: string, name: string | null, shown: string | null, refuse: Entry['refuse']): Promise<'saved' | 'replaced' | {saved: string | null}> {
+    const before = this.entries.find((e) => this.isRename(e, rowId) && this.mine(e));
+    if (before) {
+      before.replaced = true;
+      this.entries = this.entries.filter((e) => e !== before);
+    }
+    const entry = this.put({
+      name: name ?? '', rowId, saved: before ? before.saved : shown, refuse, queued: false, failed: false,
+      // One that is tried again can still be looking the row up.
+      after: before?.failed ? before.sending : undefined,
+    });
     this.changed();
+    const sent = await this.send(entry);
     this.tell();
     this.lookAgain();
-  }
-
-  /** The row gets another name now. Wait for the answer, if there is one to wait for. */
-  drop(rowId: string): Promise<unknown> | undefined {
-    const entry = this.entries.find((e) => e.rowId === rowId && this.mine(e));
-    if (entry) this.discard(entry.key);
-    return entry?.sending;
-  }
-
-  /** An earlier name arrived after all. */
-  nowSaved(rowId: string, saved: string | null): void {
-    for (const entry of this.entries) if (entry.rowId === rowId) entry.saved = saved;
+    return entry.replaced ? 'replaced' : sent ? 'saved' : {saved: entry.saved ?? null};
   }
 
   /** Try all of them again. The answer is the row that `key` stands for, if it has one now. */
@@ -158,8 +167,12 @@ class RowNames implements PageSaveLifecycle {
   resume(): void {}
 
   leave(): void {
-    // There is no time to look what a row is called now.
-    for (const entry of [...this.entries]) if (this.mine(entry) && !entry.overtaken) void this.send(entry, true);
+    for (const entry of [...this.entries]) {
+      if (!this.mine(entry) || entry.overtaken) continue;
+      // There is no time to wait for anything, or to look what a row is called now.
+      if (!entry.sending) void this.send(entry, true);
+      else if (!entry.writing) void this.write(entry).catch(() => undefined);
+    }
   }
 
   hasUnsavedEdits(): boolean {
@@ -184,8 +197,22 @@ class RowNames implements PageSaveLifecycle {
     return () => { this.savedLate.delete(listener); };
   }
 
-  private put(entry: Pick<Entry, 'name' | 'row' | 'rowId' | 'saved' | 'queued' | 'failed'>): void {
-    this.entries.push({key: crypto.randomUUID(), who: lastPerson(), asked: false, refused: false, overtaken: false, told: false, ...entry});
+  private put(typed: Pick<Entry, 'name' | 'row' | 'rowId' | 'saved' | 'refuse' | 'after' | 'queued' | 'failed'>): Entry {
+    const entry = {key: crypto.randomUUID(), who: lastPerson(), replaced: false, asked: false, refused: false, overtaken: false, told: false, ...typed};
+    this.entries.push(entry);
+    return entry;
+  }
+
+  private isRename(entry: Entry, rowId: string): boolean {
+    return !entry.row && entry.rowId === rowId;
+  }
+
+  /** Whether it is still to be sent. Asked again after every wait: meanwhile somebody can have
+   *  discarded it, named the row anew or signed in with another account. */
+  private isDue(entry: Entry): boolean {
+    if (!this.entries.includes(entry)) return false;
+    if (!this.mine(entry)) entry.failed = true;
+    return this.mine(entry);
   }
 
   private mine(entry: Entry): boolean {
@@ -236,19 +263,15 @@ class RowNames implements PageSaveLifecycle {
       entry.queued = false;
       this.changed();
       try {
-        const rowId = entry.row ? await this.create(entry, entry.row) : await this.rename(entry, leaving);
-        if (!rowId) return undefined;
-        const here = this.entries.includes(entry);
-        // The rows get the name before it stops showing from here, so the old one never flashes.
-        if (here && entry.failed) this.savedLate.forEach((listener) => listener(rowId, entry.row ? undefined : entry.name || null));
-        this.entries = this.entries.filter((e) => e !== entry);
-        entry.row?.answer(rowId);
+        if (!leaving && !await this.isReady(entry)) return undefined;
+        const rowId = await this.write(entry);
+        this.arrived(entry, rowId);
         return rowId;
       } catch (error) {
         entry.failed = true;
         entry.refused = isFinal(error);
         entry.row?.answer(undefined);
-        if (entry.rowId && isGone(error)) this.gone(entry);
+        if (!entry.row) this.renameFailed(entry, error);
         return undefined;
       }
     })().finally(() => {
@@ -257,25 +280,55 @@ class RowNames implements PageSaveLifecycle {
     });
   }
 
-  private async create(entry: Entry, row: NonNullable<Entry['row']>): Promise<string> {
-    // The key makes it one row, even if only the answer to the first try got lost.
-    const {id} = await this.client.createRow(this.databaseId, row.input, {idempotencyKey: entry.key});
-    return entry.rowId = id;
+  private write(entry: Entry): Promise<string> {
+    return entry.writing ??= (async () => {
+      if (entry.row) {
+        // The key makes it one row, even if only the answer to the first try got lost.
+        const {id} = await this.client.createRow(this.databaseId, entry.row.input, {idempotencyKey: entry.key});
+        return entry.rowId = id;
+      }
+      await this.client.updateRow(this.databaseId, entry.rowId!, {name: entry.name || null});
+      return entry.rowId!;
+    })().finally(() => { entry.writing = undefined; });
   }
 
-  private async rename(entry: Entry, leaving: boolean): Promise<string | undefined> {
-    const rowId = entry.rowId!;
-    if (!entry.asked && !leaving) {
-      // Time has passed. What somebody else has called the row since only goes if a person says so.
-      const page = await this.client.getPage(rowId);
-      if (!page) return this.gone(entry);
-      if ((page.name ?? '') !== (entry.saved ?? '') && (page.name ?? '') !== entry.name) {
-        entry.overtaken = true;
-        return undefined;
-      }
+  private async isReady(entry: Entry): Promise<boolean> {
+    if (entry.after) {
+      await entry.after;
+      entry.after = undefined;
+      if (!this.isDue(entry)) return false;
     }
-    await this.client.updateRow(this.databaseId, rowId, {name: entry.name || null});
-    return rowId;
+    if (entry.row || !entry.failed || entry.asked) return true;
+    // Time has passed. What somebody else has called the row since only goes if a person says so.
+    const page = await this.client.getPage(entry.rowId!);
+    if (!this.isDue(entry)) return false;
+    if (!page) return this.gone(entry), false;
+    const now = page.name ?? '';
+    if (entry.asked || now === (entry.saved ?? '') || now === entry.name) return true;
+    entry.overtaken = true;
+    return false;
+  }
+
+  /** The library has it. */
+  private arrived(entry: Entry, rowId: string): void {
+    const name = entry.name || null;
+    const here = this.entries.includes(entry);
+    const next = this.entries.find((e) => e !== entry && this.isRename(e, rowId) && e.who === entry.who);
+    if (next) next.saved = name;
+    // The rows get the name before it stops showing from here, so the old one never flashes.
+    // They have it already if it went at the first try, or if a newer one is on its way.
+    if (here ? entry.failed : !next || next.failed) this.savedLate.forEach((listener) => listener(rowId, entry.row ? undefined : name));
+    this.entries = this.entries.filter((e) => e !== entry);
+    entry.row?.answer(rowId);
+  }
+
+  private renameFailed(entry: Entry, error: unknown): void {
+    // What counts is the row's latest name, even if an older one is refused first.
+    const latest = this.entries.find((e) => this.isRename(e, entry.rowId!) && e.who === entry.who);
+    if (latest && this.mine(latest) && latest.refuse?.(error, latest.saved ?? null, latest.name || null)) this.entries = this.entries.filter((e) => e !== entry);
+    else if (isGone(error)) this.gone(entry);
+    // Back to the name it had: nothing is missing.
+    else if (entry.name === (entry.saved ?? '')) this.entries = this.entries.filter((e) => e !== entry);
   }
 
   private gone(entry: Entry): undefined {
@@ -333,7 +386,8 @@ class RowNames implements PageSaveLifecycle {
       this.stop = undefined;
       if (this.toast !== undefined && isToastOpen(this.toast)) dismissToast(this.toast);
     }
-    const failed = this.entries.some((e) => e.failed);
+    // What waits for an earlier try isn't on its way yet either.
+    const failed = this.entries.some((e) => e.failed || e.after);
     const mine = this.entries.filter((e) => e.failed && this.mine(e));
     const others = this.entries.filter((e) => !this.mine(e)).length;
     setPageSaveStatus(`new-rows:${this.databaseId}`, !this.entries.length ? null : mine.length ? 'save failed' : others ? 'not yours' : 'saving');
@@ -344,6 +398,7 @@ class RowNames implements PageSaveLifecycle {
       rows: mine.flatMap((e) => e.row ? [{...shown(e), group: e.row.group}] : []),
       renames: new Map(mine.flatMap((e) => e.row ? [] : [[e.rowId!, shown(e)] as const])),
       count: mine.length,
+      trying: mine.some((e) => e.asked),
       others,
     };
     this.listeners.forEach((listener) => listener());

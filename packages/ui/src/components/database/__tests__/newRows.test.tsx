@@ -43,6 +43,11 @@ class Library {
   refuses = new Set<string>();
   lost = new Set<string>();
   hold: Promise<void> | undefined;
+  /** Reading a row, or giving it a name, takes this long. */
+  holdRead: Promise<void> | undefined;
+  holdRename: Promise<void> | undefined;
+  /** What was asked for with PATCH, whether or not it was answered. */
+  asked: (string | null)[] = [];
   private made = new Map<string, DatabaseRow>();
 
   readonly client = new HttpDataClient('http://library.test', undefined, {
@@ -78,6 +83,8 @@ class Library {
     }
     if (method === 'PATCH') {
       const patch = JSON.parse(String(init.body)) as Partial<DatabaseRow>;
+      this.asked.push(patch.name ?? null);
+      await this.holdRename;
       if (this.refuses.has(patch.name ?? '')) throw new TypeError('Failed to fetch');
       if (!this.rows.some((r) => r.id === id)) return Response.json({error: 'row not found'}, {status: 404});
       this.renamed.push(patch.name ?? null);
@@ -91,6 +98,7 @@ class Library {
     }
     if (input.endsWith('/rows')) return Response.json(this.rows);
     if (input.includes('/pages/')) {
+      await this.holdRead;
       const page = this.rows.find((r) => r.id === id);
       return page ? Response.json(page) : Response.json({error: 'page not found'}, {status: 404});
     }
@@ -131,7 +139,7 @@ const isDraft = () => !focused().dataset.rowTitle && focused().tagName === 'INPU
 /** What the table says wasn't saved. */
 const unsaved = () => [...document.querySelectorAll('[data-unsaved-name] [title]:not(button)')].map((e) => e.textContent);
 /** The button is there twice, for a wide and for a narrow table. The stylesheet shows one. */
-const tryAgain = (which = 0) => fireEvent.click(screen.getAllByRole('button', {name: /^(Not saved\. )?Try (all )?again$/i})[which]);
+const tryAgain = (which = 0) => fireEvent.click(screen.getAllByRole('button', {name: /^(Not saved\. )?Try again$/})[which]);
 /** Click "New row" and wait for the cursor in its name. */
 async function start(name?: string) {
   fireEvent.click(newRow(name));
@@ -463,7 +471,7 @@ describe('a new name for a row that isn’t saved', () => {
     const {library} = await failing('New');
     await rename('one', 'New');
     await waitFor(() => expect(marked()).toEqual(['New']));
-    fireEvent.click(screen.getByRole('button', {name: 'Discard “New”'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Keep “Old”'}));
     expect(marked()).toEqual([]);
     expect(title('one').value).toBe('Old');
     expect(focused()).toBe(title('one'));
@@ -573,6 +581,135 @@ describe('a new name for a row that isn’t saved', () => {
   });
 });
 
+/** Something that takes until it is let go. */
+const held = () => {
+  let go = () => {};
+  const until = new Promise<void>((done) => { go = done; });
+  return {until, letGo: () => act(async () => go())};
+};
+const token = (sub: string) => `${btoa('{"alg":"none"}')}.${btoa(JSON.stringify({iss: 'https://a', sub, exp: 4102444800}))}.x`;
+const signIn = (sub: string | null) => act(async () => { setIdentityToken(null); personLeft(); if (sub) setIdentityToken(token(sub)); });
+
+describe('a new name while an earlier one is still on its way', () => {
+  afterEach(() => signIn(null));
+  const rename = async (name: string) => {
+    act(() => title('one').focus());
+    type(name);
+    await act(async () => { title('one').blur(); });
+  };
+  const online = () => act(async () => { window.dispatchEvent(new Event('online')); });
+  const mark = () => title('one').getAttribute('aria-invalid');
+  /** "First" couldn't be saved, and the library is back. */
+  async function failed() {
+    const {library} = await setup({rows: [row('one', 'Old')]});
+    libraries.push(library);
+    library.refuses.add('First');
+    await rename('First');
+    await waitFor(() => expect(mark()).toBe('true'));
+    library.refuses.clear();
+    library.asked = [];
+    return library;
+  }
+
+  it('is saved when the window closes while the row is being looked up', async () => {
+    const library = await failed();
+    const read = held();
+    library.holdRead = read.until;
+    await online();
+    await rename('Second');
+    let answer: string | undefined;
+    const closing = act(async () => { answer = await saveBeforeLeaving(); });
+    await read.letGo();
+    await closing;
+    expect(answer).toBe('saved');
+    expect(library.names()).toEqual(['Second']);
+    expect(library.asked).toEqual(['Second']);
+  });
+
+  it('is asked about, and sent at once, when a browser tab closes while the earlier one hangs', async () => {
+    const library = await failed();
+    const save = held();
+    library.holdRename = save.until;
+    tryAgain();
+    await waitFor(() => expect(library.asked).toEqual(['First']));
+    await rename('Second');
+    expect(library.asked).toEqual(['First']);
+    const leave = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+    act(() => sendUnsavedEdits());
+    expect(library.asked).toEqual(['First', 'Second']);
+    await save.letGo();
+    await waitFor(() => expect(library.names()).toEqual(['Second']));
+  });
+
+  it('knows that the earlier one arrived, and doesn’t take it for somebody else’s', async () => {
+    const library = await failed();
+    const save = held();
+    library.holdRename = save.until;
+    library.refuses.add('Second');
+    tryAgain();
+    await waitFor(() => expect(library.asked).toEqual(['First']));
+    await rename('Second');
+    await save.letGo();
+    await waitFor(() => expect(library.names()).toEqual(['First']));
+    await waitFor(() => expect(mark()).toBe('true'));
+    expect(title('one').value).toBe('Second');
+    library.refuses.clear();
+    await online();
+    await waitFor(() => expect(library.names()).toEqual(['Second']));
+  });
+
+  it('isn’t saved any more once it was discarded', async () => {
+    const library = await failed();
+    const read = held();
+    library.holdRead = read.until;
+    await online();
+    fireEvent.click(screen.getByRole('button', {name: 'Keep “Old”'}));
+    await read.letGo();
+    expect(await saveBeforeLeaving()).toBe('saved');
+    expect(library.asked).toEqual([]);
+    expect(library.names()).toEqual(['Old']);
+  });
+
+  it('stays with who typed it when somebody else signs in before it fails', async () => {
+    await signIn('ana');
+    const {library} = await setup({rows: [row('one', 'Old')]});
+    libraries.push(library);
+    const save = held();
+    library.holdRename = save.until;
+    library.refuses.add('First');
+    await rename('First');
+    await signIn('ben');
+    await save.letGo();
+    await waitFor(() => expect(title('one').value).toBe('Old'));
+    expect(mark()).toBeNull();
+    library.refuses.clear();
+    library.asked = [];
+    await online();
+    expect(await saveBeforeLeaving()).toBe('failed');
+    expect(library.asked).toEqual([]);
+    await signIn('ana');
+    await waitFor(() => expect(library.names()).toEqual(['First']));
+  });
+
+  it.each([
+    ['the row is being looked up', async (library: Library, until: Promise<void>) => { library.holdRead = until; await online(); }, [] as string[]],
+    ['it waits for an earlier one', async (library: Library, until: Promise<void>) => { library.holdRename = until; tryAgain(); await waitFor(() => expect(library.asked).toEqual(['First'])); await rename('Second'); }, ['First']],
+  ])('isn’t sent for somebody who signs in while %s', async (_what, start, sent) => {
+    await signIn('ana');
+    const library = await failed();
+    const wait = held();
+    await start(library, wait.until);
+    await signIn('ben');
+    await wait.letGo();
+    await online();
+    expect(library.asked).toEqual(sent);
+    expect(mark()).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Not saved: changes from another account');
+  });
+});
+
 describe('several names that aren’t saved', () => {
   async function failing() {
     const all = await setup({rows: [row('one', 'Old')]});
@@ -594,13 +731,24 @@ describe('several names that aren’t saved', () => {
   it('are all tried again with one button', async () => {
     const {library} = await failing();
     library.refuses.clear();
-    // One is in sight. The other keeps its room, so the crosses line up.
-    const buttons = screen.getAllByRole('button', {name: 'Try all again'});
-    expect(buttons.map((b) => b.classList.contains('invisible'))).toEqual([false, true]);
-    fireEvent.click(buttons[0]);
+    // The rows only say so. One line at the table's foot has the button.
+    expect(screen.getByRole('status').textContent).toBe('3 names not saved');
+    expect(screen.getAllByRole('button', {name: /Try again/})).toHaveLength(1);
+    tryAgain();
     await waitFor(() => expect(library.names()).toEqual(saved));
     await waitFor(() => expect(document.querySelectorAll('[data-row-title]')).toHaveLength(4));
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('leave the row being typed alone when they are tried', async () => {
+    await failing();
+    await start();
+    enter('Fourth');
+    type('Fifth');
+    // The browser moves the cursor away on press, unless the button says no.
+    expect(fireEvent.mouseDown(screen.getByRole('button', {name: 'Try again'}))).toBe(false);
+    expect(focused().value).toBe('Fifth');
   });
 
   it('stay in sight while they are tried', async () => {
@@ -611,7 +759,7 @@ describe('several names that aren’t saved', () => {
     tryAgain();
     await waitFor(() => expect(library.names()[0]).toBe('New'));
     expect(unsaved()).toEqual(['Second', 'Third']);
-    const button = screen.getAllByRole('button', {name: 'Try all again'})[0];
+    const button = screen.getByRole('button', {name: 'Try again'});
     expect(button.getAttribute('aria-disabled')).toBe('true');
     const posted = library.posted.length;
     fireEvent.click(button);
@@ -661,8 +809,6 @@ describe('several names that aren’t saved', () => {
 });
 
 describe('a name typed by somebody who isn’t here any more', () => {
-  const token = (sub: string) => `${btoa('{"alg":"none"}')}.${btoa(JSON.stringify({iss: 'https://a', sub, exp: 4102444800}))}.x`;
-  const signIn = (sub: string | null) => act(async () => { setIdentityToken(null); personLeft(); if (sub) setIdentityToken(token(sub)); });
   afterEach(() => signIn(null));
 
   it('says why the window stays, and never shows or saves the name for somebody else', async () => {
@@ -678,7 +824,7 @@ describe('a name typed by somebody who isn’t here any more', () => {
 
     await signIn('ben');
     expect(unsaved()).toEqual([]);
-    expect(screen.getByRole('alert').textContent).toBe('Not saved: changes from another account');
+    expect(screen.getByRole('status').textContent).toBe('Not saved: changes from another account');
     library.refuses.clear();
     let answer: string | undefined;
     await act(async () => { answer = await saveBeforeLeaving(); });
@@ -702,9 +848,9 @@ describe('a name typed by somebody who isn’t here any more', () => {
     press('Escape');
     await waitFor(() => expect(unsaved()).toEqual(['Second']));
     await signIn('ben');
-    fireEvent.click(screen.getByRole('button', {name: 'Discard changes'}));
-    fireEvent.click(await screen.findByRole('button', {name: 'Discard'}));
-    await waitFor(() => expect(document.querySelector('[data-names-of-others]')).toBeNull());
+    fireEvent.click(screen.getByRole('button', {name: 'Discard'}));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', {name: 'Discard'}));
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
     expect(await saveBeforeLeaving()).toBe('saved');
     await signIn('ana');
     expect(library.names()).toEqual(['First']);
