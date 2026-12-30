@@ -2,7 +2,7 @@ import {act, cleanup, render} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 
 const h = vi.hoisted(() => ({
-  forwarding: {enabled: true, status: 'online'} as {enabled: boolean; status: string},
+  forwarding: {enabled: true, status: 'online'} as {enabled: boolean; status: string; waitsFor?: object | null},
   keepAwake: undefined as ((on: boolean) => Promise<void>) | undefined,
 }));
 vi.mock('@/providers', () => ({
@@ -60,7 +60,8 @@ it('follows another window that turned it on or off', () => {
 
 it.each([
   ['the address is turned off', {enabled: false, status: 'offline'}],
-  ['its account is signed out, or it stopped for good', {enabled: true, status: 'offline'}],
+  ['it stopped for good', {enabled: true, status: 'offline'}],
+  ['it waits for its account, though the old connection still tries', {enabled: true, status: 'stalled', waitsFor: {reason: 'signIn', account: 'mira@example.com', id: 'mira'}}],
 ])('lets the Mac sleep when %s', (_words, next) => {
   writeKeepAwake(true);
   const {rerender} = render(<KeepAwake />);
