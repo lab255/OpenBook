@@ -257,6 +257,7 @@ describe('any change to who can open a page', () => {
     let forbidden = 0;
     let separated = 0;
     let lost = 0;
+    let lostOthers = 0;
     let marked = 0;
     let added = 0;
     let copied = 0;
@@ -302,9 +303,13 @@ describe('any change to who can open a page', () => {
           if (fixed.length !== expected.setting) tell(`gave ${fixed.length} pages the setting they had, but said ${expected.setting}`);
           if (expected.same && newly.some(({id}) => `${can.get(id)}` !== `${could.get(id)}`)) tell('said that nothing changes on pages it keeps separate');
           separated += newly.length;
-          const gone = [...newly, ...fixed].filter(({id}) => could.get(id)![actor ?? -1] > 0 && can.get(id)![actor!] === 0).length;
-          if (theirs !== null && theirs !== gone) tell(`${by} lost ${gone} of them, but was told ${theirs}`);
-          if (gone) lost += 1;
+          if (theirs !== null) {
+            const within = new Set(await idsWithin(db, [page!]));
+            const gone = [...within].filter((id) => id !== page && !before.get(id)!.trashed && could.get(id)![actor!] > 0 && can.get(id)![actor!] === 0);
+            if (theirs !== gone.length) tell(`${by} lost ${gone.length} pages, but was told ${theirs}`);
+            if (gone.length) lost += 1;
+            if (gone.some((id) => ![...newly, ...fixed].some((one) => one.id === id))) lostOthers += 1;
+          }
         }
         // Without a word on the pages under it, a page that is added there later has no more
         // of what this page handed on than one added before the change.
@@ -363,6 +368,6 @@ describe('any change to who can open a page', () => {
     expect(closedInShared).toBeGreaterThan(TREES);
     expect(refused).toBeLessThan(TREES / 2);
     expect(Math.min(forbidden, separated, added, copied, marked)).toBeGreaterThan(TREES / 40);
-    expect(lost).toBeGreaterThan(0);
+    expect(Math.min(lost, lostOthers)).toBeGreaterThan(0);
   }, 300_000);
 });

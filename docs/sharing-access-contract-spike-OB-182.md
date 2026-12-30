@@ -125,8 +125,9 @@ closed as it was:
 The Share dialog says how many pages of each kind there will be before the change
 is made (`keeps` in the answer of `GET /api/pages/:id/sharing`). It counts those
 the person can open, and says "at least" if there are others. The pages under one
-of them are not counted if they need nothing themselves. `lose` is the number of these
-pages that the person making the change could no longer open, and the dialog says so.
+of them are not counted if they need nothing themselves. `lose` is the number of all the
+pages under it that the person making the change could no longer open, also where none of
+them needs anything, and the dialog says so.
 
 **When a page stops sharing its setting** with the pages under it, they have what
 their place gives them, but never more than before. `underAfter` in the same answer

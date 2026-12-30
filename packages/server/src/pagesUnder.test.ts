@@ -467,6 +467,26 @@ describe('a page under one that is opened alone', () => {
     expect(await Promise.all(under.map(readers))).toEqual([[], ['bo'], []]);
   });
 
+  it('says so too where no page needs anything to stay closed', async () => {
+    await store.updateInstanceConfig({defaultVisibility: 'public'});
+    const top = await page('Section');
+    await share(top, 'bo', {level: 'write', under: true});
+    const middle = await page('Pay', top);
+    const [one, two] = [await page('Notes', middle), await page('More notes', middle)];
+    const listed = await row(await table(middle), 'A row');
+    await share(two, 'bo', {level: 'read'});
+    await store.setPageVisibility(middle, {visibility: 'members', under: true});
+    await store.setPageVisibility(middle, 'inherit');
+    await store.updateInstanceConfig({defaultVisibility: 'restricted'});
+    const before = await Promise.all([one, two, listed].map(readers));
+    expect(before).toEqual([['bo*'], ['bo*'], ['bo*']]);
+    const keeps = async (who: string) => (await send<PageSharing>(who, 'GET', `/api/pages/${middle}/sharing`)).body.keeps;
+    expect((await keeps('bo'))!.members).toEqual({separate: 0, same: true, setting: 0, atLeast: false, lose: 2});
+    expect(await keeps('owner')).not.toHaveProperty('members');
+    expect((await send('bo', 'PUT', `/api/pages/${middle}/visibility`, {visibility: 'members'})).status).toBe(200);
+    expect(await Promise.all([one, two, listed].map(readers))).toEqual([[], ['bo'], []]);
+  });
+
   it('hands on no more than before to pages that are added later', async () => {
     // Stored while the library was open: now the page hands on what the library has.
     const top = await page('Guide', null, 'public');

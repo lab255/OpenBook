@@ -195,14 +195,15 @@ describe('sharing a page with the pages under it', () => {
 
   it('says so to somebody who could no longer open those pages', async () => {
     const kept = (over: Partial<SharingKept>): SharingKept => ({separate: 0, same: false, setting: 0, atLeast: false, ...over});
-    await dialog({settings: {visibility: 'restricted', under: false}, sharing: {keeps: {
-      public: kept({separate: 1, lose: 1}), authenticated: kept({separate: 2, setting: 1, lose: 2}), inherit: kept({separate: 2, atLeast: true, lose: 2}),
+    await dialog({settings: {visibility: 'members', under: false}, sharing: {keeps: {
+      public: kept({separate: 1, lose: 1}), authenticated: kept({separate: 2, setting: 1, lose: 2}), inherit: kept({separate: 2, atLeast: true, lose: 2}), restricted: kept({lose: 3}),
     }}});
     await act(async () => {fireEvent.click(screen.getByText('More options'));});
     for (const [option, text] of [
-      ['^Anyone with the link', '1 page under it will be kept separate. You will no longer be able to open it.'],
-      ['^Anyone signed in', '2 pages under it will be kept separate, and 1 will keep its current setting. You will no longer be able to open 2 of them.'],
-      ['^Library default', 'At least 2 pages under it will be kept separate. You will no longer be able to open them.'],
+      ['^Anyone with the link', '1 page under it will be kept separate. You will no longer be able to open 1 of the pages under it.'],
+      ['^Anyone signed in', '2 pages under it will be kept separate, and 1 will keep its current setting. You will no longer be able to open 2 of the pages under it.'],
+      ['^Library default', 'At least 2 pages under it will be kept separate. You will no longer be able to open 2 of the pages under it.'],
+      ['Only people invited', 'You will no longer be able to open 3 of the pages under it.'],
     ]) {
       await choose('Who can access', option);
       expect(screen.getByText(text)).toBeTruthy();

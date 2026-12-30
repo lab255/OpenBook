@@ -118,7 +118,8 @@ export interface SharingKept {
   setting: number;
   /** Whether there are pages under it that you can't open, so there may be more. */
   atLeast: boolean;
-  /** How many of them all you could no longer open yourself. Left out for none. */
+  /** How many of all the pages under it that you can open now you could no longer open
+   *  yourself, whether or not they are among those. Left out for none. */
   lose?: number;
 }
 

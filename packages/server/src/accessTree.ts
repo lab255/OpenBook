@@ -197,8 +197,9 @@ export function keptUnder(nodes: AccessNodes, id: string, setting: PageVisibilit
 /**
  * What sharing only the page itself (`only`), or giving it another general setting that
  * says nothing of the live pages under it, would do to keep those as closed as they are.
- * Only pages that `reads` allows are counted, and changes without any are left out. It is
- * asked again with what a page would have then, for those that the person would lose.
+ * Only pages that `reads` allows are counted. It is asked again with what each of them would
+ * have then, for those that the person would lose, whether or not they need anything kept.
+ * Changes without any of all this are left out.
  */
 export function keptAlone(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string, then?: {node: StoredAccessNode; access: PageAccess}) => boolean): NonNullable<PageSharing['keeps']> {
   const page = before.nodes.get(id)!;
@@ -211,8 +212,9 @@ export function keptAlone(before: AccessWithin, id: string, library: EffectiveVi
     const patches = [...then.patches].filter(([one]) => seen.has(one));
     const separate = patches.filter(([one, {ownAccess}]) => ownAccess && !nodes.get(one)!.ownAccess).map(([one]) => one);
     const setting = patches.length - separate.length;
-    if (!patches.length) return;
-    const lose = patches.filter(([one]) => !reads(one, {node: then.nodes.get(one)!, access: then.access(one)!})).length;
+    let lose = 0;
+    for (const one of seen) if (!reads(one, {node: then.nodes.get(one)!, access: then.access(one)!})) lose += 1;
+    if (!patches.length && !lose) return;
     out[what] = {
       separate: separate.length, same: separate.every((one) => sameAccess(before.access.get(one)!, then.access(one)!)), setting, atLeast: seen.size < live.length,
       ...(lose ? {lose} : {}),

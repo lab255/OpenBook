@@ -1584,7 +1584,7 @@ export const en = {
     appsTitle: 'This address is only for apps',
     apps: {mac: 'If it belongs to this Mac, choose this Mac’s library in the library menu.', computer: 'If it belongs to this computer, choose this computer’s library in the library menu.'},
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderRead' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast' | 'lose' | 'loseAll' | 'loseSome' | 'comma' | 'rowAlso' | 'rowAlsoMore' | 'rowAlsoOne' | 'rowAlsoMany', string>} : {sharePages: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderRead' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast' | 'lose' | 'comma' | 'rowAlso' | 'rowAlsoMore' | 'rowAlsoOne' | 'rowAlsoMany', string>} : {sharePages: {
     label: 'What to share',
     withOne: 'With the page under it',
     withMany: 'With the {n} pages under it',
@@ -1639,9 +1639,7 @@ export const en = {
     bothManyOne: '{n} pages under it will be kept separate, and {m} will keep its current setting.',
     bothManyMany: '{n} pages under it will be kept separate, and {m} will keep their current setting.',
     atLeast: 'At least {n}',
-    lose: 'You will no longer be able to open it.',
-    loseAll: 'You will no longer be able to open them.',
-    loseSome: 'You will no longer be able to open {n} of them.',
+    lose: 'You will no longer be able to open {n} of the pages under it.',
     comma: ', ',
     rowAlso: 'Make this row visible to everyone who can see its database, including {names}.',
     rowAlsoMore: 'Make this row visible to everyone who can see its database, including {names} and {n} more.',
