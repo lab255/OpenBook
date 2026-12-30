@@ -2,10 +2,10 @@ import {test, expect} from './fixtures';
 import type {Page} from '@playwright/test';
 
 // Structural per-test isolation (OB-223). These specs exercise the update
-// scheduler + the Settings ▸ Updates section — behaviour that is independent of
+// scheduler + the Updates tab in Settings — behaviour that is independent of
 // any open document. Without a wipe, `/?updates=…` reopens the worker's first
 // leaked page (list[0]), so the Settings dialog opened OVER a mounting block
-// editor whose autosave/CRDT churn kept detaching the "General" tab button mid
+// editor whose autosave/CRDT churn kept detaching a tab button mid
 // click ("element is not stable" / "detached from the DOM" → 30s timeout). A
 // wiped workspace lands on Home — a static surface — so the dialog stays stable.
 test.use({freshWorkspace: true});
@@ -31,15 +31,15 @@ const appReady = async (page: Page): Promise<void> => {
 };
 
 /** Open Settings only after the post-load shell restore has stopped replacing it. */
-const openGeneralSettings = async (page: Page): Promise<void> => {
+const openUpdates = async (page: Page): Promise<void> => {
   // NavigationProvider and the Settings URL bridge both settle asynchronously.
-  // Around reload they can replace a just-opened dialog, detaching General while
+  // Around reload they can replace a just-opened dialog, detaching the tab while
   // Playwright is clicking it. Retry this bounded interaction until a landmark
-  // in the General panel proves the dialog survived the restore and is usable.
+  // in the Updates tab proves the dialog survived the restore and is usable.
   await expect(async () => {
     await page.getByRole('button', {name: 'Settings'}).first().click({timeout: 3000});
-    await page.getByRole('button', {name: 'General', exact: true}).click({timeout: 3000});
-    await expect(page.getByRole('heading', {name: 'Behavior'})).toBeVisible({timeout: 3000});
+    await page.getByRole('button', {name: 'Updates', exact: true}).click({timeout: 3000});
+    await expect(page.locator('#ob-update-cadence')).toBeVisible({timeout: 3000});
   }).toPass({timeout: 20_000});
 };
 
@@ -87,8 +87,8 @@ test('new major: announced once by toast, surfaced durably in Settings, never in
   // The durable surface: the Updates section shows the major line (persisted
   // updates.latestMajorSeen, recorded by the shared runner) — the toast being
   // missable is exactly why this exists.
-  await openGeneralSettings(page);
-  await expect(page.getByTestId('major-available')).toHaveText('OpenBook 2.x is available');
+  await majorToast.getByRole('button', {name: 'Show'}).click();
+  await expect(page.getByTestId('major-available')).toHaveText('Upgrade available: v2.3.0');
 
   // Reload: the scheduler is throttled (fresh lastCheckAt) so no new check —
   // no second toast (once per major) — yet the Settings line survives.
@@ -96,8 +96,8 @@ test('new major: announced once by toast, surfaced durably in Settings, never in
   await appReady(page);
   await page.waitForTimeout(500);
   await expect(toasts(page)).toHaveCount(0);
-  await openGeneralSettings(page);
-  await expect(page.getByTestId('major-available')).toHaveText('OpenBook 2.x is available');
+  await openUpdates(page);
+  await expect(page.getByTestId('major-available')).toHaveText('Upgrade available: v2.3.0');
 });
 
 test('Settings install button: appears after a check finds an update, drives install+relaunch', async ({page}) => {
@@ -110,19 +110,19 @@ test('Settings install button: appears after a check finds an update, drives ins
   await page.goto('/?updates=available');
   await appReady(page);
 
-  await openGeneralSettings(page);
+  await openUpdates(page);
 
   // No check yet → no update surfaced → no install affordance.
   await expect(page.getByTestId('install-update')).toHaveCount(0);
 
   // Run a manual check; it reports the available update.
   await page.getByTestId('check-for-updates').click();
-  await expect(page.getByTestId('update-check-result')).toHaveText('Update available: v1.72.0');
+  await expect(page.getByTestId('update-available')).toHaveText('Update available: v1.72.0');
 
   // Now the one-click action appears, and nothing has been installed yet.
   const installBtn = page.getByTestId('install-update');
   await expect(installBtn).toBeVisible();
-  await expect(installBtn).toHaveText('Install & restart');
+  await expect(installBtn).toHaveText('Update to OpenBook 1.72.0');
   expect(await counter(page, '__updateInstallCalls')).toBe(0);
   expect(await counter(page, '__updateRelaunchCalls')).toBe(0);
 

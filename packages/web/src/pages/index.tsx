@@ -167,8 +167,8 @@ function useDesktopShellPreview(): PlatformCapabilities | undefined {
  * the section is normally absent here. `?updates=<outcome>` injects a *mock*
  * `updates` capability so the section can be exercised in the browser (Chromatic
  * / e2e): `available` → an update is offered, `security` → a security update,
- * `major` → the current line is current but a newer major exists, `error` → the
- * check fails, anything else → up to date. Read after mount so the
+ * `major` → the current line is current but a newer major exists, `both` → a security
+ * update and a newer major, `error` → the check fails, anything else → up to date. Read after mount so the
  * initial render still matches the server-rendered HTML. Never active without
  * the query flag, so production stays update-free on the web.
  */
@@ -194,12 +194,13 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
         // `__updateOffline` makes a later check fail.
         if (mode === 'error' || (window as unknown as {__updateOffline?: boolean}).__updateOffline) return {status: 'error', error: 'mock'};
         if (mode === 'available') return {status: 'update-available', latestVersion: '1.72.0', latestForCurrentMajor: '1.72.0'};
-        if (mode === 'security')
+        if (mode === 'security' || mode === 'both')
           return {
             status: 'update-available',
             latestVersion: '1.72.0',
             latestForCurrentMajor: '1.72.0',
             security: {updateAvailable: true, fixedIn: '1.72.0'},
+            ...(mode === 'both' && {latestMajor: '2.3.0'}),
           };
         if (mode === 'major')
           // How the check API shapes a major-only bump: the current line is

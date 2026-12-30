@@ -22,12 +22,14 @@ const LIBRARY_TABS: readonly SettingsTab[] = ['access', 'ai', 'extensions', 'adm
 /** About the person or this computer: they work in the app, whatever library is open. */
 const APP_TABS: readonly SettingsTab[] = ['sharing', 'profile', 'signin'];
 
-/** Whether a settings screen can do anything for the open library. */
+/** Whether a settings screen can do anything here, for the open library. */
 export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
   const viewOnly = useNetworkViewOnly();
-  const inApp = !!usePlatformCapabilities().serverControls;
+  const {serverControls, updates} = usePlatformCapabilities();
+  const inApp = !!serverControls;
+  const canUpdate = !!updates;
   return useCallback(
-    (tab) => !viewOnly || !(LIBRARY_TABS.includes(tab) || (!inApp && APP_TABS.includes(tab))),
-    [viewOnly, inApp],
+    (tab) => (tab !== 'updates' || canUpdate) && (!viewOnly || !(LIBRARY_TABS.includes(tab) || (!inApp && APP_TABS.includes(tab)))),
+    [viewOnly, inApp, canUpdate],
   );
 }

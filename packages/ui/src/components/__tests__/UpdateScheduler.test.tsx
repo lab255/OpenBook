@@ -7,10 +7,12 @@ import {I18nProvider} from '../../providers/I18nProvider';
 import {UPDATE_PREFERENCE_KEYS} from '../../lib/updatePreferences';
 import {LATEST_MAJOR_SEEN_KEY, MAJOR_ANNOUNCED_KEY} from '../../lib/updateScheduler';
 import {resetUpdateRunnerForTests} from '../../lib/updateRunner';
-import {resetMajorUpgradeForTests} from '../../lib/majorUpgrade';
+import {resetMajorUpgradeForTests, startMajorUpgrade} from '../../lib/majorUpgrade';
+import {HudContext} from '../../providers/HudProvider';
+import {HudDefault, type HudProps} from '../../lib/hud';
 import {setPageSaveStatus} from '../../lib/pageSaveStatus';
 import UpdateScheduler from '../UpdateScheduler';
-import {UpdatesSection} from '../settings/UpdatesSection';
+import UpdatesSettings from '../settings/UpdatesSettings';
 import {showToast} from '../ui/toast';
 
 // The scheduler's observable output is toasts; mock the singleton so tests
@@ -191,7 +193,9 @@ describe('UpdateScheduler host', () => {
 
   it('a new major is announced once — and never again on later checks', async () => {
     const platform = makePlatform(NEW_MAJOR);
-    mount(platform);
+    const hud = structuredClone(HudDefault);
+    const setHud = (next: HudProps | ((draft: HudProps) => HudProps)) => { if (typeof next === 'function') next(hud); };
+    mount(platform, <HudContext.Provider value={{hud, setHud}}><UpdateScheduler /></HudContext.Provider>);
     await flush();
     expect(platform.install).not.toHaveBeenCalled(); // majors never auto-install
     expect(showToastMock).toHaveBeenCalledTimes(1);
@@ -202,8 +206,12 @@ describe('UpdateScheduler host', () => {
     expect(localStorage.getItem(LATEST_MAJOR_SEEN_KEY)).toBe('2.3.0');
 
     const toast = showToastMock.mock.calls[0][0];
-    expect(toast.actionLabel).toBe('Upgrade to OpenBook 2');
+    // The notice opens the tab, which has the exact versions and starts the upgrade.
+    expect(toast.actionLabel).toBe('Show');
     act(() => toast.onAction!());
+    expect(hud.settings).toMatchObject({open: true, tab: 'updates'});
+    expect(platform.install).not.toHaveBeenCalled();
+    act(() => void startMajorUpgrade(platform, 2, async () => true));
     await flush();
     expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
     // The download may end while someone is working, so it asks and stays up.
@@ -231,10 +239,10 @@ describe('UpdateScheduler host', () => {
     localStorage.setItem(LATEST_MAJOR_SEEN_KEY, '2.3.0');
     const platform = makePlatform(NEW_MAJOR);
     platform.install.mockResolvedValue(false);
-    mount(platform, <UpdatesSection />);
+    mount(platform, <UpdatesSettings />);
     await flush();
     expect(platform.install).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', {name: 'Upgrade to OpenBook 2'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Upgrade to OpenBook 2.3.0'}));
     await flush();
     expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
     expect(platform.relaunched).not.toHaveBeenCalled();
@@ -256,9 +264,9 @@ describe('UpdateScheduler host', () => {
     };
     setPageSaveStatus('editing', 'save failed');
     try {
-      const view = mount(platform, <UpdatesSection />);
+      const view = mount(platform, <UpdatesSettings />);
       await flush();
-      await press('Upgrade to OpenBook 2');
+      await press('Upgrade to OpenBook 2.3.0');
       expect(screen.getByText('Restart to finish the upgrade.')).toBeTruthy();
       await press('Restart');
       expect(screen.getByRole('dialog', {name: 'Restart now?'})).toBeTruthy();
@@ -266,7 +274,7 @@ describe('UpdateScheduler host', () => {
       expect(installed).not.toHaveBeenCalled();
       // Still there after Settings closes and opens again.
       view.unmount();
-      mount(platform, <UpdatesSection />);
+      mount(platform, <UpdatesSettings />);
       await flush();
       setPageSaveStatus('editing', null);
       await press('Restart');
@@ -292,7 +300,7 @@ describe('UpdateScheduler host', () => {
     mount(platform);
     await flush();
     if (offer === NEW_MAJOR) {
-      act(() => showToastMock.mock.lastCall![0].onAction!());
+      act(() => void startMajorUpgrade(platform, 2, async () => true));
       await flush();
     }
     const retry = showToastMock.mock.lastCall![0];

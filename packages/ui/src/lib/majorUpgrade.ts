@@ -13,10 +13,11 @@ import {installErrorKey, runDownloadAndInstall, runMajorUpgrade, runUpdateCheck,
 import {getLatestMajorSeen} from './updateScheduler';
 
 export type MajorUpgrade =
-  | {major: number; phase: 'checking' | 'downloading' | 'rechecking' | 'installing' | 'unavailable'}
+  | {major: number; phase: 'checking' | 'downloading' | 'installing' | 'unavailable'}
   | {major: number; phase: 'failed'; reason: ReturnType<typeof installErrorKey>}
-  /** Waits for {@link restartToUpgrade}. `unchecked`: the last try couldn't reach the service. */
-  | {major: number; phase: 'ready'; unchecked?: boolean}
+  /** Waits for {@link restartToUpgrade}, which checks again. `version` is what was downloaded,
+   *  if known. `unchecked`: the last try couldn't reach the service. */
+  | {major: number; phase: 'ready' | 'rechecking'; version?: string; unchecked?: boolean}
   /** The download is no longer on offer and was dropped. `major` is what is offered now. */
   | {major: number | null; phase: 'withdrawn'; newer: boolean};
 
@@ -150,7 +151,7 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
         });
         if (dropping) drop();
       });
-      if (!dropping) set({major, phase: 'ready', unchecked});
+      if (!dropping) set({major, phase: 'ready', version, unchecked});
       try {
         await chosen;
       } finally {
@@ -160,7 +161,7 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
         drop = null;
       }
       if (installed) return;
-      set({major, phase: 'rechecking'});
+      set({major, phase: 'rechecking', version});
       try {
         withdrawn = await newOffer(updates, major, version, listed);
       } catch (error) {

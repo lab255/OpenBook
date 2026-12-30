@@ -2,24 +2,26 @@ import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest';
 import {act, render, screen, cleanup, fireEvent} from '@testing-library/react';
 import Settings from '../Settings';
 import SettingsPanel from '../SettingsPanel';
-import {ConfirmProvider, HudProvider, I18nProvider, PreferencesProvider, useHud} from '@/providers';
+import {ConfirmProvider, HudProvider, I18nProvider, PlatformCapabilitiesProvider, PreferencesProvider, useHud, type PlatformCapabilities} from '@/providers';
 
 const noop = () => {};
 
 function renderPanel(
   tab: Parameters<typeof SettingsPanel>[0]['tab'],
   onTabChange: (tab: Parameters<typeof SettingsPanel>[0]['tab']) => void = noop,
+  platform: PlatformCapabilities = {},
 ) {
   return render(
     <I18nProvider>
       <HudProvider>
         <PreferencesProvider>
-          {/* The General tab's UpdatesSection consumes useConfirm (its install
-              action's restart guard), as sibling settings tabs already do — in
-              the app the whole modal is nested in ConfirmProvider. */}
-          <ConfirmProvider>
-            <SettingsPanel tab={tab} onTabChange={onTabChange} mode="modal" onModeChange={noop} onClose={noop} />
-          </ConfirmProvider>
+          {/* Several tabs ask through useConfirm; in the app the whole modal is
+              nested in ConfirmProvider. */}
+          <PlatformCapabilitiesProvider value={platform}>
+            <ConfirmProvider>
+              <SettingsPanel tab={tab} onTabChange={onTabChange} mode="modal" onModeChange={noop} onClose={noop} />
+            </ConfirmProvider>
+          </PlatformCapabilitiesProvider>
         </PreferencesProvider>
       </HudProvider>
     </I18nProvider>,
@@ -42,6 +44,21 @@ describe('SettingsPanel', () => {
     // The General screen's behavior section + a wired toggle.
     expect(screen.getByText('Behavior')).toBeTruthy();
     expect(screen.getByText('Confirm before trashing pages')).toBeTruthy();
+  });
+
+  it.each([true, false])('has Updates, in the rail and in search, only where the app can update itself (%s)', (can) => {
+    localStorage.setItem('updates.cadence', 'never');
+    renderPanel('updates', noop, can ? {updates: {
+      getAppVersion: async () => '4.4.0',
+      checkForUpdate: async () => ({status: 'up-to-date'}),
+      downloadAndInstall: async () => false,
+      relaunch: async () => {},
+    }} : {});
+    expect(screen.queryAllByRole('button', {name: 'Updates'})).toHaveLength(can ? 1 : 0);
+    // A link to it still opens Settings.
+    expect(screen.getByRole('heading', {level: 3}).textContent).toBe(can ? 'Updates' : 'General');
+    fireEvent.change(screen.getByPlaceholderText('Search settings…'), {target: {value: 'automatic updates'}});
+    expect(screen.queryAllByRole('option')).toHaveLength(can ? 1 : 0);
   });
 
   it('keeps retired stub tabs (Sign up / Support / Integrations) out of the rail', () => {

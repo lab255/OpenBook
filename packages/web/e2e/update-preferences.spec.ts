@@ -1,36 +1,34 @@
 import {test, expect, chooseValue} from './fixtures';
 
-// The updates section is desktop-only: it renders only when the host platform
-// supplies an `updates` capability. Plain web has none, so the section is hidden.
+// The Updates tab is desktop-only: it is there only when the host platform
+// supplies an `updates` capability. Plain web has none.
 // `?updates=<outcome>` injects a mock capability (see web/src/pages/index.tsx)
-// so the section — and the check-now outcomes — can be exercised in the browser.
+// so the tab — and the check-now outcomes — can be exercised in the browser.
 
-const openGeneralSettings = async (page: import('@playwright/test').Page) => {
+const openUpdates = async (page: import('@playwright/test').Page) => {
   // Opening settings can race the shell's post-load restore: the window
   // re-initialises async (NavigationProvider resolves the page + writes the
   // URL, DocumentArea flips from its loading null-render to content), and a
   // dialog opened inside that transition is torn back down — detaching the tab
   // buttons mid-click. It bites the reopen after `page.reload()` (the route is
   // already compiled, so the app renders before it settles) and shows up under
-  // load. Retry the open until the General panel is actually up and stays up.
+  // load. Retry the open until the Updates tab is actually up and stays up.
   await expect(async () => {
     await page.getByRole('button', {name: 'Settings'}).first().click({timeout: 3000});
-    await page.getByRole('button', {name: 'General', exact: true}).click({timeout: 3000});
-    await expect(page.getByRole('heading', {name: 'Behavior'})).toBeVisible({timeout: 3000});
+    await page.getByRole('button', {name: 'Updates', exact: true}).click({timeout: 3000});
+    await expect(page.locator('#ob-update-cadence')).toBeVisible({timeout: 3000});
   }).toPass({timeout: 20_000});
 };
 
-test('updates section is hidden in plain web mode', async ({page}) => {
-  await page.goto('/');
-  await openGeneralSettings(page);
-  // The General screen is up (Behavior section present) but no Updates section.
+test('there is no Updates tab in plain web mode, and its link opens General', async ({page}) => {
+  await page.goto('/?settings=updates');
   await expect(page.getByRole('heading', {name: 'Behavior'})).toBeVisible();
-  await expect(page.getByRole('heading', {name: 'Updates'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Updates', exact: true})).toHaveCount(0);
 });
 
-test('updates section renders and persists cadence + security-only when supported', async ({page}) => {
+test('the Updates tab renders and persists cadence + security-only when supported', async ({page}) => {
   await page.goto('/?updates=uptodate');
-  await openGeneralSettings(page);
+  await openUpdates(page);
 
   await expect(page.getByRole('heading', {name: 'Updates'})).toBeVisible();
   // Default cadence is Daily.
@@ -56,7 +54,7 @@ test('updates section renders and persists cadence + security-only when supporte
 
   // Reload (the ?updates flag persists in the URL) — both choices survive.
   await page.reload();
-  await openGeneralSettings(page);
+  await openUpdates(page);
   await expect(page.locator('#ob-update-cadence')).toHaveText(/Weekly/);
   await expect(page.locator('label', {hasText: 'Security updates only'}).getByRole('switch')).toHaveAttribute(
     'aria-checked',
@@ -70,22 +68,22 @@ test('check for updates surfaces up-to-date and update-available outcomes', asyn
 
   // Up-to-date outcome.
   await page.goto('/?updates=uptodate');
-  await openGeneralSettings(page);
+  await openUpdates(page);
   await button.click();
   await expect(result).toContainText('Up to date');
   await expect(result).toContainText('checked just now');
 
   // Update-available outcome (separate load selects the mock outcome).
   await page.goto('/?updates=available');
-  await openGeneralSettings(page);
+  await openUpdates(page);
   await page.getByTestId('check-for-updates').click();
-  await expect(page.getByTestId('update-check-result')).toContainText('Update available: v1.72.0');
+  await expect(page.getByTestId('update-available')).toHaveText('Update available: v1.72.0');
 });
 
 test('a failed check shows the error but does not refresh "Last checked"', async ({page}) => {
   // Fresh profile: no check has ever succeeded here.
   await page.goto('/?updates=error');
-  await openGeneralSettings(page);
+  await openUpdates(page);
   await expect(page.getByText('Not checked yet')).toBeVisible();
 
   await page.getByTestId('check-for-updates').click();

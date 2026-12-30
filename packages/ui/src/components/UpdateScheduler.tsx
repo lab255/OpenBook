@@ -29,6 +29,7 @@ import {
   setAnnouncedMajor,
 } from '@/lib/updateScheduler';
 import {useConfirm} from '@/providers/ConfirmProvider';
+import {useHud} from '@/providers/HudProvider';
 import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 
 /** The least time between two notices that an upgrade is waiting. */
@@ -62,6 +63,9 @@ export default function UpdateScheduler() {
   // scheduler; `t` needs no ref — it's the module-singleton translator.
   const confirmRef = useRef(confirm);
   confirmRef.current = confirm;
+  const {setHud} = useHud();
+  const setHudRef = useRef(setHud);
+  setHudRef.current = setHud;
 
   // One action pipeline at a time across ticks: a slow download must not be
   // re-entered by the next tick. Module-level would also survive remounts, but
@@ -146,8 +150,13 @@ export default function UpdateScheduler() {
           setAnnouncedMajor(major);
           showToast({
             message: t('updates.majorAvailable', {major}),
-            actionLabel: t('updates.upgradeAction', {major}),
-            onAction: () => void startMajorUpgrade(updates, major, confirmRef.current),
+            actionLabel: t('updates.show'),
+            // The tab has both choices with their versions, and starts either.
+            onAction: () => setHudRef.current((draft) => {
+              draft.settings.open = true;
+              draft.settings.tab = 'updates';
+              return draft;
+            }),
           });
         }
 
