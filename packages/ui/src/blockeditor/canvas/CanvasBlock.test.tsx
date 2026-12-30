@@ -480,9 +480,9 @@ test('BUILD-5: hidden clears, visible reasserts only with focus; clear/rejoin mi
 test('BUILD-5: peers stay within their canvas; idle labels restore; remote selection has no handles',()=>{
   vi.useFakeTimers();const a=setup(false,false,true),id=a.seed();const peer=new Awareness(new Y.Doc());peer.setLocalStateField('user',{id:'peer',name:'Morgan',color:'#123456'});peer.setLocalStateField('canvas',canvasFacet('canvas',{x:12,y:24},'select',[id,'deleted']));
   const deliver=()=>act(()=>applyAwarenessUpdate(a.awareness!,encodeAwarenessUpdate(peer,[peer.clientID]),'net'));deliver();
-  expect(screen.getByRole('img',{name:'Morgan, select'})).toBeTruthy();expect(a.view.container.querySelectorAll('.ob-canvas-peer-selection')).toHaveLength(1);expect(a.view.container.querySelectorAll('.ob-canvas-handle')).toHaveLength(0);
-  act(()=>vi.advanceTimersByTime(3000));expect(screen.getByRole('img',{name:'Morgan, select'}).getAttribute('data-idle')).toBe('true');peer.setLocalStateField('canvas',canvasFacet('canvas',{x:14,y:24},'pen',[]));deliver();expect(screen.getByRole('img',{name:'Morgan, pen'}).getAttribute('data-idle')).toBe('false');
-  peer.setLocalStateField('canvas',canvasFacet('other',{x:14,y:24},'pen',[]));deliver();expect(screen.queryByRole('img',{name:'Morgan, pen'})).toBeNull();peer.destroy();
+  expect(screen.getByRole('img',{name:/^\u2068Morgan\u2069, select$/})).toBeTruthy();expect(a.view.container.querySelectorAll('.ob-canvas-peer-selection')).toHaveLength(1);expect(a.view.container.querySelectorAll('.ob-canvas-handle')).toHaveLength(0);
+  act(()=>vi.advanceTimersByTime(3000));expect(screen.getByRole('img',{name:/^\u2068Morgan\u2069, select$/}).getAttribute('data-idle')).toBe('true');peer.setLocalStateField('canvas',canvasFacet('canvas',{x:14,y:24},'pen',[]));deliver();expect(screen.getByRole('img',{name:/^\u2068Morgan\u2069, pen$/}).getAttribute('data-idle')).toBe('false');
+  peer.setLocalStateField('canvas',canvasFacet('other',{x:14,y:24},'pen',[]));deliver();expect(screen.queryByRole('img',{name:/^\u2068Morgan\u2069, pen$/})).toBeNull();peer.destroy();
 });
 
 

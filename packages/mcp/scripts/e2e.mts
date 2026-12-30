@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, rmSync} from 'node:fs';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {HttpDataClient, defaultDatabaseSchema} from '@book.dev/sdk';
+import {HttpDataClient, WEB_SOURCE_LIST_NOTE, defaultDatabaseSchema} from '@book.dev/sdk';
 import {startServer} from '@book.dev/server';
 
 const DATA_DIR = '/tmp/openbook-mcp-e2e';
@@ -128,7 +128,8 @@ async function main(): Promise<void> {
   check('read_page flags a missing page as an error', missing.isError === true);
 
   const search = await client.callTool({name: 'search_notes', arguments: {query: 'budget forecast revision'}});
-  check('search_notes ranks the planning note first', resultText(search).split('\n')[0].includes('Quarterly planning'));
+  // The results follow an opening note about text that may come from the web.
+  check('search_notes ranks the planning note first', resultText(search).startsWith(`${WEB_SOURCE_LIST_NOTE}- [${note.id}] Quarterly planning:`));
 
   console.log('\nWrite tools');
   const created = await client.callTool({name: 'create_page', arguments: {title: 'MCP scratchpad', content: 'First line.\nSecond line.'}});

@@ -104,7 +104,8 @@ describe('agent-edits defaults + migration (AGED-1)', () => {
     expect(await store.getPageAgentEdits(id)).toBe('inherit');
     const res = await app().request(`/api/pages/${id}/agent-edits`);
     expect(res.status).toBe(200);
-    expect((await res.json()).agentEdits).toBe('inherit');
+    // The last tells a client that an upload can wait here: an older server would show it at once.
+    expect(await res.json()).toEqual({agentEdits: 'inherit', effective: 'suggest', holdsFiles: true});
   });
 
   it('the migration is idempotent + safe on a DB that already holds page rows', async () => {

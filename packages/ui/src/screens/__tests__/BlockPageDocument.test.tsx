@@ -45,10 +45,16 @@ vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string) => key}),
 }));
 
-vi.mock('@/lib/useCanWrite', () => ({
-  useCanWrite: (options?: {defaultWritable?:boolean}) => permissionPending && options?.defaultWritable === false ? false : writable,
-  useWriteAccess: () => accessPending ? 'waiting' : writable ? 'yes' : 'no',
-}));
+/** The page's own question to the server, instead of the answers above. */
+let realAccess = false;
+vi.mock('@/lib/useCanWrite', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/useCanWrite')>();
+  return {
+    ...actual,
+    usePageAccess: (id: string) => realAccess ? actual.usePageAccess(id)
+      : {access: accessPending ? 'waiting' : writable ? 'yes' : 'no', confirmed: writable && !permissionPending},
+  };
+});
 
 vi.mock('@/blockeditor/BlockEditor', async importOriginal => {
   const actual = await importOriginal<typeof import('@/blockeditor/BlockEditor')>();
@@ -185,6 +191,7 @@ beforeEach(() => {
   saverDebounceMs = 10;
   beforeSaverBind = undefined;
   writable = true;
+  realAccess = false;
   permissionPending = false;
   accessPending = false;
   observeServerSnapshot.mockClear();
@@ -2160,4 +2167,71 @@ it('discarding what is held for somebody discards their unfinished recording too
     expect([page.sentBy, page.transcript()]).toEqual([[], []]);
     expect(page.saved.filter(({said}) => said)).toEqual([]);
   } finally { page.close(); }
+});
+
+describe('a save that the server refuses', () => {
+  /** A library that lets its reader change the page, until the test takes that back. */
+  const open = async (pageId: string) => {
+    realAccess = true; realSaver = true;
+    let edit = true;
+    let changed = () => {};
+    const initial = await snapshotWithParagraph('base');
+    const save = vi.fn<(data: PageSnapshot) => Promise<void>>(async () => { if (!edit) throw new Error('OpenBook request failed (403 Forbidden): you do not have write access to this page'); });
+    client = {
+      ...client, connectionBaseUrl: 'https://books.example',
+      getInstanceInfo: async () => ({guestAccess: 'read', claimed: true, ownerSubject: 'i#owner', you: {verifiedVia: 'jws', subject: 'i#reader'}, youRole: 'viewer'}),
+      getMyPageAccess: async () => ({edit}),
+      subscribeAccess: (listener: () => void) => { changed = listener; return () => {}; },
+    } as unknown as DataClient;
+    await renderDocument(pageId, initial, save);
+    await waitFor(() => expect(header.readOnly).toBe(false)); // a reader, but not on this page
+    return {
+      save,
+      type: () => act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' typed'); }),
+      text: () => blockText(findBlock(loadedDoc!, 'p')!.block)!.toString(),
+      set: (next: boolean) => { edit = next; },
+      tell: () => act(async () => changed()),
+    };
+  };
+
+  it('ends editing, keeps the text, says so and offers a copy', async () => {
+    const page = await open('refused');
+    page.set(false);
+    page.type();
+    await waitFor(() => expect(pageSaveStatus('refused')).toBe('view only'));
+    expect(header.readOnly).toBe(true);
+    expect(page.text()).toBe('base typed');
+    expect(anyPageSavePending()).toBe(true);
+    const tries = page.save.mock.calls.length;
+    await act(async () => { await new Promise((done) => setTimeout(done, 100)); });
+    expect(page.save).toHaveBeenCalledTimes(tries); // it would be refused every time
+
+    const close = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(close);
+    expect(close.defaultPrevented).toBe(true);
+    downloadLocal.mockClear();
+    await registeredActions!.conflict!.exportLocal!();
+    expect(downloadLocal).toHaveBeenCalledWith(expect.stringMatching(/-local-copy\.json$/), expect.stringContaining('base typed'), 'application/json');
+  });
+
+  it('saves the text after all once the page can be changed again', async () => {
+    const page = await open('refused-then-allowed');
+    page.set(false);
+    page.type();
+    await waitFor(() => expect(pageSaveStatus('refused-then-allowed')).toBe('view only'));
+    page.set(true);
+    await page.tell();
+    await waitFor(() => expect(pageSaveStatus('refused-then-allowed')).toBe('saved'));
+    expect(JSON.stringify(page.save.mock.calls[page.save.mock.calls.length - 1][0])).toContain('base typed');
+  });
+
+  it('isn’t needed for that: text typed before a change of access stays in the same way', async () => {
+    saverDebounceMs = 60_000;
+    const page = await open('taken-back');
+    page.type();
+    page.set(false);
+    await page.tell();
+    await waitFor(() => expect(pageSaveStatus('taken-back')).toBe('view only'));
+    expect(header.readOnly).toBe(true);
+    expect(page.text()).toBe('base typed');
+  });
 });

@@ -25,12 +25,18 @@ export interface AgentAssetUploadResult {
   url?: string;
   bytes: number;
   mime: string;
+  /** The file waits for review. `note` says what that means and what to do. */
+  held?: true;
+  note?: string;
 }
+
+const HELD_NOTE = 'The file is uploaded, but this page reviews what agents change. Until a suggestion that shows the file is accepted, only people who see the page\'s suggestions can open it. Suggest a block with this assetId next, for example with append_blocks.';
 
 export interface AgentAssetUploader {
   pageExists(pageId: string): Promise<boolean>;
   canWrite(pageId: string): Promise<boolean | 'direct' | 'suggest'>;
-  put(bytes: Uint8Array, mime: string, pageId: string): Promise<{id: string; url?: string}>;
+  /** `hold`: the page's changes are reviewed, so the file should wait. The answer says whether it does. */
+  put(bytes: Uint8Array, mime: string, pageId: string, hold: boolean): Promise<{id: string; url?: string; held?: true}>;
 }
 
 /** Shared upload implementation used by both the MCP and in-app agent tools. */
@@ -51,10 +57,7 @@ export async function uploadAgentAsset(
     throw new AssetUploadError('page-not-found', 'Page not found.');
   }
   const writePolicy = await uploader.canWrite(input.pageId);
-  if (writePolicy === 'suggest') {
-    throw new AssetUploadError('read-only', 'Uploads apply immediately and are never queued as suggestions, so this page needs direct agent-edit access.');
-  }
-  if (writePolicy !== true && writePolicy !== 'direct') {
+  if (!writePolicy) {
     throw new AssetUploadError('read-only', 'This page or instance is read-only.');
   }
   const bytes = decode(input.base64);
@@ -62,8 +65,8 @@ export async function uploadAgentAsset(
   if (bytes.byteLength > DEFAULT_MAX_ASSET_BYTES) {
     throw new AssetUploadError('too-large', `Asset exceeds the ${DEFAULT_MAX_ASSET_BYTES}-byte limit.`);
   }
-  const stored = await uploader.put(bytes, mime, input.pageId);
-  return {assetId: stored.id, ...(stored.url ? {url: stored.url} : {}), bytes: bytes.byteLength, mime};
+  const stored = await uploader.put(bytes, mime, input.pageId, writePolicy === 'suggest');
+  return {assetId: stored.id, ...(stored.url ? {url: stored.url} : {}), bytes: bytes.byteLength, mime, ...(stored.held ? {held: true, note: HELD_NOTE} : {})};
 }
 
 export function decodeStrictBase64(raw: string): Uint8Array {

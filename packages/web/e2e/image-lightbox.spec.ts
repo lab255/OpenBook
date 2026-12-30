@@ -1,4 +1,4 @@
-import {test, expect} from './fixtures';
+import {test, expect, showReadOnly} from './fixtures';
 import {SERVER} from './seed';
 
 // Image lightbox (LBX-1): a full-viewport in-app overlay for the image block.
@@ -66,15 +66,10 @@ test('edit mode: the Expand toolbar button opens the lightbox; Esc closes it', {
 test('read-only: clicking the image opens the lightbox, the close button dismisses it', {tag: ['@editor']}, async ({page, request}) => {
   const id = await seedImagePage(request, 'Lightbox Read-only');
 
-  // Present the instance as guest-read-only to this context only (same trick as
+  // Present the library and its pages as read-only to this context only (same trick as
   // viewer-readonly.spec) so the document renders locked and the image is a
   // click-to-open trigger.
-  await page.route('**/api/instance', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const real = await route.fetch();
-    const info = await real.json();
-    await route.fulfill({json: {...info, guestAccess: 'read'}});
-  });
+  await showReadOnly(page);
 
   await page.goto(`/?page=${id}`);
   const root = page.locator('.obe-root');

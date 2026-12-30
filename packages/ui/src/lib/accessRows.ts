@@ -155,8 +155,8 @@ function audienceRows(summary: AccessSummary, reachable: boolean): AudienceRow[]
       who,
       level: who === 'signedIn' || guestAccess === 'write' ? 'comment' : 'view',
       library: isOpen && audience(defaultVisibility) === who ? 'default' : null,
-      // Pages in the trash count: they left the lists, but they are not closed.
-      pages: summary.openPages.filter((o) => audience(o.visibility) === who).map((o) => ({...entry(o.page), rows: o.rows})),
+      // A page in the trash is open only to members and people it is shared with, until it is restored.
+      pages: summary.openPages.filter((o) => !o.page.trashed && audience(o.visibility) === who).map((o) => ({...entry(o.page), rows: o.rows})),
     }));
   };
   return [...pageRows(), ...formRows].filter((row) => row.library !== null || row.pages.length > 0);

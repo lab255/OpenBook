@@ -44,6 +44,7 @@ import {
   findBlock,
   makeBlock,
   moveBlock,
+  moveBlockBy,
   moveBlocks,
   normalizeColumnSpans,
   patchBlock,
@@ -127,7 +128,7 @@ import {
   MENU_WIDTH_SM,
   type MenuComponentSet,
 } from '@/components/ui/menu-components';
-import {ariaShortcut, matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
+import {ariaShortcut, matchShortcut, shortcutKey, SHORTCUTS} from '@/lib/shortcuts';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 import {t, type TKey} from '../i18n';
 import {TextBlockView} from './TextBlockView';
@@ -145,6 +146,7 @@ import {sectionCompletion, type CompletionStat} from './kit/completion';
 import {readGroupSync, subscribeGroupSync, valueEqual, writeGroupSync} from './kit/groupSync';
 import type {PageLinkResult} from '@/lib/pageLinks';
 import {InlineToolbar, type ToolbarState} from './InlineToolbar';
+import {useEditorUndo} from './useEditorUndo';
 import {useBlockEditor, type BlockEditorController} from './useBlockEditor';
 import type {InlineAttrs} from './model';
 import {getPageIdForDoc} from '@/lib/aiBridge';
@@ -255,6 +257,7 @@ export const BlockEditor: React.FC<{
   if (!__OB_SAFE_EXPORT_VIEWER__) useIdentityRepairWriter(doc, !readOnly);
   const editor = useBlockEditor(doc, readOnly);
   const rootRef = useRef<HTMLDivElement>(null);
+  if (!__OB_SAFE_EXPORT_VIEWER__) useEditorUndo(rootRef, editor.undo, readOnly);
   // React synthetic events from portaled descendants still traverse this
   // component tree. Every handler attached to the DOM root must reject those
   // events before treating them as editor-surface input.
@@ -1013,7 +1016,7 @@ export const BlockEditor: React.FC<{
       // Undo/redo while the range is shown: a cleared range blurs the caret, so
       // TextBlockView's own Cmd+Z never sees the keys — route them here so the
       // clear is immediately reversible (one transact = one step).
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if ((e.metaKey || e.ctrlKey) && (__OB_SAFE_EXPORT_VIEWER__ ? e.key.toLowerCase() : shortcutKey(e)) === 'z') {
         e.preventDefault();
         if (e.shiftKey) editor.undo.redo();
         else editor.undo.undo();
@@ -1115,7 +1118,7 @@ export const BlockEditor: React.FC<{
 
   // Cmd+A escalation: from full-block text selection to all blocks.
   const onRootKeyDownCapture = (e: React.KeyboardEvent): void => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && editor.focusedId) {
+    if ((e.metaKey || e.ctrlKey) && (__OB_SAFE_EXPORT_VIEWER__ ? e.key.toLowerCase() : shortcutKey(e.nativeEvent)) === 'a' && editor.focusedId) {
       const el = blockEl(editor.focusedId);
       const found = findBlock(doc, editor.focusedId);
       const text = found && blockText(found.block);
@@ -1869,12 +1872,7 @@ function blockOps(editor: BlockEditorController, id: string) {
       if (!found) return;
       editor.doc.transact(() => found.parent.insert(found.index + 1, [cloneBlock(found.block, true)]), 'local');
     },
-    move: (delta: -1 | 1): void => {
-      const found = findBlock(editor.doc, id);
-      if (!found) return;
-      const parentBlock = parentBlockOf(editor.doc, found.parent);
-      moveBlock(editor.doc, id, parentBlock ? blockId(parentBlock) : null, found.index + delta);
-    },
+    move: (delta: -1 | 1): void => moveBlockBy(editor.doc, id, delta),
     remove: (): void => {
       removeBlock(editor.doc, id);
       editor.clearSelection();

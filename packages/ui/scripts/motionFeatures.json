@@ -2811,6 +2811,24 @@
       "evidence": "The 1940307 B viewer is byte-identical. Including the reader gives 1965572 B, 119059 B above the pre-adoption baseline.",
       "modules": [],
       "usesModules": []
+    },
+    {
+      "name": "sidebarBarRemoval",
+      "rawCostBytes": -606,
+      "measuredAt": "sidebar selection bar removal, 2026-12-30, on base 1364ee21",
+      "mechanism": "Signed recovery. The selected sidebar row lost its edge bar, and the bar's six utilities were in the viewer's CSS only because the Tailwind scan reads sidebarStyles.ts. Dead CSS leaves the bundle.",
+      "evidence": "Clean build:viewer before and after: 1940307 -> 1939701 raw IIFE B. The diff is those six rules and their --tw-content property. The viewer's JavaScript names none of them.",
+      "modules": [],
+      "usesModules": []
+    },
+    {
+      "name": "moveBlockDown",
+      "rawCostBytes": -204,
+      "measuredAt": "move block down, 2026-12-30, on base 1364ee21",
+      "mechanism": "Signed recovery. The keys and the block menu each worked out a block's new place on their own, and both left a block where it was on the way down. One function in the block model now does it for both, so the second copy leaves the bundle.",
+      "evidence": "Clean build:viewer before and after: 1940307 -> 1940103 raw IIFE B. A locked page has no block menu and moveSelected returns early there, so a reader sees no difference.",
+      "modules": [],
+      "usesModules": []
     }
   ],
   "endpointAttribution": {

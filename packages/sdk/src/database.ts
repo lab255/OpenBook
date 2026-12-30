@@ -28,6 +28,7 @@
  * record — properties, views, filters — lives in its own `databases` table.
  */
 
+import type {MyPageAccess} from './access.js';
 import type {EntityRev, ExpectedRevInput, PageSnapshot} from './types.js';
 import {evaluateFormula, FormulaError, type FormulaResolver} from './formula.js';
 
@@ -733,6 +734,8 @@ export interface StoredDatabase {
   pageId: string;
   name: string | null;
   schema: DatabaseSchema;
+  /** Only in the answer to opening the database: what whoever opened it may do with its page. */
+  access?: MyPageAccess;
   createdAt: string;
   updatedAt: string;
 }

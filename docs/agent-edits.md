@@ -15,7 +15,11 @@ policy** decides whether those writes land **immediately** or wait for you as a
 
 Resolution is simple: a page's own **Suggest**/**Direct** always wins; a page set
 to **Library default** falls back to the library-wide mode; and if no library
-default has ever been set, the safe **Suggest** applies.
+default has ever been set, the safe **Suggest** applies. A database row has one step in
+between: with no mode of its own it follows the page its database is on, if that page is
+set to **Suggest**. This can only add a review. A database's page set to **Direct** says
+nothing about its rows, which then follow the library. A page under a row is not a row: with
+no mode of its own it follows the library, whatever the database's page is set to.
 
 The policy covers the **content** of a page. Changes to databases and to the page
 tree are separate, and work the same in every mode. For the built-in AI:
@@ -76,20 +80,43 @@ included, until you accept showing it. That suggestion waits on the row's own pa
 the people who can read the database cannot read it. On **Direct**, the row is public at
 once, as if you had added it.
 
-A suggestion to change a row, and the comments on it, are shown only to people who can
-read that row.
+Comments and suggestions are shown to members of your library and to people a page is shared
+with. Others who can read the page, because it is public or open to everyone who is signed
+in, can add a comment or a suggestion but don't see any, their own included. A suggestion to
+change a row, and the comments on it, are shown only to people who can read that row. A
+member's token sees them only on a page that is shared with that person's account. Sharing it
+with their email address is not enough for the token.
+
+The library itself decides who a comment or suggestion is from, not the app that sends it. It
+shows the name of the person who is signed in, or the name of the agent token, which it marks as
+an AI agent. What the built-in assistant suggests also says who asked it. Somebody who is signed
+in but isn't the owner, a member, or somebody the page is shared with is marked **not a member**.
+
+Whoever isn't signed in is shown by the name they gave, with the mark **visitor**, because anybody
+can give any name. Without a name they are just **Visitor**. That includes an MCP client that
+connects without a token, which a server you run yourself may allow, and an agent whose token a
+visitor made. On a server without sign-in everybody is a visitor, also you in your browser. Only
+on the device that holds the library are you shown without a mark, by the name in your profile.
+
+A **file** that an agent uploads to a page in **Suggest** waits in the same way. Until it is
+part of the page, only those who see the page's suggestions can open it. If you reject the
+suggestion, the file never becomes part of the page, and is deleted like other unused files,
+at the earliest a day later. The page's mode at the moment the file is stored counts, and a
+token that is revoked before then stores nothing. A page the agent created itself, and a row,
+follow the same rule. A server from before this rule would show the file at once, so the
+connector uploads nothing there in **Suggest**.
 
 A **new database** is different, because a token may not create one itself. It is always
 proposed, on the page the agent wants to put it in, and nothing appears in your library
 until you accept it.
 
-**Saving a web page** (`save_web_page`) creates a page or a row, so it applies at once in
-every mode. The mode decides about its pictures. In **Direct** they are copied into your
-library. In **Suggest** they stay links to the original site, because a file can't wait
-for review. The one thing it may change is a database row that already has the address and
-is still empty. The article goes into that row at once if both the row and its database's
-page are in **Direct**, and waits for your review otherwise. The tool gives an agent no access to your library it didn't have.
-A token that may not add pages can't use it.
+**Saving a web page** (`save_web_page`) creates a page or a row, so it applies at once
+in every mode. The mode decides about its pictures. In **Direct** they are copied into
+your library. In **Suggest** they stay links to the original site. The one thing it may
+change is a database row that already has the address and is still empty. The article
+goes into that row at once if both the row and its database's page are in **Direct**,
+and waits for your review otherwise. The tool gives an agent no access to your library
+it didn't have. A token that may not add pages can't use it.
 
 It is the one tool that reaches beyond your library. The OpenBook server (or the connector
 on your machine) requests the address, public web addresses only. The

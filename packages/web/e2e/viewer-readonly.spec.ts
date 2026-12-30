@@ -1,4 +1,4 @@
-import {test, expect, takeSnapshot} from './fixtures';
+import {test, expect, takeSnapshot, showReadOnly} from './fixtures';
 import {SERVER} from './seed';
 
 // Whole-document read-only / viewer rendering (OB-205). A caller who can't write
@@ -6,9 +6,8 @@ import {SERVER} from './seed';
 // typing), but interactive widgets stay live — the present-mode treatment lifted
 // to a normal page.
 //
-// We make THIS browser read-only by intercepting `GET /api/instance` and closing
-// the guest gate to `read` in the response only — the UI's `useCanWrite` then
-// resolves to "can't write" and locks the document. The real server is never
+// We make THIS browser read-only by changing what the server answers to it: the library, the
+// page and its database all say that it can't write (`showReadOnly`). The real server is never
 // mutated (the per-worker data server is shared across spec files; closing the
 // gate for real would 403 every other spec's guest writes), and the page content
 // still loads from the untouched server.
@@ -28,13 +27,8 @@ test('a read-only viewer sees no edit chrome, cannot type, but widgets stay live
   });
   const {id} = (await res.json()) as {id: string};
 
-  // Present the instance as guest-read-only to this context only.
-  await page.route('**/api/instance', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const real = await route.fetch();
-    const info = await real.json();
-    await route.fulfill({json: {...info, guestAccess: 'read'}});
-  });
+  // Present the library and its pages as read-only to this context only.
+  const writeAgain = await showReadOnly(page);
 
   await page.goto(`/?page=${id}`);
 
@@ -69,8 +63,24 @@ test('a read-only viewer sees no edit chrome, cannot type, but widgets stay live
   await takeSnapshot(page, testInfo); // visual: the locked, read-only document
 
   // Drop the override → the same caller is a writer again (owner/writer unchanged).
-  await page.unroute('**/api/instance');
+  await writeAgain();
   await page.reload();
   await expect(page.locator('.obe-root')).not.toHaveClass(/obe-readonly/);
   await expect(page.locator('.obe-text-paragraph')).toHaveAttribute('contenteditable', 'true');
+});
+
+// A server from before pages said who can change them: the library says it, and that has to do.
+test('a page of an older server is read-only as well', {tag: ['@sharing', '@p1']}, async ({page, request}) => {
+  const res = await request.post(`${SERVER}/api/pages`, {
+    data: {
+      name: `Older viewer ${Date.now()}`,
+      data: {editor: 'blocks', blockdoc: {blocks: [{id: 'p1', type: 'paragraph', text: [{t: 'You are viewing this page.'}]}]}, editorjs: {blocks: []}, values: [], names: []},
+    },
+  });
+  const {id} = (await res.json()) as {id: string};
+  await showReadOnly(page, {older: true});
+  await page.goto(`/?page=${id}`);
+  await expect(page.locator('.obe-root')).toHaveClass(/obe-readonly/);
+  await expect(page.locator('.obe-text-paragraph')).toHaveAttribute('contenteditable', 'false');
+  await expect(page.locator('.ob-page-title')).toHaveAttribute('readonly', /.*/);
 });

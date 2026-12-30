@@ -40,7 +40,9 @@ import {useSchemaSaveStatus} from './useSchemaSaveStatus';
 import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type ColumnInsertion} from './saveDatabaseSchema';
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
-import {keepUnsavedCell, SentChanges} from './unsavedCells';
+import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
+import {isRefused} from '@/components/settings/adminGate';
+import {askPageAccess} from '@/lib/useCanWrite';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
 
@@ -725,6 +727,14 @@ export function useDatabase(
     [client, database, persistSchema],
   );
 
+  // Refused, not failed: trying again doesn't help, so what was put in stays, and says so.
+  const isKept = useCallback((error: unknown): boolean => {
+    if (isNetworkViewOnly(client)) return true;
+    if (!isRefused(error)) return false;
+    if (database) askPageAccess(client, database.pageId); // the row can be closed by itself, or all of them
+    return true;
+  }, [client, database]);
+
   const renameRow = useCallback(
     async (rowId: string, name: string): Promise<void> => {
       if (!database) return;
@@ -737,8 +747,8 @@ export function useDatabase(
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: next} : r)));
       try {
         await client.updateRow(database.id, rowId, {name: next});
-        changes.accepted(rowId, TITLE_PROPERTY_ID, next);
-      } catch {
+        if (changes.accepted(rowId, TITLE_PROPERTY_ID, next)) dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
+      } catch (error) {
         const {saved, latest} = changes.refused(rowId, TITLE_PROPERTY_ID);
         const prevName = saved as string | null;
         // The rename failed in transit (names are not unique, so this is a
@@ -746,31 +756,33 @@ export function useDatabase(
         // instead of letting the rejection bubble up as an unhandled crash.
         setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: prevName} : r)));
         setPageHint(rowId, prevName ?? '');
-        if (isNetworkViewOnly(client)) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, prevName, latest);
+        if (isKept(error)) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, prevName, latest);
       }
     },
-    [client, database, setPageHint, changes],
+    [client, database, setPageHint, changes, isKept],
   );
 
-  // Save values already shown in a row. A library that can only be viewed refuses them: the row
+  // Save values already shown in a row. If they are refused, the row
   // goes back to what it has, and the cells keep what was put in. `false` if so.
   const saveValues = useCallback(
     async (rowId: string, properties: Record<string, unknown>, before: Record<string, unknown>, changed: string[]): Promise<boolean> => {
       for (const id of changed) changes.sent(rowId, id, before[id], properties[id]);
       try {
         await client.updateRow(database!.id, rowId, {properties});
-        for (const id of changed) changes.accepted(rowId, id, properties[id]);
+        for (const id of changed) {
+          if (changes.accepted(rowId, id, properties[id])) dropUnsavedCell(client, rowId, id);
+        }
         return true;
       } catch (error) {
         const refused = changed.map((id) => ({id, ...changes.refused(rowId, id)}));
-        if (!isNetworkViewOnly(client)) throw error;
+        if (!isKept(error)) throw error;
         const had = Object.fromEntries(refused.map(({id, saved}) => [id, saved]));
         setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...had}} : r)));
         for (const {id, saved, latest} of refused) keepUnsavedCell(client, rowId, id, saved, latest);
         return false;
       }
     },
-    [client, database, changes],
+    [client, database, changes, isKept],
   );
 
   const setRowProperty = useCallback(

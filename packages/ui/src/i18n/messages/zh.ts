@@ -11,6 +11,7 @@ export const zh: PartialMessages = {
     provenance: {
       edited: '已编辑',
       editedBy: '{name} 编辑',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {editedByVisitor: '访客编辑'}),
       justNow: '刚刚',
       someone: '某人',
       unverified: '身份未验证',
@@ -239,6 +240,18 @@ export const zh: PartialMessages = {
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
     review: {
+      visitor: '访客',
+      visitorMark: '访客',
+      visitorNamed: '{name}（访客）',
+      notMember: '非成员',
+      askedBy: '助手（应 {name} 的请求）',
+      askedByVisitor: '助手（应访客的请求）',
+      askedByOwner: '助手（应所有者的请求）',
+      unnamed: '未命名用户',
+      agent: 'AI 智能体',
+      hidden: '只有此资料库的成员和获得此页面共享的人能看到评论和建议。',
+      hiddenBefore: '只有此资料库的成员和获得此页面共享的人能看到你发送的内容。发送后不会显示在这里。',
+      sent: '已发送给能查看此页面评论的人。',
       noPage: '未选择页面',
       open: '打开页面即可审阅建议和评论。',
       empty: '暂无建议或评论。',
@@ -450,6 +463,7 @@ export const zh: PartialMessages = {
       agentEditsDirect: '直接编辑页面',
       agentEditsInheritingSuggest: '按资料库默认设置，智能体会提交建议供审阅。',
       agentEditsInheritingDirect: '按资料库默认设置，智能体会直接编辑此页。',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {agentEditsFollowingDatabase: '按其数据库的设置，智能体会提交建议供审阅。'}),
       background: '背景',
       backgroundHint: '为页面背景着色。',
       fontBody: '正文字体',
@@ -1799,6 +1813,8 @@ export const zh: PartialMessages = {
     outText: '请重新登录以打开你的页面。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    refused: '未保存：你只能查看此页面。请复制文本或导出副本以保留内容',
+    cell: '未保存。你只能查看此内容。',
     otherAccount: '未保存：这些更改来自另一个账户，只能用该账户保存',
     byAccount: '未保存：这些更改来自 {name}，只能用该账户保存',
     shortOther: '未保存：另一个账户的更改',

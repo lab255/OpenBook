@@ -331,7 +331,8 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
       case 'list':
         return {type: 'list', pages: await store.filterReadablePages(principal, event.pages)};
       case 'deleted':
-        return (await canListPageCached(event.id)) ? event : null;
+        // The page is in the trash by now. Those who had it open must still hear that it went.
+        return (await store.canListPage(principal, event.id, undefined, true)) ? event : null;
       case 'page':
         return (await canListPageCached(event.page.id)) ? pageEvent(event) : null;
       case 'rows':
@@ -348,6 +349,10 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
         // viewers of listed pages still appear, while an unlisted page's presence
         // cannot disclose that page to unrelated firehose subscribers.
         return (await canListPageCached(event.pageId)) ? event : null;
+      case 'access':
+        // An agent asks each time it writes. A visitor to somebody's library never gets to.
+        if (principal.verifiedVia === 'pat') return null;
+        return principal.kind !== 'guest' || (await store.getInstanceConfig()).ownerSubject === undefined ? event : null;
       }
     }),
   };

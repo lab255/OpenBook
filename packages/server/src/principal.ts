@@ -18,6 +18,7 @@ import {
   FORWARDED_HEADER,
   LOCAL_OWNER_HEADER,
   decodeIdentity,
+  guestNameFrom,
   guestPrincipal,
   principalFromClaims,
   unverifiedPrincipalFromClaims,
@@ -138,7 +139,7 @@ function presentedIdentity(c: Context): string | undefined {
  */
 export async function resolvePrincipal(c: Context, identity: IdentityProvider | undefined): Promise<Resolved> {
   const jws = presentedIdentity(c);
-  const guestName = c.req.header(GUEST_NAME_HEADER) ?? '';
+  const guestName = guestNameFrom(c.req.header(GUEST_NAME_HEADER) ?? '');
 
   if (!jws) return {principal: guestPrincipal(guestName)};
 

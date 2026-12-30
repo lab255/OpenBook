@@ -12,6 +12,8 @@ import {hydratePageIcons, usePageIcon, writePageIcon} from '@/lib/pageIcon';
 import {conflictedPageIds, keptPageIds} from '@/lib/pageDocActions';
 import {isOwnLibrary} from '@/lib/networkAudience';
 import {lastPerson, watchPerson} from '@/lib/person';
+import {isPageReadOnly, refusedPageWrite} from '@/lib/useCanWrite';
+import {isRefused} from '@/components/settings/adminGate';
 import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 import {setPageSaveStatus, registerPageSaver, resumePageSaves} from '@/lib/pageSaveStatus';
 import {DatabaseView} from '@/components/database/DatabaseView';
@@ -86,6 +88,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   const own = isOwnLibrary(client, !!usePlatformCapabilities().serverControls);
   const titleBy = useRef<string | null>(null);
   const mayRename = useCallback(() => own || titleBy.current === null || titleBy.current === lastPerson(), [own]);
+  const readOnly = useCallback(() => isNetworkViewOnly(client) || isPageReadOnly(client, pageId), [client, pageId]);
   const versionRef = useRef(0);
 
   const applyPage = useCallback(
@@ -138,8 +141,8 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       renameTimer.current = null;
     }
     if (renameFlight.current) return renameFlight.current;
-    // Trying again can't help where the library is view only; the document keeps the title.
-    if (!hasPendingRenameRef.current || disposedRef.current || isNetworkViewOnly(client) || !mayRename()) return Promise.resolve();
+    // Trying again can't help where the page can only be read; the document keeps the title.
+    if (!hasPendingRenameRef.current || disposedRef.current || readOnly() || !mayRename()) return Promise.resolve();
     if (renameBlocked.current) {
       const delay = renameProbeAt.current - Date.now();
       if (delay > 0) {
@@ -150,6 +153,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     }
     renameError.current = undefined;
     sentName.current = nameRef.current;
+    const by = lastPerson();
     const flight = client
       .renamePage(pageId, nameRef.current)
       .then((saved) => {
@@ -174,7 +178,8 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         // 4s retry loop nothing can cancel (adversarial review, 2026-07-03).
         if (disposedRef.current) return;
         setPageSaveStatus(pageId, renameBlocked.current ? 'trashed' : 'save failed', 'title');
-        if (!renameBlocked.current && !isNetworkViewOnly(client)) renameTimer.current = setTimeout(commitRename, 4000);
+        if (isRefused(error)) refusedPageWrite(client, pageId, by);
+        if (!renameBlocked.current && !readOnly()) renameTimer.current = setTimeout(commitRename, 4000);
       }).finally(() => {
         renameFlight.current = null;
         if (!disposedRef.current && !renameError.current && hasPendingRenameRef.current && !renameTimer.current) {
@@ -183,7 +188,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       });
     renameFlight.current = flight;
     return flight;
-  }, [client, pageId, mayRename]);
+  }, [client, pageId, mayRename, readOnly]);
 
   useEffect(() => watchPerson(() => {
     if (!hasPendingRenameRef.current) return;
@@ -206,7 +211,8 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       }
     },
     resume() {
-      if (renameBlocked.current) void commitRename();
+      // Also a title that was refused, once the page can be changed again.
+      if (renameBlocked.current || (hasPendingRenameRef.current && !renameTimer.current && !renameFlight.current)) void commitRename();
     },
     leave() {
       if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current || isNetworkViewOnly(client) || !mayRename()) return;

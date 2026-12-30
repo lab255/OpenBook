@@ -22,7 +22,7 @@ import type {
   McpServerConfig,
   McpTestResult,
 } from './ai.js';
-import type {AclLevel, AgentEditsMode, AgentEditsPolicy, Member, MemberRole, MemberStatus, PageAcl, PageGraph, PageInput, PageMeta, PageVersionMeta, PageVisibilitySettings, PageVisibilityUpdate, StoredPage, StoredPageVersion} from './types.js';
+import type {AclLevel, AgentEditsMode, AgentEditsPolicy, AgentEditsPolicySettings, Member, MemberRole, MemberStatus, PageAcl, PageGraph, PageInput, PageMeta, PageVersionMeta, PageVisibilitySettings, PageVisibilityUpdate, StoredPage, StoredPageVersion} from './types.js';
 import type {InstanceConfig, InstanceInfo, StoredEdit} from './provenance.js';
 import {ICON_PROPERTY_ID} from './pageProperties.js';
 import {
@@ -40,7 +40,7 @@ import {
   type FormUploadResult,
 } from './forms.js';
 import {FORM_VALIDATION_ERROR_CODES, type FormValidationError} from './formSchema.js';
-import type {AccessSummary} from './access.js';
+import type {AccessSummary, MyPageAccess} from './access.js';
 import type {AgentTokenMeta, AgentTokenScope} from './identity.js';
 import type {BackupCadence, BackupConfig, BackupStatus, ImportRequest, ImportResult, LibraryBackup} from './backup.js';
 import type {LedgerExportSection, LedgerSectionRestoreResult} from './ledgerExportSection.js';
@@ -64,6 +64,7 @@ import type {
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
 import {heedAddressRefusal} from './addressRefusal.js';
+import {guestNameHeader} from './names.js';
 import {heedNetworkView, isNetworkViewOnly, NETWORK_VIEW_CODE} from './networkView.js';
 import {isChange, sendTracked} from './pendingWrites.js';
 import type {
@@ -90,6 +91,8 @@ import type {
   LedgerTransactionState,
   LedgerVerifyReport,
 } from './ledger.js';
+// Last: the exported viewer's bytes follow the order in which modules are loaded.
+import {AssetUploadError} from './assetUpload.js';
 
 /** Handlers for a single page's live update stream. */
 export interface PageSubscription {
@@ -125,6 +128,19 @@ export interface AgentTokenList {
    *  setting AND the local feature on AND neither kill-switch set. */
   remote: boolean;
   tokens: AgentTokenMeta[];
+}
+
+export interface PutAssetOptions {
+  /** Keep the file from the page's public until the page shows it: for the tools of an agent,
+   *  where its changes are reviewed. The server does so for agent tokens in any case. Refused
+   *  where the server is too old for it. */
+  hold?: boolean;
+}
+
+export interface StoredAsset {
+  id: string;
+  /** The file waits until the page shows it. */
+  held?: true;
 }
 
 /**
@@ -309,6 +325,15 @@ export interface DataClient {
    */
   subscribeReconnect(onReconnect: () => void): () => void;
 
+  /** What you may do with this page, as the server decides it. `null`: you can't open it.
+   *  A page and a database say it as they are opened, so this waits for one that is on its way
+   *  or takes what it just said. `again` asks the server anew, for after a change.
+   *  Optional for custom clients; without it an app goes by {@link getInstanceInfo}. */
+  getMyPageAccess?(pageId: string, options?: {again?: boolean}): Promise<MyPageAccess | null>;
+  /** Fires when what somebody may do could have changed. It says neither what nor for whom:
+   *  ask {@link getMyPageAccess} again. Doesn't open the live stream by itself. */
+  subscribeAccess?(onChange: () => void): () => void;
+
   // ── Live collaboration: incremental relay + late-joiner sync (Collab T1/T2) ──
   /**
    * Relay one incremental Yjs update for a page to other open editors. `update` is
@@ -369,7 +394,7 @@ export interface DataClient {
    * SHA-256 content hash; a byte-identical re-upload dedups to the same id. The
    * image block persists only this `id`, never the bytes, so the CRDT stays small.
    */
-  putAsset(bytes: Uint8Array, mime: string, pageId: string): Promise<{id: string}>;
+  putAsset(bytes: Uint8Array, mime: string, pageId: string, opts?: PutAssetOptions): Promise<StoredAsset>;
   /**
    * Fetch an asset's bytes + mime by content-hash `id`, or `null` when it's
    * missing or the caller can read no page that references it (read-gated — an
@@ -747,6 +772,7 @@ class LiveStream {
   // tight catch-up when the SSE stream reopens after a drop. Trailing-debounced so a
   // flapping connection fires it once, after the stream has re-stabilised.
   private readonly reconnectListeners = new Set<() => void>();
+  private readonly accessListeners = new Set<() => void>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -846,6 +872,8 @@ class LiveStream {
       this.pageAwarenessListeners
         .get(ev.pageId as string)
         ?.forEach((fn) => fn(ev.update as string, ev.clientId as number));
+    } else if (ev.type === 'access') {
+      this.accessListeners.forEach((fn) => fn());
     }
   }
 
@@ -866,7 +894,7 @@ class LiveStream {
     const handle = (e: {data?: string}): void => {
       if (e.data != null) this.dispatch(e.data);
     };
-    for (const name of ['list', 'page', 'deleted', 'rows', 'yupdate', 'awareness']) source.addEventListener(name, handle);
+    for (const name of ['list', 'page', 'deleted', 'rows', 'yupdate', 'awareness', 'access']) source.addEventListener(name, handle);
     // A drop sets `sawError`; the source auto-reconnects and fires `open` again,
     // at which point we resync so every client transparently re-attaches after a
     // server or app restart (OB-132).
@@ -1035,6 +1063,7 @@ class LiveStream {
     // (or a reconnect resync) and double-dispatch.
     if (this.resyncing) return;
     this.resyncing = true;
+    this.accessListeners.forEach((fn) => fn()); // a change can have been missed
     try {
       try {
         const pages = await this.fetchers.listPages();
@@ -1171,6 +1200,12 @@ class LiveStream {
     };
   }
 
+  /** Hears that access could have changed. Auxiliary, like {@link onReconnect}. */
+  onAccess(fn: () => void): () => void {
+    this.accessListeners.add(fn);
+    return () => { this.accessListeners.delete(fn); };
+  }
+
   /**
    * Subscribe to the reopen-after-drop reconnect signal (Collab T7). Deliberately
    * auxiliary: it does NOT `ensureOpen()` (a content subscription opens the stream) and
@@ -1240,6 +1275,9 @@ export class IdentityRejectedError extends Error {
   }
 }
 
+/** For whatever is shown with a page and asks right after it. */
+const BROUGHT_FOR_MS = 2_000;
+
 /**
  * {@link DataClient} backed by an OpenBook server's HTTP API. Isomorphic, and
  * transport-pluggable: by default it uses the global `fetch` + `EventSource`
@@ -1255,6 +1293,11 @@ export class HttpDataClient implements DataClient {
   private disposed = false;
   private readonly getIdentity?: () => IdentityCredential | null | undefined;
   private live: LiveStream | null = null;
+  /** What pages said about access as they were opened just now, and to which sign-in. */
+  private readonly brought = new Map<string, {as: string | undefined; access: Promise<MyPageAccess | null | undefined>}>();
+  private readonly databasesComing = new Set<Promise<void>>();
+  /** An older server doesn't: neither with the page nor by itself. */
+  private pagesSayAccess = true;
   /** Unsubscribe from identity-change notifications (see {@link dispose}). */
   private readonly identityUnsub?: () => void;
 
@@ -1322,7 +1365,7 @@ export class HttpDataClient implements DataClient {
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const id = this.getIdentity?.();
     if (id?.jws) headers[IDENTITY_HEADER] = id.jws;
-    if (id?.guestName) headers[GUEST_NAME_HEADER] = id.guestName;
+    if (id?.guestName) headers[GUEST_NAME_HEADER] = typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__ ? id.guestName : guestNameHeader(id.guestName);
     if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && isNetworkViewOnly(this)) {
       delete headers.Authorization;
       delete headers[IDENTITY_HEADER];
@@ -1381,7 +1424,16 @@ export class HttpDataClient implements DataClient {
     return this.request<PageMeta[]>('GET', API.pages);
   }
 
-  async getPage(id: string): Promise<StoredPage | null> {
+  getPage(id: string): Promise<StoredPage | null> {
+    const page = this.readPage(id);
+    this.brings(id, page.then((found) => {
+      if (found) this.pagesSayAccess = found.access !== undefined;
+      return found ? found.access : null;
+    }));
+    return page;
+  }
+
+  private async readPage(id: string): Promise<StoredPage | null> {
     const res = await this.authFetch(`${this.baseUrl}${API.page(id)}`, {cache: 'no-store'});
     // 404 = genuinely gone / hidden from this principal → an empty document, not
     // an error. 401 = the identity was REJECTED (expired / wrong audience /
@@ -1568,6 +1620,10 @@ export class HttpDataClient implements DataClient {
     return this.liveStream().onReconnect(onReconnect);
   }
 
+  subscribeAccess(onChange: () => void): () => void {
+    return this.liveStream().onAccess(onChange);
+  }
+
   /** Relay one incremental Yjs update (Collab T1); ephemeral, no store write. */
   async postPageUpdate(id: string, update: string, clientId: number): Promise<void> {
     const res = await this.authFetch(`${this.baseUrl}${API.pageUpdates(id)}`, {
@@ -1639,15 +1695,23 @@ export class HttpDataClient implements DataClient {
    * (`tauriFetch`) corrupts raw binary / stream request bodies, so base64 keeps
    * the upload byte-exact on BOTH the web-http and desktop-IPC transports.
    */
-  async putAsset(bytes: Uint8Array, mime: string, pageId: string): Promise<{id: string}> {
-    const res = await this.authFetch(`${this.baseUrl}${API.assets}?pageId=${encodeURIComponent(pageId)}`, {
+  async putAsset(bytes: Uint8Array, mime: string, pageId: string, opts?: PutAssetOptions): Promise<StoredAsset> {
+    const hold = !(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && opts?.hold ? '&hold=1' : '';
+    if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && hold) {
+      const {holdsFiles} = await this.request<Partial<AgentEditsPolicySettings>>('GET', API.pageAgentEdits(pageId)).catch((error: Error) => {
+        if (/\(404\b/.test(error.message)) return {holdsFiles: undefined}; // Older still.
+        throw error;
+      });
+      if (!holdsFiles) throw new AssetUploadError('read-only', 'This version of the OpenBook server applies uploads immediately and can\'t keep them for review, so this page needs direct agent-edit access.');
+    }
+    const res = await this.authFetch(`${this.baseUrl}${API.assets}?pageId=${encodeURIComponent(pageId)}${hold}`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({data: bytesToBase64(bytes), mime}),
       cache: 'no-store',
     });
     await throwIfNotOk(res);
-    return (await res.json()) as {id: string};
+    return (await res.json()) as StoredAsset;
   }
 
   /**
@@ -1685,14 +1749,30 @@ export class HttpDataClient implements DataClient {
     return this.request<StoredDatabase>('POST', API.databases, input);
   }
 
-  async getDatabase(id: string): Promise<StoredDatabase | null> {
+  getDatabase(id: string): Promise<StoredDatabase | null> {
+    const as = this.getIdentity?.()?.jws;
+    const database = this.readDatabase(id);
+    // It is about its page, which isn't known before, and about whoever asked.
+    const said = database.then((found) => { if (found && this.getIdentity?.()?.jws === as) this.brings(found.pageId, Promise.resolve(found.access)); }, () => undefined)
+      .finally(() => this.databasesComing.delete(said));
+    this.databasesComing.add(said);
+    return database;
+  }
+
+  private async readDatabase(id: string): Promise<StoredDatabase | null> {
     const res = await this.authFetch(`${this.baseUrl}${API.database(id)}`, {cache: 'no-store'});
     if (res.status === 404) return null;
     await throwIfNotOk(res);
     return (await res.json()) as StoredDatabase;
   }
 
-  async getPageDatabase(pageId: string): Promise<StoredDatabase | null> {
+  getPageDatabase(pageId: string): Promise<StoredDatabase | null> {
+    const database = this.readPageDatabase(pageId);
+    this.brings(pageId, database.then((found) => found?.access));
+    return database;
+  }
+
+  private async readPageDatabase(pageId: string): Promise<StoredDatabase | null> {
     const res = await this.authFetch(`${this.baseUrl}${API.pageDatabase(pageId)}`, {cache: 'no-store'});
     if (res.status === 404) return null;
     await throwIfNotOk(res);
@@ -2143,6 +2223,41 @@ export class HttpDataClient implements DataClient {
     if (res.status === 404) return false;
     await throwIfNotOk(res);
     return true;
+  }
+
+  /** `said`: what the answer that opens this page says about access. Undefined if it doesn't. */
+  private brings(pageId: string, said: Promise<MyPageAccess | null | undefined>): void {
+    const known = this.brought.get(pageId);
+    const as = this.getIdentity?.()?.jws;
+    // One that doesn't say it, like a page without a database, doesn't hide one that does.
+    const access = said.catch(() => undefined).then((mine) => mine === undefined && known?.as === as ? known?.access : mine);
+    const entry = {as, access};
+    this.brought.set(pageId, entry);
+    void access.then(() => setTimeout(() => { if (this.brought.get(pageId) === entry) this.brought.delete(pageId); }, BROUGHT_FOR_MS));
+  }
+
+  async getMyPageAccess(pageId: string, {again = false}: {again?: boolean} = {}): Promise<MyPageAccess | null> {
+    if (!again) {
+      const as = this.getIdentity?.()?.jws;
+      if (!this.brought.has(pageId)) await Promise.all(this.databasesComing);
+      const brought = this.brought.get(pageId);
+      const access = brought?.as === as ? await brought?.access : undefined;
+      if (access !== undefined) return access;
+    }
+    if (this.pagesSayAccess) {
+      const res = await this.authFetch(`${this.baseUrl}${API.pageAccess(pageId)}`, {cache: 'no-store'});
+      if (res.ok) {
+        const answer = await res.json().catch(() => null) as MyPageAccess | null;
+        if (typeof answer?.edit === 'boolean') return answer;
+      } else if (res.status !== 404) await throwIfNotOk(res);
+    }
+    // An older server doesn't have this route. It shows who a page is shared with only to
+    // those who can change the page, by the same decision.
+    const probe = await this.authFetch(`${this.baseUrl}${API.pageAcl(pageId)}`, {cache: 'no-store'});
+    if (probe.status === 404) return null;
+    if (probe.status === 403 && !isNetworkViewOnly(this)) return {edit: false};
+    await throwIfNotOk(probe);
+    return {edit: true};
   }
 
   /** A page's stored audience scope and independent discovery posture. */

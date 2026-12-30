@@ -3,7 +3,7 @@ import {rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {takeSnapshot as chromaticTakeSnapshot, test as chromaticTest} from '@chromatic-com/playwright';
 import {expect, request as playwrightRequest, test as playwrightTest} from '@playwright/test';
-import type {APIRequestContext, Locator, Page} from '@playwright/test';
+import type {APIRequestContext, Locator, Page, Route} from '@playwright/test';
 
 /**
  * Decouple Chromatic visual archiving from functional e2e (OB-222).
@@ -39,6 +39,31 @@ export async function openInfoTip(page: Page, trigger: Locator, text: string | R
   await expect(page.getByRole('tooltip')).toHaveCount(0);
   await trigger.hover();
   await expect(page.getByRole('tooltip').filter({hasText: text})).toBeVisible();
+}
+
+/**
+ * Show the library and its pages to this page as to somebody who may only read them. The server
+ * isn't changed: only what it answers here is, in every place where it says what they may do. An
+ * `older` one says it about the library alone, and refuses them the list of who a page is shared
+ * with. Ends with what it returns.
+ */
+export async function showReadOnly(page: Page, {older = false}: {older?: boolean} = {}): Promise<() => Promise<void>> {
+  const reads = (url: URL): boolean => /^\/api\/(instance|pages\/[0-9a-f-]{36}(\/(access|acl|database))?|databases\/[0-9a-f-]{36})$/.test(url.pathname);
+  const answer = async (route: Route): Promise<void> => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const {pathname} = new URL(route.request().url());
+    if (pathname.endsWith('/acl')) return route.fulfill({status: 403, json: {error: 'you do not have write access to this page'}});
+    if (pathname.endsWith('/access')) return older ? route.fulfill({status: 404, json: {error: 'not found'}}) : route.fulfill({json: {edit: false}});
+    const real = await route.fetch().catch(() => null);
+    if (!real) return route.abort().catch(() => undefined); // the test has ended, or the server has
+    if (!real.ok()) return route.fulfill({response: real});
+    const said = (await real.json()) as Record<string, unknown>;
+    delete said.access;
+    if (pathname.endsWith('/instance')) return route.fulfill({json: {...said, guestAccess: 'read'}});
+    return route.fulfill({json: older ? said : {...said, access: {edit: false}}});
+  };
+  await page.route(reads, answer);
+  return () => page.unroute(reads, answer);
 }
 
 /**

@@ -64,13 +64,7 @@ for (const who of ['owner', 'writer', 'write-pat', 'stranger']) {
       const policyPat = who === 'write-pat' && (/\/(acl|visibility|agent-edits)$/.test(template!) || template === '/api/databases');
       if (who === 'stranger') {
         const missing = await app.request(path.replace(id, randomUUID()), {...request, body: JSON.stringify({...body, id: randomUUID(), pageId: randomUUID()})});
-        if (/^\/api\/(comments|suggestions)/.test(template!)) {
-          // Pre-existing A7-DB-ORACLE review-item envelopes are a separate fix card.
-          expect(response.status, route).toBe(missing.status);
-          expect(await response.json()).toEqual({error: 'page not found'});
-        } else {
-          expect([response.status, await response.text()], route).toEqual([missing.status, await missing.text()]);
-        }
+        expect([response.status, await response.text()], route).toEqual([missing.status, await missing.text()]);
       } else {
         expect(response.status, `${who} ${route}: ${await response.text()}`).toBe(policyPat ? 403 : expected);
       }

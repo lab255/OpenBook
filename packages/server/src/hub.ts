@@ -27,7 +27,10 @@ export type LiveEvent =
   // by the server from the verified principal before it reaches here, so the body
   // can't spoof who-you-are. `clientId` lets the author drop its own echo. Never
   // persisted, never read by the durable store (see publishPageAwareness).
-  | {type: 'awareness'; pageId: string; update: string; clientId: number};
+  | {type: 'awareness'; pageId: string; update: string; clientId: number}
+  // What somebody may do could have changed. It carries nothing, so whoever has a page open
+  // asks for their own access again.
+  | {type: 'access'};
 
 /**
  * A per-subscriber access gate (OB-190, contract §1.4 / S4). Given an outbound
@@ -175,6 +178,11 @@ export class PageHub {
    */
   publishPageAwareness(pageId: string, update: string, clientId: number): void {
     this.liveListeners.forEach((sub) => PageHub.deliver<LiveEvent>(sub, {type: 'awareness', pageId, update, clientId}));
+  }
+
+  /** Tell the open apps to ask again what their person may do. */
+  publishAccess(): void {
+    this.liveListeners.forEach((sub) => PageHub.deliver<LiveEvent>(sub, {type: 'access'}));
   }
 
   /** Whether anyone is watching a database's rows (per-db channel or firehose). */

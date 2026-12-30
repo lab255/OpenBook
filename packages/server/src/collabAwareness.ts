@@ -1,7 +1,8 @@
 import * as Y from 'yjs';
 import {Awareness, applyAwarenessUpdate, encodeAwarenessUpdate} from 'y-protocols/awareness';
-import type {Principal} from '@book.dev/sdk';
-import {colorForIdentity, principalId} from '@book.dev/sdk';
+import type {Principal, VisitorMark} from '@book.dev/sdk';
+import {colorForIdentity, isBlank, plainName, principalId} from '@book.dev/sdk';
+import {namedAs} from './authorship';
 
 /**
  * Ephemeral awareness/presence relay (Collab T4) — the server side of live
@@ -33,8 +34,9 @@ import {colorForIdentity, principalId} from '@book.dev/sdk';
  */
 
 /** The awareness `user` facet the server controls (identity, not selection). */
-export interface AwarenessUser {
-  /** Display name from the verified principal (falls back to a generic label). */
+export interface AwarenessUser extends VisitorMark {
+  /** Display name from the verified principal (falls back to a generic label), with the mark of
+   *  somebody who isn't signed in. */
   name: string;
   /** Stable presence colour derived from the principal's subject. */
   color: string;
@@ -44,14 +46,21 @@ export interface AwarenessUser {
 
 /** The identity facet to stamp for a principal (display name + stable colour). */
 export function awarenessUser(principal: Principal): AwarenessUser {
-  const name = principal.name.trim() || (principal.kind === 'guest' ? 'Guest' : 'Member');
-  return {name, color: colorForIdentity(principalId(principal)), id: principalId(principal)};
+  const {authorName, visitor} = namedAs(principal.name, principal.verifiedVia, principal.subject);
+  const name = visitor !== undefined ? authorName : isBlank(authorName) ? 'Member' : plainName(authorName);
+  return {name, ...(visitor === undefined ? {} : {visitor}), color: colorForIdentity(principalId(principal)), id: principalId(principal)};
 }
+
+/** What a client says of itself: where it is, and nothing about who it is. Its apps show what
+ *  others get here, so anything else is left out. */
+const ITS_OWN = ['selection', 'canvas'] as const;
+/** Which client saves for everybody is worked out from these, so only a writer has them. */
+const A_WRITERS = ['canWrite', 'saved'] as const;
 
 /**
  * Re-encode an awareness update down to ONLY the single declared client, with its
- * `user` identity forced to `user` (the verified principal's) and everything else
- * (its `selection`/cursor) preserved. Decodes through a throwaway {@link Awareness}
+ * `user` identity forced to `user` (the verified principal's), its place on the page
+ * preserved, and everything else left out. Decodes through a throwaway {@link Awareness}
  * so any *other* client-states a hostile body packed in are simply never re-emitted
  * (no phantom cursors), and the identity can't be spoofed. A `null` state (the
  * client going offline) re-encodes as a departure so it still propagates.
@@ -65,6 +74,7 @@ export function stampAwarenessIdentity(
   update: Uint8Array,
   user: AwarenessUser,
   declaredClientId: number,
+  mayWrite: boolean,
 ): {stamped: Uint8Array; present: boolean} {
   const doc = new Y.Doc();
   const aw = new Awareness(doc);
@@ -77,7 +87,10 @@ export function stampAwarenessIdentity(
     const state = aw.states.get(declaredClientId);
     const present = state != null && typeof state === 'object';
     // Force identity on a present state; a departure (state gone) re-encodes as null.
-    if (present) aw.states.set(declaredClientId, {...(state as Record<string, unknown>), user});
+    if (present) {
+      const kept = [...ITS_OWN, ...(mayWrite ? A_WRITERS : [])].filter((field) => Object.hasOwn(state, field)).map((field) => [field, (state as Record<string, unknown>)[field]]);
+      aw.states.set(declaredClientId, {...Object.fromEntries(kept), user});
+    }
     // Encode ONLY the declared client — any other states in the body are dropped here.
     return {stamped: encodeAwarenessUpdate(aw, [declaredClientId]), present};
   } catch {

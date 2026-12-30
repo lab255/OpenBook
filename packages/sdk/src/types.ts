@@ -8,6 +8,8 @@
  * ({@link PageSnapshot}). The storage layer treats `data` as opaque JSON; its
  * internal shape is owned by the document editor.
  */
+import type {MyPageAccess} from './access.js';
+import type {VisitorMark} from './provenance.js';
 
 /**
  * The serialized form of a reactive document. Three sibling keys:
@@ -384,6 +386,8 @@ export interface StoredPage {
   position?: number;
   /** Only in the answer to creating a row: it was kept restricted (`RowInput.restrictIfPublic`). */
   restricted?: boolean;
+  /** Only in the answer to opening the page: what whoever opened it may do with it. */
+  access?: MyPageAccess;
   createdAt: string;
   updatedAt: string;
 }
@@ -394,7 +398,7 @@ export interface StoredPage {
  * the captured state (the one who saved over it); all three are `null` for a
  * server-merged checkpoint, which has no single saving principal.
  */
-export interface PageVersionMeta {
+export interface PageVersionMeta extends VisitorMark {
   id: string;
   pageId: string;
   authorSubject: string | null;
@@ -514,6 +518,9 @@ export interface AgentEditsPolicySettings {
   rev?: EntityRev;
   agentEdits: AgentEditsPolicy;
   effective: AgentEditsMode;
+  /** An upload can ask that its file waits for review. Absent on an older server, which would
+   *  show it at once. */
+  holdsFiles?: true;
 }
 
 /** Revision-aware input for a page's agent-edits policy endpoint. */

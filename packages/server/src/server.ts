@@ -1,5 +1,6 @@
 import {serve, getRequestListener} from '@hono/node-server';
 import type {PGliteOptions} from '@electric-sql/pglite';
+import {FORM_UPLOAD_ORPHAN_TTL_MS} from '@book.dev/sdk';
 import {ABLE_OIDC_ISSUER, emailInvitationNotice} from './ableOidc';
 import {createApp, type AppWithCollab} from './app';
 import {type Db, createPgliteDb, PostgresDb} from './db';
@@ -298,6 +299,9 @@ const DEFAULT_EDIT_LOG_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const DEFAULT_IDEMPOTENCY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const DEFAULT_ASSET_GC_GRACE_MS = 24 * 60 * 60 * 1000; // 24 hours
+const ASSET_GC_RETRY_MS = 60 * 60 * 1000; // 1 hour
+/** When the library was last read for unused files, as `{at}`. */
+const ASSET_GC_SETTING_KEY = 'assetGc';
 
 /**
  * Best-effort disk lookup of the viewer runtime bundle for the book mirror's
@@ -480,6 +484,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       ? Number(envAssetGcGrace)
       : DEFAULT_ASSET_GC_GRACE_MS);
   let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
+  let assetGcRuns = false;
+  let assetGcRetryAt = 0;
   const runMaintenance = async (): Promise<void> => {
     try {
       await store.maintain(signal);
@@ -487,9 +493,28 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // period), alongside the WAL checkpoint + vacuum. Safe against the
       // stale-`asset_refs` hazard because eligibility is confirmed by scanning page
       // documents (live AND trashed, so a restore within trash retention can't
-      // surface a broken image), not the ref table — see PageStore.gcUnreferencedAssets.
-      if (signal.aborted) return;
-      const gc = await store.gcUnreferencedAssets({graceMs: assetGcGraceMs});
+      // surface a broken image) and their old versions, not the ref table — see PageStore.gcUnreferencedAssets.
+      // It reads the whole library, versions too, so after that it waits a day, also when the
+      // server starts again meanwhile. After an error it waits an hour.
+      if (signal.aborted || assetGcRuns || Date.now() < assetGcRetryAt) return;
+      assetGcRuns = true;
+      let gc: Awaited<ReturnType<typeof store.gcUnreferencedAssets>>;
+      try {
+        const read = await store.getSetting<{at?: number}>(ASSET_GC_SETTING_KEY);
+        const since = Date.now() - (read?.at ?? 0);
+        // A time to come is from a clock that was wrong.
+        if (since >= 0 && since < Math.min(assetGcGraceMs, DEFAULT_ASSET_GC_GRACE_MS)) return;
+        // A form that was never sent would keep its files. Only the clean-up itself, which reads
+        // the library, decides about those.
+        await store.dropExpiredFormUploads(FORM_UPLOAD_ORPHAN_TTL_MS);
+        gc = await store.gcUnreferencedAssets({graceMs: assetGcGraceMs, signal});
+        if (gc.checked > 0 && !signal.aborted) await store.setSetting(ASSET_GC_SETTING_KEY, {at: Date.now()});
+      } catch (err) {
+        assetGcRetryAt = Date.now() + ASSET_GC_RETRY_MS;
+        throw err;
+      } finally {
+        assetGcRuns = false;
+      }
       if (gc.reaped > 0) {
         console.log(`OpenBook asset GC: reaped ${gc.reaped} unreferenced asset(s), ${gc.bytes} byte(s) reclaimed`);
       }

@@ -11,6 +11,7 @@ export const ja: PartialMessages = {
     provenance: {
       edited: '編集済み',
       editedBy: '{name} が編集',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {editedByVisitor: '訪問者が編集'}),
       justNow: 'たった今',
       someone: '誰か',
       unverified: '未検証のユーザー',
@@ -239,6 +240,18 @@ export const ja: PartialMessages = {
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
     review: {
+      visitor: '訪問者',
+      visitorMark: '訪問者',
+      visitorNamed: '{name}（訪問者）',
+      notMember: 'メンバー外',
+      askedBy: 'アシスタント（{name} の依頼）',
+      askedByVisitor: 'アシスタント（訪問者の依頼）',
+      askedByOwner: 'アシスタント（所有者の依頼）',
+      unnamed: '名前なし',
+      agent: 'AIエージェント',
+      hidden: 'コメントと提案は、このライブラリのメンバーと、このページを共有されている人にのみ表示されます。',
+      hiddenBefore: '送信した内容は、このライブラリのメンバーと、このページを共有されている人だけが見られます。送信後、ここには表示されません。',
+      sent: 'このページのコメントを見られる人に送信しました。',
       noPage: 'ページ未選択',
       open: 'ページを開いて提案とコメントを確認してください。',
       empty: '提案やコメントはまだありません。',
@@ -450,6 +463,7 @@ export const ja: PartialMessages = {
       agentEditsDirect: '直接編集',
       agentEditsInheritingSuggest: 'ライブラリの設定に従い、エージェントは変更を提案します。',
       agentEditsInheritingDirect: 'ライブラリの設定に従い、エージェントは直接編集します。',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {agentEditsFollowingDatabase: 'データベースの設定に従い、エージェントは変更を提案します。'}),
       background: '背景',
       backgroundHint: 'ページの背景に色を付けます。',
       fontBody: '本文のフォント',
@@ -1801,6 +1815,8 @@ export const ja: PartialMessages = {
     outText: 'ページを開くには、もう一度サインインしてください。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    refused: '未保存: このページは閲覧のみです。残すには、テキストをコピーするか、コピーをエクスポートしてください',
+    cell: '保存されていません。ここは閲覧のみです。',
     otherAccount: '未保存: この変更は別のアカウントのもので、そのアカウントでのみ保存できます',
     byAccount: '未保存: この変更は{name}のもので、そのアカウントでのみ保存できます',
     shortOther: '未保存: 別のアカウントの変更',

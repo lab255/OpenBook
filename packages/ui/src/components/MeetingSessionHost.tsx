@@ -3,7 +3,8 @@ import {useData} from '@/data';
 import {useHud, useNavigation} from '@/providers';
 import {STATUS_DOT_CLASS} from '@/lib/statusStyles';
 import {cn} from '@/lib/utils';
-import {useWriteAccess} from '@/lib/useCanWrite';
+import {usePageAccess} from '@/lib/useCanWrite';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {t} from '@/i18n';
 import {activeSessions, meetingSessions, getVersion, meetingTime, setMeetingSessionClient, subscribe, waitsForAuthor, type MeetingRecorder} from '@/blockeditor/meetingSessions';
 import {heldDoc} from '@/lib/openDocs';
@@ -16,7 +17,9 @@ import {Button} from './ui/button';
 export function MeetingSessionHost() {
   const client = useData();
   const own = isOwnLibrary(client, !!usePlatformCapabilities().serverControls);
-  const access = useWriteAccess();
+  const viewOnly = useNetworkViewOnly();
+  useSyncExternalStore(subscribe, getVersion, getVersion);
+  const pages = [...new Set(activeSessions().map((session) => session.pageId))];
   const {hud} = useHud();
   useEffect(() => {
     setMeetingSessionClient(client, own);
@@ -25,10 +28,19 @@ export function MeetingSessionHost() {
       setMeetingSessionClient(null);
     };
   }, [client, own]);
+  return <>
+    {pages.map((pageId) => <StopsWithoutAccess key={pageId} pageId={pageId} />)}
+    {!hud.present.open && <RecordingBubble canWrite={!viewOnly} />}
+  </>;
+}
+
+/** What is recorded for a page goes into it, also after leaving it: it ends when that can't be. */
+function StopsWithoutAccess({pageId}: {pageId: string}) {
+  const {access} = usePageAccess(pageId);
   useEffect(() => {
-    if (access === 'no') activeSessions().forEach((session) => session.setReadOnly(true));
-  }, [access]);
-  return hud.present.open ? null : <RecordingBubble canWrite={access !== 'no'} />;
+    if (access === 'no') activeSessions().forEach((session) => { if (session.pageId === pageId) session.setReadOnly(true); });
+  }, [access, pageId]);
+  return null;
 }
 
 export function RecordingBubble({canWrite, presenting = false}: {canWrite: boolean; presenting?: boolean}) {

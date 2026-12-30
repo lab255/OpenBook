@@ -27,15 +27,15 @@ export const SIDEBAR_HOVER =
  *
  * Routed through the `--color-sidebar-selection*` tokens (index.css), NOT
  * `*-primary` literals: on the tinted sidebar they resolve to the primary
- * wash/ink/rail exactly as designed, but on the opt-in accent sheet the primary
+ * wash/ink exactly as designed, but on the opt-in accent sheet the primary
  * IS the surface, so `text-primary` there collapses to 1.00–1.17:1 against it
  * (the OB-377 audit). The `.ob-accent-chrome` remap repoints the tokens to the
  * sheet's own poles — the strong veil wash and the flipped sheet foreground.
  */
 export const SIDEBAR_ACTIVE = 'bg-sidebar-selection-wash text-sidebar-selection';
 
-/** A selected page row: keep its stronger wash on hover and add a metric-free rail. */
-export const SIDEBAR_SELECTED_ROW = `${SIDEBAR_ACTIVE} hover:bg-sidebar-selection-wash-strong before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full before:bg-sidebar-selection`;
+/** A selected page row: its fill and ink alone mark it, and the fill deepens on hover. */
+export const SIDEBAR_SELECTED_ROW = `${SIDEBAR_ACTIVE} hover:bg-sidebar-selection-wash-strong`;
 
 /**
  * Press feedback for sidebar control buttons (settings, menu toggle). Deepens the

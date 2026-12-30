@@ -7,6 +7,8 @@ import {DataProvider} from '@/data';
 import {RowValueCell} from '../RowValueCell';
 import {UnsavedMark, useUnsavedCell} from '../unsavedCells';
 import {useDatabase} from '../useDatabase';
+import {ReadOnlyHere} from '@/lib/readOnlyHere';
+import {WhenEditable} from '@/components/WhenEditable';
 
 vi.mock('@/providers', async () => {
   const {t} = await import('@/i18n');
@@ -54,12 +56,11 @@ function Database() {
   );
 }
 
-async function open(answer = async () => {}): Promise<HttpDataClient> {
+async function open(answer: () => Promise<Response | void> = async () => {}): Promise<HttpDataClient> {
   const now = new Date(0).toISOString();
   const fetchImpl = async (input: string, init: RequestInit = {}) => {
     if ((init.method ?? 'GET') !== 'GET') {
-      await answer();
-      return Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403});
+      return await answer() ?? Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403});
     }
     if (input.endsWith('/rows')) return Response.json([{id: 'row', name: 'Title', properties: values, exports: {}, parentId: null, createdAt: now, updatedAt: now}]);
     return Response.json({id: 'db', pageId: 'p', name: 'Tasks', schema: {properties, views: []}, rev: 1, createdAt: now, updatedAt: now});
@@ -135,4 +136,42 @@ it.each<[string, (value: string) => void, () => unknown]>([
     expect(shown()).toBe(id === 'text' ? 'Two' : 'Newer title');
   }
   await waitFor(() => expect(JSON.parse(cell('library').textContent!)).toEqual(['Title', values]));
+});
+
+it('keeps what was put into a row that somebody may not change, and saves it when they may after all', async () => {
+  let allowed = false;
+  const put = vi.fn(async () => allowed ? Response.json({id: 'row'}) : Response.json({error: 'you do not have write access to this page'}, {status: 403}));
+  const client = await open(put);
+  typeAndLeave('text', 'Lost?');
+  await waitFor(() => expect(marked()).toEqual(['text']));
+  expect(isNetworkViewOnly(client)).toBe(false);
+  expect(field('text').value).toBe('Lost?');
+  expect(cell('text').querySelector('[data-unsaved]')!.getAttribute('title')).toBe('Not saved. You can only view this.');
+  // The other rows of this database can still be changed, so this one can be tried again.
+  expect(field('text').readOnly).toBe(false);
+  allowed = true;
+  typeAndLeave('text', 'Saved');
+  await waitFor(() => expect(marked()).toEqual([]));
+  expect(field('text').value).toBe('Saved');
+  expect(JSON.parse(cell('library').textContent!)[1].text).toBe('Saved');
+});
+
+it.each([
+  ['text', 'Two', () => { typeAndLeave('text', 'One'); typeAndLeave('text', 'Two'); }, () => field('text').value],
+  ['title', 'Newer title', () => { fireEvent.click(screen.getByText('rename')); fireEvent.click(screen.getByText('rename again')); }, () => cell('title').firstChild!.textContent],
+] as const)('keeps a %s that was refused when an older one is saved after it', async (id, expected, put, shown) => {
+  const answers: ((response: Response) => void)[] = [];
+  await open(() => new Promise((resolve) => answers.push(resolve)));
+  put();
+  await waitFor(() => expect(answers).toHaveLength(2));
+  await act(async () => answers[1](Response.json({error: 'you do not have write access to this page'}, {status: 403})));
+  await waitFor(() => expect(marked()).toEqual([id]));
+  await act(async () => answers[0](Response.json({id: 'row'})));
+  expect(marked()).toEqual([id]);
+  expect(shown()).toBe(expected);
+});
+
+it.each([['a page', true], ['nothing', false]])('leaves out what changes a page where %s can only be read', (_what, readOnly) => {
+  render(<ReadOnlyHere.Provider value={readOnly}><WhenEditable>New row</WhenEditable></ReadOnlyHere.Provider>);
+  expect(screen.queryByText('New row') === null).toBe(readOnly);
 });

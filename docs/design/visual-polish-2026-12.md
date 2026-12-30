@@ -47,9 +47,9 @@
 
 - Selected is the accent. Hover is neutral: 6% of the sheet's text colour. They used to be two strengths of the same blue, and in dark mode hover was the stronger one.
 - The selected fill is 18% accent plus 9% text colour in light, and 20% plus 6% in dark. The text colour is there for pale accents such as Butter and Mint, which disappear on a light sheet on their own.
-- The label is text colour with a quarter of the accent mixed in, so it stays readable. The 2px rail uses the same colour. Weight never changes.
-- On the full-accent sidebar the accent can't mark anything, so both states are veils. Selected is at least twice as strong as hover.
-- Home gets the same rail as a page row. Under forced colours the current row gets an outline.
+- The label is text colour with a quarter of the accent mixed in, so it stays readable. Weight never changes. There is no bar at the row's edge: the fill is enough (there used to be a 2px one).
+- On the full-accent sidebar the accent can't mark anything, so both states are veils. Selected is 40% in light and 14% in dark, well over twice as strong as hover. In light it was 28% until the bar went, which left Butter's row too faint (1.11, now 1.17).
+- Home is marked like a page row. Under forced colours the current row gets an outline.
 
 Measured with the default accent. "Before → after", as contrast ratios. The Mix values after the change are within 0.02, except in light, where they are 1.53, 1.12, 1.36 and 7.87.
 
@@ -57,7 +57,7 @@ Measured with the default accent. "Before → after", as contrast ratios. The Mi
 | --- | --- | --- | --- | --- |
 | Tinted, light | 1.21 → 1.50 | 1.14 → 1.11 | 1.06 → 1.35 | 3.46 → 6.24 |
 | Tinted, dark | 1.28 → 1.63 | 1.39 → 1.13 | 1.09 → 1.44 | 4.44 → 5.17 |
-| Full accent, light | 1.33 → 1.65 | 1.20 → 1.15 | 1.11 → 1.43 | 6.12 → 7.56 |
+| Full accent, light | 1.33 → 2.06 | 1.20 → 1.15 | 1.11 → 1.79 | 6.12 → 9.45 |
 | Full accent, dark | 1.45 → 1.49 | 1.24 → 1.15 | 1.17 → 1.30 | 6.29 → 6.09 |
 
 The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks every accent in every mode.

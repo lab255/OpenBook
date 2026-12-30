@@ -3,6 +3,8 @@ import {History} from 'lucide-react';
 import type {StoredEdit} from '@book.dev/sdk';
 import {useData} from '@/data/DataProvider';
 import {useTranslation} from '@/providers';
+import {VisitorMark} from '@/components/MarkedName';
+import {bareName, markedName, visitorName, type Someone} from '@/lib/authors';
 import {cn} from '@/lib/utils';
 
 /** Compact relative time, matching the home/trash style: "just now", Nm, Nh, Nd. */
@@ -67,24 +69,29 @@ export function LastEditedBy({
 
   if (unavailable || !edit) return null;
 
-  // A nameless guest edit on a local-first instance is almost always *you* —
-  // "Edited by a guest" reads like someone else touched your note. Show a
-  // neutral "Edited · 2h" instead of asserting an identity either way.
-  const anonymous = !edit.authorName?.trim() && edit.verifiedVia === 'guest';
-  const name = edit.authorName?.trim() || t('provenance.someone');
-  const label = anonymous ? t('provenance.edited') : t('provenance.editedBy', {name});
-  const verified = edit.verifiedVia === 'jws';
-  const full = `${label} · ${new Date(edit.createdAt).toLocaleString()}${verified ? '' : ` · ${t('provenance.unverified')}`}`;
+  const who: Someone = {name: edit.authorName ?? '', via: edit.verifiedVia, visitor: edit.visitor};
+  const visitor = visitorName(who);
+  const by = (name: typeof bareName): string =>
+    (visitor === '' ? t('provenance.editedByVisitor') : t('provenance.editedBy', {name: visitor || who.name.trim() ? name(t, who) : t('provenance.someone')}));
+  // The mark of a visitor says that already.
+  const verified = edit.verifiedVia === 'jws' || visitor !== undefined;
+  const full = `${by(markedName)} · ${new Date(edit.createdAt).toLocaleString()}${verified ? '' : ` · ${t('provenance.unverified')}`}`;
 
   return (
     <span
       data-page-header-item="last-edited"
-      className={cn('inline-flex min-w-0 shrink items-center gap-1 px-1 text-xs text-muted-foreground', className)}
+      className={cn('flex h-4 flex-wrap items-center gap-1 overflow-hidden px-1 text-xs text-muted-foreground', className)}
+      // The name gives way before the other controls do, but not the icon.
+      style={{flexShrink: 99, minWidth: 22}}
       title={full}
     >
-      <History className="h-3.5 w-3.5" aria-hidden />
-      <span className={cn('truncate whitespace-nowrap', labelClassName)}>
-        {label} · {ago(edit.createdAt, t('provenance.justNow'))}
+      <History className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      {/* Where the name would have no room beside the mark, all of it wraps out of sight and the
+          icon is left with the title. */}
+      <span className={cn('flex min-w-0 max-w-max grow gap-1 whitespace-nowrap', labelClassName)} style={{flexBasis: '11rem'}}>
+        <span className="truncate">{by(bareName)}</span>
+        <VisitorMark who={who} />
+        <span className="shrink-0">· {ago(edit.createdAt, t('provenance.justNow'))}</span>
       </span>
     </span>
   );

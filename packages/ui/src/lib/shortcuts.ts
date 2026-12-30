@@ -9,6 +9,8 @@
  * and {@link matchShortcut} tests a `KeyboardEvent` against it.
  */
 
+import {isComposing} from './composing';
+
 export interface ShortcutCombo {
   /** The `KeyboardEvent.key` to match (compared case-insensitively). */
   key: string;
@@ -81,6 +83,22 @@ export function ariaShortcut(combo: ShortcutCombo, mac: boolean = isMacPlatform)
   return [combo.mod && (mac ? 'Meta' : 'Control'), combo.alt && 'Alt', combo.shift && 'Shift', key].filter(Boolean).join('+');
 }
 
+/** The US key at a physical position, for the shortcuts that use one. */
+const US_KEYS: Record<string, string> = {BracketLeft: '[', BracketRight: ']', Backslash: '\\', Comma: ',', Period: '.'};
+
+/**
+ * The key a shortcut should compare, in lower case. The letter a layout types decides, wherever
+ * it sits: undo is the key that types Z on Dvorak or AZERTY. A layout without Latin letters can
+ * send its own, such as Ctrl+я in Russian on Windows, so there the position decides. Not with
+ * Option, which types letters like Ω on a Latin layout too.
+ */
+export function shortcutKey(e: KeyboardEvent): string {
+  const key = e.key.toLowerCase();
+  if (isComposing(e)) return '';
+  if (e.altKey || !/^[\p{L}\p{M}]/u.test(key) || /\p{Script=Latin}/u.test(key)) return key;
+  return /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase() ?? US_KEYS[e.code] ?? key;
+}
+
 /** True when `e` is exactly this combo (modifiers must match, not just be present). */
 export function matchShortcut(e: KeyboardEvent, combo: ShortcutCombo): boolean {
   // `mod` accepts either accelerator (⌘ on mac, Ctrl elsewhere) so matching never
@@ -89,7 +107,7 @@ export function matchShortcut(e: KeyboardEvent, combo: ShortcutCombo): boolean {
   if (!!combo.mod !== hasMod) return false;
   if (!!combo.shift !== e.shiftKey) return false;
   if (!!combo.alt !== e.altKey) return false;
-  return e.key.toLowerCase() === combo.key.toLowerCase();
+  return (__OB_SAFE_EXPORT_VIEWER__ ? e.key.toLowerCase() : shortcutKey(e)) === combo.key.toLowerCase();
 }
 
 /**

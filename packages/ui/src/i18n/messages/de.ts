@@ -11,6 +11,7 @@ export const de: PartialMessages = {
     provenance: {
       edited: 'Bearbeitet',
       editedBy: 'Bearbeitet von {name}',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {editedByVisitor: 'Bearbeitet von einem Besucher'}),
       justNow: 'gerade eben',
       someone: 'jemand',
       unverified: 'Identität nicht verifiziert',
@@ -239,6 +240,18 @@ export const de: PartialMessages = {
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
     review: {
+      visitor: 'Besucher',
+      visitorMark: 'Besucher',
+      visitorNamed: '{name} (Besucher)',
+      notMember: 'kein Mitglied',
+      askedBy: 'Assistent, beauftragt von {name}',
+      askedByVisitor: 'Assistent, beauftragt von einem Besucher',
+      askedByOwner: 'Assistent, beauftragt vom Eigentümer der Bibliothek',
+      unnamed: 'Jemand',
+      agent: 'KI-Agent',
+      hidden: 'Kommentare und Vorschläge sehen nur Mitglieder dieser Bibliothek und Personen, mit denen diese Seite geteilt ist.',
+      hiddenBefore: 'Nur Mitglieder dieser Bibliothek und Personen, mit denen diese Seite geteilt ist, sehen, was du sendest. Hier wird es danach nicht angezeigt.',
+      sent: 'An die Personen gesendet, die Kommentare auf dieser Seite sehen können.',
       noPage: 'Keine Seite ausgewählt',
       open: 'Öffne eine Seite, um Vorschläge und Kommentare zu prüfen.',
       empty: 'Noch keine Vorschläge oder Kommentare.',
@@ -451,6 +464,7 @@ export const de: PartialMessages = {
       agentEditsDirect: 'Seite direkt ändern',
       agentEditsInheritingSuggest: 'Bibliotheksstandard aktiv. Agenten schlagen Änderungen zur Prüfung vor.',
       agentEditsInheritingDirect: 'Bibliotheksstandard aktiv. Agenten ändern diese Seite direkt.',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {agentEditsFollowingDatabase: 'Einstellung der Datenbank aktiv. Agenten schlagen Änderungen zur Prüfung vor.'}),
       background: 'Hintergrund',
       backgroundHint: 'Den Seitenhintergrund tönen.',
       fontBody: 'Textschrift',
@@ -1802,6 +1816,8 @@ export const de: PartialMessages = {
     outText: 'Melde dich wieder an, um deine Seite zu öffnen.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    refused: 'Nicht gespeichert: Du kannst diese Seite nur ansehen. Kopiere deinen Text oder exportiere eine Kopie, um ihn zu behalten',
+    cell: 'Nicht gespeichert. Du kannst das nur ansehen.',
     otherAccount: 'Nicht gespeichert: Diese Änderungen stammen von einem anderen Konto und lassen sich nur damit speichern',
     byAccount: 'Nicht gespeichert: Diese Änderungen stammen von {name} und lassen sich nur mit diesem Konto speichern',
     shortOther: 'Nicht gespeichert: Änderungen von einem anderen Konto',

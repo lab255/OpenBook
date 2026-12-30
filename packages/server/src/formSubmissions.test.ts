@@ -663,6 +663,18 @@ describe('FORM-6 staged uploads and abuse controls', () => {
     expect((await store.listRows(seeded.databaseId))[0].id).toBe(consumedBy);
   });
 
+  it('takes an upload and an answer also when the clean-up of others fails', async () => {
+    const seeded = await seedForm({fields: [filesField], databaseSchema: filesDatabase});
+    const busy = vi.spyOn(store, 'gcExpiredFormUploads').mockRejectedValue(new Error('deadlock'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const staged = await upload(app(), seeded.pageId, seeded.formId, seeded.submissionKey, filesField.id, new Uint8Array([1, 2]));
+    expect(staged.status).toBe(201);
+    const {token} = (await staged.json()) as {token: string};
+    expect((await submit(app(), seeded.pageId, seeded.formId, submissionBody(seeded.submissionKey, `busy-${seq}`, {documents: [token]}))).status).toBe(201);
+    expect(busy).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls.map(([message]) => message)).toEqual(Array(2).fill('OpenBook form clean-up failed:'));
+  });
+
   it('gives a claimed stage a second TTL grace window before orphan GC', async () => {
     const seeded = await seedForm({fields: [filesField], databaseSchema: filesDatabase});
     const stagedResponse = await upload(

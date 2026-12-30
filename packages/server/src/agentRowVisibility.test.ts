@@ -89,17 +89,17 @@ describe('a row that an agent adds to a database', () => {
     const suggestion = await agent.createSuggestion({pageId: made.id, kind: 'replace-text', authorKind: 'human', authorName: 'Eva', target: {blockId: 'b'}, before: 'teh plan', after: 'the plan', payload: {applyKind: 'show_row', summary: 'Fix a typo'}});
     expect(suggestion).toMatchObject({kind: 'page-op', authorKind: 'ai', authorName: 'test (agent)', target: {}, before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row'});
     expect(suggestion.payload).toEqual({applyKind: 'show_row'});
-    expect((await owner.listSuggestions(made.id))[0]).toEqual(suggestion);
+    expect((await owner.listSuggestions(made.id))[0]).toEqual({...suggestion, authorMember: true});
   });
 
-  it('goes by the name of its token, whatever it proposes and says', async () => {
+  it('goes by the name of its token, and a person by that of their account, whatever they propose and say', async () => {
     const page = await owner.savePage({name: 'Notes', data: emptyPageSnapshot()});
     const typed = {pageId: page.id, kind: 'insert', authorKind: 'human', authorName: 'Eva', target: {}, before: '', after: '', payload: {applyKind: 'append_blocks', blocks: []}} as const;
     expect(await agent.createSuggestion({...typed})).toMatchObject({authorKind: 'ai', authorName: 'test (agent)'});
-    expect(await owner.createSuggestion({...typed})).toMatchObject({authorKind: 'human', authorName: 'Eva'});
+    expect(await owner.createSuggestion({...typed, authorKind: 'ai'})).toMatchObject({authorKind: 'human', authorName: 'Owner'});
     const said = {pageId: page.id, authorName: 'Eva', body: [{t: 'Fine'}]};
-    expect(await agent.createComment({...said})).toMatchObject({authorName: 'test (agent)'});
-    expect(await owner.createComment({...said})).toMatchObject({authorName: 'Eva'});
+    expect(await agent.createComment({...said})).toMatchObject({authorKind: 'ai', authorName: 'test (agent)'});
+    expect(await owner.createComment({...said})).toMatchObject({authorKind: 'human', authorName: 'Owner'});
   });
 
   it('is not proposed at all when the payload is something other than an object', async () => {

@@ -40,13 +40,6 @@ async function sidebarMetrics(row: Locator) {
   };
 }
 
-async function sidebarSelectionRail(row: Locator) {
-  return row.evaluate((element) => {
-    const style = getComputedStyle(element, '::before');
-    return {background: style.backgroundColor, width: style.width};
-  });
-}
-
 async function settledSidebarBackground(row: Locator) {
   let background = '';
   await expect
@@ -70,13 +63,12 @@ async function settledSidebarBackground(row: Locator) {
 }
 
 // The tinted selection treatment (APPFIT-3.9) is painted through the
-// `--color-sidebar-selection*` tokens, which resolve to the primary wash / ink /
-// rail on the default sidebar and to the sheet's veil + flipped foreground on
+// `--color-sidebar-selection*` tokens, which resolve to the primary wash / ink
+// on the default sidebar and to the sheet's veil + flipped foreground on
 // the opt-in accent sheet (where primary ink is invisible — see
 // sidebar-accent-contrast.spec).
 async function expectPersistentSidebarSelection(row: Locator) {
   await expect(row).toHaveClass(/\bbg-sidebar-selection-wash(?!-)/);
-  await expect(row).toHaveClass(/\bbefore:bg-sidebar-selection\b/);
   // Clicking selects and hovers the row; explicitly leave it before taking
   // the resting baseline, including after changing the color mode.
   await row.page().mouse.move(0, 0);
@@ -98,9 +90,8 @@ async function expectPersistentSidebarSelection(row: Locator) {
   });
   expect(restingBackground).toBe(expectedBackground.resting);
 
-  const rail = await sidebarSelectionRail(row);
-  expect(rail.width).toBe('2px');
-  expect(rail.background).not.toBe(restingBackground);
+  // Colour alone marks the row: no bar at its edge.
+  expect(await row.evaluate((element) => getComputedStyle(element, '::before').content)).toBe('none');
 
   await row.hover();
   // The selected row deliberately deepens its wash on hover. Comparing that
@@ -131,9 +122,7 @@ test('selecting a truncated sidebar row preserves row and text metrics', {tag: [
   const first = page.getByRole('treeitem').filter({hasText: firstName});
   const second = page.getByRole('treeitem').filter({hasText: secondName});
   await expect(first).toHaveClass(/\bbg-sidebar-selection-wash(?!-)/);
-  await expect(first).toHaveClass(/\bbefore:bg-sidebar-selection\b/);
   await expect(second).not.toHaveClass(/\bbg-sidebar-selection-wash(?!-)/);
-  await expect(second).not.toHaveClass(/\bbefore:bg-sidebar-selection\b/);
 
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const before = await Promise.all([sidebarMetrics(first), sidebarMetrics(second)]);
@@ -142,9 +131,7 @@ test('selecting a truncated sidebar row preserves row and text metrics', {tag: [
 
   await second.click();
   await expect(second).toHaveClass(/\bbg-sidebar-selection-wash(?!-)/);
-  await expect(second).toHaveClass(/\bbefore:bg-sidebar-selection\b/);
   await expect(first).not.toHaveClass(/\bbg-sidebar-selection-wash(?!-)/);
-  await expect(first).not.toHaveClass(/\bbefore:bg-sidebar-selection\b/);
 
   expect(await Promise.all([sidebarMetrics(first), sidebarMetrics(second)])).toEqual(before);
 

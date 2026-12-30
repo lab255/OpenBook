@@ -48,8 +48,8 @@ function expectPersistentSelection(row: HTMLElement): void {
   expect(classes).toContain('bg-sidebar-selection-wash');
   expect(classes).toContain('text-sidebar-selection');
   expect(classes).toContain('hover:bg-sidebar-selection-wash-strong');
-  expect(classes).toContain('before:w-0.5');
-  expect(classes).toContain('before:bg-sidebar-selection');
+  // Colour alone marks the row: no bar at its edge.
+  expect(row.className).not.toMatch(/before:|border-l|shadow-\[inset/);
   expect(classes).not.toContain('font-medium');
 }
 
@@ -90,7 +90,7 @@ describe('selected sidebar page rows', () => {
     mocks.currentPageId = 'selected';
   });
 
-  it('keeps the Favorites row strong on hover and adds a metric-free rail', () => {
+  it('keeps the Favorites row strong on hover and adds no bar', () => {
     mocks.pages = [page('selected', 'Favorite page')];
     localStorage.setItem('openbook.favorites', JSON.stringify(['selected']));
     render(<FavoritesNav />);
@@ -98,7 +98,7 @@ describe('selected sidebar page rows', () => {
     expectPersistentSelection(screen.getByText('Favorite page').parentElement!);
   });
 
-  it('keeps the flat section row strong on hover and adds a metric-free rail', () => {
+  it('keeps the flat section row strong on hover and adds no bar', () => {
     render(<SidebarPageRow page={page('selected', 'Suggested page')} />);
 
     expectPersistentSelection(screen.getByText('Suggested page').parentElement!);
@@ -134,7 +134,7 @@ describe('selected sidebar page rows', () => {
     measure.mockRestore();
   });
 
-  it('keeps the tree row strong on hover and adds a metric-free rail', () => {
+  it('keeps the tree row strong on hover and adds no bar', () => {
     render(<Tree data={[{id: 'selected', name: 'Tree page'}]} selectedItemId="selected" />);
 
     expectPersistentSelection(screen.getByRole('treeitem'));

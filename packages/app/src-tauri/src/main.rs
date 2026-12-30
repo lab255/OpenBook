@@ -23,6 +23,8 @@
 //! input under the hardened runtime. Keep Wry's delegate (including its other
 //! callbacks); replacing it would duplicate upstream behavior. See README.md.
 
+#[cfg(target_os = "macos")]
+mod edit_menu;
 mod ipc;
 mod quit;
 mod sidecar_env;
@@ -1232,6 +1234,10 @@ fn main() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             terminate::install(app.handle());
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                edit_menu::install(&window);
+            }
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;

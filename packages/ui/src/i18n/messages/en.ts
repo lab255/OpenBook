@@ -60,6 +60,18 @@ export const en = {
     },
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {review: {
+    visitor: string;
+    visitorMark: string;
+    visitorNamed: string;
+    notMember: string;
+    askedBy: string;
+    askedByVisitor: string;
+    askedByOwner: string;
+    unnamed: string;
+    agent: string;
+    hidden: string;
+    hiddenBefore: string;
+    sent: string;
     noPage: string;
     open: string;
     empty: string;
@@ -131,6 +143,18 @@ export const en = {
     changedSince: string;
   }} : {
     review: {
+      visitor: 'Visitor',
+      visitorMark: 'visitor',
+      visitorNamed: '{name} (visitor)',
+      notMember: 'not a member',
+      askedBy: 'Assistant, asked by {name}',
+      askedByVisitor: 'Assistant, asked by a visitor',
+      askedByOwner: 'Assistant, asked by the owner',
+      unnamed: 'Someone',
+      agent: 'AI agent',
+      hidden: 'Comments and suggestions are shown only to members of this library and people this page is shared with.',
+      hiddenBefore: 'Only members of this library and people this page is shared with will see what you send. It won’t show here afterwards.',
+      sent: 'Sent to the people who can see comments on this page.',
       noPage: 'No page selected',
       open: 'Open a page to review its suggestions and comments.',
       empty: 'No suggestions or comments yet.',
@@ -403,6 +427,7 @@ export const en = {
     agentEditsDirect: 'Edit page directly',
     agentEditsInheritingSuggest: 'Following the library default — agents suggest edits for review.',
     agentEditsInheritingDirect: 'Following the library default — agents edit this page directly.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {agentEditsFollowingDatabase: string} : {agentEditsFollowingDatabase: 'Following its database — agents suggest edits for review.'}),
     background: 'Background',
     backgroundHint: 'Tint the page canvas.',
     fontBody: 'Body font',
@@ -1530,7 +1555,9 @@ export const en = {
     outTitle: 'You’re signed out',
     outText: 'Sign in again to open your page.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+    refused: 'Not saved: you can only view this page. Copy your text, or export a copy to keep it',
+    cell: 'Not saved. You can only view this.',
     otherAccount: 'Not saved: these changes are from another account and can only be saved with that one',
     byAccount: 'Not saved: these changes are from {name} and can only be saved with that account',
     shortOther: 'Not saved: changes from another account',
@@ -3415,6 +3442,7 @@ export const en = {
   provenance: {
     edited: 'Edited',
     editedBy: 'Edited by {name}',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {editedByVisitor: string} : {editedByVisitor: 'Edited by a visitor'}),
     justNow: 'just now',
     someone: 'someone',
     unverified: 'unverified identity',

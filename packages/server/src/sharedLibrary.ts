@@ -126,7 +126,7 @@ export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'h
   listComments: 'read', createComment: 'write', deleteComment: 'write',
   // Sharing and settings
   getInstanceInfo: 'read', setInstancePolicy: 'write', listPageEdits: 'read',
-  getPageVisibility: 'read', setPageVisibility: 'write',
+  getMyPageAccess: 'read', getPageVisibility: 'read', setPageVisibility: 'write',
   getPageAgentEdits: 'read', getEffectiveAgentEdits: 'read', setPageAgentEdits: 'write',
   listPageAcl: 'read', sharePage: 'write', unsharePage: 'write',
   getAccessSummary: 'read',

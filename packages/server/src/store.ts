@@ -21,6 +21,7 @@ import type {
   BackupPageAcl,
   BackupRestoreDiagnostic,
   BackupSkippedItem,
+  AuthoredIdentity,
   CommentInput,
   CommentRun,
   DatabaseFormSubmissionMarker,
@@ -61,20 +62,22 @@ import type {
   SuggestionUpdate,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {canonicalId, suggestedRow, suggestionFit} from '@book.dev/sdk';
+import {askerOf, assistantFor, emailKeyFor, emailKeyOf, isVisitor, namedAs, reviewAuthor, type Account, type Asker} from './authorship';
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
 import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
-import type {AgentTokenRow} from './agentTokens';
+import {isAgentApiEnabled, type AgentTokenRow} from './agentTokens';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
 import {ManagedPages} from './managedPages';
 import {verifyLedger, type LedgerVerifyReport} from './ledgerVerify';
+import {deleteUnusedAssets, type UnusedAssets} from './unusedAssets';
 
 /**
  * The `settings` key holding `{databaseId, hostPageId}` for the server-managed AI
@@ -606,6 +609,8 @@ const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string');
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
 const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
+/** How many databases in databases are followed to find who decides about a row. */
+const MAX_HOST_DEPTH = 32;
 interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
 
 /**
@@ -2865,6 +2870,7 @@ export class PageStore {
       author?.subject ?? null,
       author?.issuer ?? null,
       author?.name ?? null,
+      author?.verifiedVia ?? null,
     ];
     const boundaryRequested = healedBinary || erasedOnlyAdditions || retiredLineage
       || ((replacement || patchReplacement) && (captureMode === 'force' || captureMode === 'boundary' || input.replace === true));
@@ -2889,13 +2895,13 @@ export class PageStore {
     }
     const coalesceClause = captureMode==='force' ? '' : captureMode==='boundary'
       ? `AND (SELECT count(*) FROM page_versions v WHERE v.page_id=p.id AND v.capture_class IN (1,2)
-          AND v.created_at>now()-($7::int*interval '1 second')) < 2`
+          AND v.created_at>now()-($8::int*interval '1 second')) < 2`
       : `AND NOT EXISTS (SELECT 1 FROM page_versions v WHERE v.page_id=p.id
-          AND v.created_at>now()-($7::int*interval '1 second'))`;
+          AND v.created_at>now()-($8::int*interval '1 second'))`;
     if(captureMode!=='force')captureParams.push(PAGE_VERSION_COALESCE_SECONDS);
     await tx.query(`INSERT INTO page_versions
-      (id,page_id,data,author_subject,author_issuer,author_name,protected_until,created_at,capture_class)
-      SELECT $1,p.id,p.data,$4,$5,$6,
+      (id,page_id,data,author_subject,author_issuer,author_name,author_verified,protected_until,created_at,capture_class)
+      SELECT $1,p.id,p.data,$4,$5,$6,$7,
         ${keepsOlderText?'\'infinity\'':protectedBoundary?`now()+interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'`:'NULL'},
         ${protectedBoundary?'GREATEST(now(),(SELECT max(created_at)+interval \'1 microsecond\' FROM page_versions WHERE page_id=p.id))':'now()'},
         ${keepsOlderText && captureClass<3 ? 0 : captureClass}
@@ -3417,11 +3423,16 @@ export class PageStore {
           await tx.query('SELECT value FROM settings WHERE key = \'instance\' FOR SHARE');
           // Root siblings have no parent row to lock; see the token branch of movePage.
           if (serializeRootOrder) await tx.query('SELECT pg_advisory_xact_lock($1)', [AGENT_ROOT_ORDER_LOCK]);
-          const before = normalized(await select(tx));
+          // A database's page can decide for its rows, so it is held as well.
+          const selected = async () => {
+            const set = await select(tx);
+            return normalized({...set, pages: [...set.pages, ...(await this.agentEditChainTx(tx, set.policy)).map(({id}) => id)]});
+          };
+          const before = await selected();
           // Every PAT operation acquires categories and UUIDs in this order.
           await tx.query('SELECT id FROM databases WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.databases]);
           await tx.query('SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.pages]);
-          const after = normalized(await select(tx));
+          const after = await selected();
           if (JSON.stringify(before) !== JSON.stringify(after)) throw changed;
           return write(new PageStore(tx, this.sharedState, true, this.requireJsonRevision), after.policy);
         });
@@ -3443,6 +3454,37 @@ export class PageStore {
     return async (key) => typeof key === 'string' && UUID_SHAPE.test(key) && this.canReadPage(author, key, base);
   }
 
+  /**
+   * How agents may change each of these pages. A page's own setting decides. Without one, a row
+   * follows its database's page when that is set to Suggest, also through a database in a
+   * database. That only ever tightens: a database's page set to Direct says nothing about its
+   * rows, which then follow the library.
+   */
+  private async agentEditModes(tx: Db, ids: string[]): Promise<Map<string, AgentEditsMode>> {
+    const chain = await this.agentEditChainTx(tx, ids);
+    const {agentEdits} = await new PageStore(tx, this.sharedState, false, this.requireJsonRevision).getInstanceConfig();
+    const modes = new Map<string, AgentEditsMode>();
+    for (const {page, agent_edits: policy, depth, more} of chain) {
+      if (depth === 0) modes.set(page, resolveAgentEdits(policy, agentEdits));
+      // Anything but a plain Direct, or no end to the databases, is taken as Suggest.
+      else if (policy === 'inherit' ? more && depth >= MAX_HOST_DEPTH : policy !== 'direct') modes.set(page, 'suggest');
+    }
+    return modes;
+  }
+
+  /** The pages, and for those without a setting of their own the pages of their databases, up
+   *  to the first that has one. */
+  private agentEditChainTx(tx: Db, ids: string[]): Promise<Array<{page: string; id: string; agent_edits: AgentEditsPolicy; depth: number; more: boolean}>> {
+    return tx.query(
+      `WITH RECURSIVE hosts AS (
+         SELECT id AS page, id, agent_edits, database_id, 0 AS depth FROM pages WHERE id = ANY($1::uuid[])
+         UNION ALL
+         SELECT h.page, p.id, p.agent_edits, p.database_id, h.depth + 1 FROM hosts h
+           JOIN databases d ON d.id = h.database_id JOIN pages p ON p.id = d.page_id
+         WHERE h.agent_edits = 'inherit' AND h.depth < ${MAX_HOST_DEPTH}
+       ) SELECT page, id, agent_edits, depth, database_id IS NOT NULL AS more FROM hosts ORDER BY depth`, [ids]);
+  }
+
   private async requireAgentEditSet(tx: Db, ids: string[], includeHostedRows = false): Promise<void> {
     const rows = await tx.query<{id: string; agent_edits: AgentEditsPolicy}>(
       `WITH RECURSIVE affected AS (
@@ -3453,9 +3495,9 @@ export class PageStore {
          WHERE $2::boolean AND p.deleted_at IS NULL
        ) SELECT id, agent_edits FROM affected`, [ids, includeHostedRows],
     );
-    const config = await new PageStore(tx, this.sharedState, false, this.requireJsonRevision).getInstanceConfig();
+    const modes = await this.agentEditModes(tx, rows.map(({id}) => id));
     for (const row of rows) {
-      if (resolveAgentEdits(row.agent_edits, config.agentEdits) !== 'direct') {
+      if (modes.get(row.id) !== 'direct') {
         throw new HTTPException(403, {
           message: 'Direct edits are disabled for one or more affected pages; submit a suggestion instead',
         });
@@ -4429,7 +4471,8 @@ export class PageStore {
         `SELECT ${SUGGESTION_COLS} FROM suggestions WHERE page_id = $1 ORDER BY created_at DESC`,
         [pageId],
       );
-    const all = rows.map(suggestionFromRow);
+    const member = await this.membersAmong(pageId, rows.flatMap((row) => [accountOf(row), askerFrom(row)]));
+    const all = rows.map((row) => suggestionFromRow(row, member));
     const open = all.filter((s) => s.status === 'open');
     if (open.length === 0) return all;
     const places = async (sql: string, key: 'databaseId' | 'rowId'): Promise<Map<string, string | null>> => {
@@ -4447,19 +4490,21 @@ export class PageStore {
     return all.filter((s) => s.status !== 'open' || fits.has(s.id));
   }
 
-  /** Whether somebody may see a suggestion on a page they can read. One about a row is only
-   *  for those who find that row in the database. */
-  async canSeeSuggestion(principal: Principal, suggestion: Pick<StoredSuggestion, 'payload'>, base?: AccessBase): Promise<boolean> {
+  /** Whether somebody may see a suggestion on a page. One about a row is only for those who
+   *  find that row in the database. */
+  async canSeeSuggestion(principal: Principal, suggestion: Pick<StoredSuggestion, 'payload' | 'pageId'>, base?: AccessBase): Promise<boolean> {
+    const b = base ?? (await this.accessBase(principal));
+    if (!(await this.canSeeReview(principal, suggestion.pageId, b))) return false;
     const row = suggestedRow(suggestion.payload);
     if (row === null) return true;
-    const b = base ?? (await this.accessBase(principal));
     if (await this.canListUnlisted(principal, b)) return true;
     return row !== 'unknown' && this.canListPage(principal, row.id, b);
   }
 
-  /** {@link listSuggestions}, as somebody who can read the page sees them. */
+  /** {@link listSuggestions}, as this reader sees them. */
   async listSuggestionsFor(principal: Principal, pageId: string, status?: SuggestionStatus): Promise<StoredSuggestion[]> {
     const base = await this.accessBase(principal);
+    if (!(await this.canSeeReview(principal, pageId, base))) return [];
     const seen: StoredSuggestion[] = [];
     for (const suggestion of await this.listSuggestions(pageId, status)) {
       if (await this.canSeeSuggestion(principal, suggestion, base)) seen.push(suggestion);
@@ -4469,6 +4514,7 @@ export class PageStore {
 
   /** {@link listComments}, without those on a suggestion that the reader doesn't see. */
   async listCommentsFor(principal: Principal, pageId: string): Promise<StoredComment[]> {
+    if (!(await this.canSeeReview(principal, pageId))) return [];
     const comments = await this.listComments(pageId);
     if (!comments.some((comment) => comment.suggestionId)) return comments;
     const suggestions = new Set((await this.listSuggestionsFor(principal, pageId)).map(({id}) => id));
@@ -4502,7 +4548,8 @@ export class PageStore {
     if (fit === 'elsewhere') throw notOnThisPage();
   }
 
-  async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
+  /** `askedBy` is for the assistant, which is nobody itself: whoever asked it. */
+  async createSuggestion(input: SuggestionInput, author?: Principal, askedBy?: Principal): Promise<StoredSuggestion> {
     // Text would be read back as the object it spells, past every check made on it here.
     if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
       throw new HTTPException(400, {message: 'A suggestion\'s payload must be an object'});
@@ -4513,7 +4560,9 @@ export class PageStore {
       input = {...input, kind: 'page-op', target: {}, payload: {applyKind: 'show_row'},
         before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row'};
     }
-    if (author?.verifiedVia === 'pat') input = {...input, authorKind: 'ai', authorName: author.name ?? 'Agent token'};
+    const by = reviewAuthor(author, input);
+    const emailKey = author ? await emailKeyFor(author) : null;
+    const asker = askedBy ? askerOf(askedBy, await emailKeyFor(askedBy)) : null;
     // A row that its author can't read is, to them, not there.
     const row = author && suggestedRow(input.payload);
     if (row && row !== 'unknown' && !(await this.canReadPage(author, row.id))) throw notOnThisPage();
@@ -4525,14 +4574,14 @@ export class PageStore {
       const rows = await tx.query<SuggestionRow>(
         `INSERT INTO suggestions
            (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
-            author_subject, author_issuer, author_verified, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'open', $9::jsonb, $10, $11, $12, now())
+            author_subject, author_issuer, author_verified, author_email_key, asked_by, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'open', $9::jsonb, $10, $11, $12, $13, $14::jsonb, now())
          RETURNING ${SUGGESTION_COLS}`,
         [
           id,
           input.pageId,
-          input.authorKind,
-          input.authorName,
+          by.authorKind,
+          by.authorName,
           input.kind,
           JSON.stringify(input.target ?? {}),
           input.before ?? '',
@@ -4541,6 +4590,8 @@ export class PageStore {
           author?.subject ?? null,
           author?.issuer ?? null,
           author?.verifiedVia ?? null,
+          emailKey,
+          asker ? JSON.stringify(asker) : null,
         ],
       );
       return suggestionFromRow(rows[0]);
@@ -4596,19 +4647,21 @@ export class PageStore {
       `SELECT ${COMMENT_COLS} FROM comments WHERE page_id = $1 ORDER BY created_at ASC`,
       [pageId],
     );
-    return rows.map(commentFromRow);
+    const member = await this.membersAmong(pageId, rows.map(accountOf));
+    return rows.map((row) => commentFromRow(row, member));
   }
 
   async createComment(input: CommentInput, author?: Principal): Promise<StoredComment> {
-    if (author?.verifiedVia === 'pat') input = {...input, authorName: author.name ?? 'Agent token'};
+    const by = reviewAuthor(author, input);
+    const emailKey = author ? await emailKeyFor(author) : null;
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
       const rows = await tx.query<CommentRowRecord>(
         `INSERT INTO comments
            (id, page_id, suggestion_id, block_id, parent_id, author_name, body,
-            author_subject, author_issuer, author_verified)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
+            author_subject, author_issuer, author_verified, author_email_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
          RETURNING ${COMMENT_COLS}`,
         [
           id,
@@ -4616,11 +4669,12 @@ export class PageStore {
           input.suggestionId ?? null,
           input.blockId ?? null,
           input.parentId ?? null,
-          input.authorName,
+          by.authorName,
           JSON.stringify(input.body ?? []),
           author?.subject ?? null,
           author?.issuer ?? null,
           author?.verifiedVia ?? null,
+          emailKey,
         ],
       );
       return commentFromRow(rows[0]);
@@ -4734,12 +4788,13 @@ export class PageStore {
   }
 
   /** Read the edit log — a single page's history, or the whole instance's,
-   *  newest first. */
-  async listEdits(pageId?: string, limit = 100): Promise<StoredEdit[]> {
+   *  newest first. `withReview: false` leaves out that there are comments and suggestions. */
+  async listEdits(pageId?: string, limit = 100, withReview = true): Promise<StoredEdit[]> {
     const cap = Math.max(1, Math.min(1000, Math.trunc(limit)));
     const rows = pageId
       ? await this.db.query<EditRow>(
-        `SELECT ${EDIT_COLS} FROM edit_log WHERE page_id = $1 ORDER BY created_at DESC LIMIT $2`,
+        `SELECT ${EDIT_COLS} FROM edit_log WHERE page_id = $1
+           ${withReview ? '' : 'AND kind NOT LIKE \'comment.%\' AND kind NOT LIKE \'suggestion.%\''} ORDER BY created_at DESC LIMIT $2`,
         [pageId, cap],
       )
       : await this.db.query<EditRow>(
@@ -4775,7 +4830,7 @@ export class PageStore {
   async listPageVersions(pageId: string, limit = 100, editor = true): Promise<PageVersionMeta[]> {
     const cap = Math.max(1, Math.min(1000, Math.trunc(limit)));
     const rows = await this.db.query<PageVersionRow>(
-      `SELECT id, page_id, author_subject, author_issuer, author_name, created_at
+      `SELECT id, page_id, author_subject, author_issuer, author_name, author_verified, created_at
        FROM page_versions WHERE page_id = $1 ${editor ? '' : HIDE_KEPT} ORDER BY created_at DESC LIMIT $2`,
       [pageId, cap],
     );
@@ -4786,7 +4841,7 @@ export class PageStore {
    *  to), or `null` when it doesn't exist / isn't that page's. `editor` as in the list. */
   async getPageVersion(pageId: string, versionId: string, editor = true): Promise<StoredPageVersion | null> {
     const rows = await this.db.query<PageVersionRow>(
-      `SELECT id, page_id, data, author_subject, author_issuer, author_name, created_at
+      `SELECT id, page_id, data, author_subject, author_issuer, author_name, author_verified, created_at
        FROM page_versions WHERE id = $1 AND page_id = $2 ${editor ? '' : HIDE_KEPT}`,
       [versionId, pageId],
     );
@@ -5771,6 +5826,14 @@ export class PageStore {
     return rows.length > 0 ? (rows[0].agent_edits as AgentEditsPolicy) : null;
   }
 
+  /** How agents may change a page now, with the library's and its database's settings applied.
+   *  A page that isn't there yet follows the library. */
+  async effectiveAgentEdits(pageId: string): Promise<AgentEditsMode> {
+    // By the answer, not by `pageId`: the database takes an id in more than one spelling.
+    const [mode] = (await this.agentEditModes(this.db, [pageId])).values();
+    return mode ?? resolveAgentEdits('inherit', (await this.getInstanceConfig()).agentEdits);
+  }
+
   /** Set a page's agent-edits policy (AGED-1). Returns `false` when the page is
    *  missing. Like {@link setPageVisibility}, deliberately does NOT touch
    *  `updated_at`: the policy is an access attribute, not document content, so it
@@ -6049,9 +6112,10 @@ export class PageStore {
     visibility: PageVisibility;
     listed: boolean;
     databaseId: string | null;
+    trashed: boolean;
   } | null> {
-    const rows = await this.db.query<{visibility: string; listed: boolean; database_id: string | null}>(
-      'SELECT visibility, listed, database_id FROM pages WHERE id = $1',
+    const rows = await this.db.query<{visibility: string; listed: boolean; database_id: string | null; trashed: boolean}>(
+      'SELECT visibility, listed, database_id, deleted_at IS NOT NULL AS trashed FROM pages WHERE id = $1',
       [pageId],
     );
     if (rows.length === 0) return null;
@@ -6059,6 +6123,7 @@ export class PageStore {
       visibility: rows[0].visibility as PageVisibility,
       listed: rows[0].listed,
       databaseId: rows[0].database_id ?? null,
+      trashed: rows[0].trashed,
     };
   }
 
@@ -6097,13 +6162,20 @@ export class PageStore {
    * The full {@link authorize} decision for a principal on one page. `exists` is
    * false when the page row is gone (caller maps to 404 / hide-existence). Pass a
    * shared {@link AccessBase} to amortise the roster lookup across a batch.
+   *
+   * A page in the trash is no longer open to its public, only to those with access of their
+   * own ({@link hasOwnAccess}). `evenInTrash` decides as if it were not in the trash.
    */
   async decidePageAccess(
     principal: Principal,
     pageId: string,
     base?: AccessBase,
+    evenInTrash = false,
   ): Promise<{decision: Decision; exists: boolean; listed: boolean}> {
-    const row = await this.pageAccessRow(pageId);
+    const row = await this.pageAccessRow(pageId).catch((error: unknown) => {
+      if (isNoId(error)) return null;
+      throw error;
+    });
     if (!row) {
       return {decision: {canRead: false, canWrite: false, reason: 'no-page'}, exists: false, listed: false};
     }
@@ -6115,7 +6187,54 @@ export class PageStore {
       {visibility: row.visibility, acl},
       {config: b.config, role: b.role, effectiveVisibility, emailIsAuthoritative: b.emailIsAuthoritative},
     );
+    if (row.trashed && !evenInTrash && !hasOwnAccess(decision)) {
+      return {decision: {canRead: false, canWrite: false, reason: 'in-trash'}, exists: true, listed: row.listed};
+    }
     return {decision, exists: true, listed: row.listed};
+  }
+
+  /** Whether somebody sees the comments and suggestions on a page: see {@link hasOwnAccess}. */
+  async canSeeReview(principal: Principal, pageId: string, base?: AccessBase): Promise<boolean> {
+    const {decision, exists} = await this.decidePageAccess(principal, pageId, base);
+    return exists && decision.canRead && hasOwnAccess(decision);
+  }
+
+  /**
+   * Which of these accounts belong here now ({@link AuthoredIdentity.authorMember}): the owner,
+   * members, and those the page is shared with, by the same rule as {@link canSeeReview}. A page
+   * can be shared with an email address, which is compared by its key. For an entry from before
+   * there were keys, that leaves open whether it was one of those.
+   */
+  private async membersAmong(pageId: string, accounts: Array<Account | null>): Promise<(account: Account | null) => boolean | undefined> {
+    const signedIn = accounts.filter((one): one is Account => one?.via === 'jws' || one?.via === 'pat');
+    const config = await this.getInstanceConfig();
+    if (config.ownerSubject == null) return () => undefined;
+    const key = ({subject, emailKey}: Account): string => JSON.stringify([subject, emailKey ?? null]);
+    const known = new Map<string, boolean | undefined>();
+    if (signedIn.length > 0) {
+      // Also those invited by an address, whichever one they write with.
+      const members = new Set((await this.db.query<{subject: string}>(
+        'SELECT subject FROM members WHERE status = \'active\' AND subject = ANY($1)', [signedIn.map(({subject}) => subject)],
+      )).map(({subject}) => subject));
+      const shares = new Map<string, string>();
+      for (const {email, issuer} of await this.aclEntries(pageId)) if (email && issuer) shares.set(await emailKeyOf(email, issuer), email);
+      // The same for all of them. None has a role: that is only for members.
+      const base = await this.accessBase(guestPrincipal(), config);
+      for (const account of signedIn) {
+        if (known.has(key(account))) continue;
+        const {subject, issuer, emailKey} = account;
+        const email = emailKey ? shares.get(emailKey) : undefined;
+        const principal: Principal = {kind: 'user', subject, issuer, name: '', verifiedVia: 'jws', ...(email ? {email} : {})};
+        const own = members.has(subject) || hasOwnAccess(
+          (await this.decidePageAccess(principal, pageId, {...base, emailIsAuthoritative: isEmailAuthoritative(principal, config)}, true)).decision);
+        known.set(key(account), own || (emailKey == null && shares.size > 0 ? undefined : false));
+      }
+    }
+    return (account) => {
+      if (account?.via === 'local') return true;
+      if (isVisitor(account?.via, account?.subject)) return false;
+      return account ? known.get(key(account)) : undefined;
+    };
   }
 
   /**
@@ -6210,9 +6329,9 @@ export class PageStore {
   /** May the principal discover this page in an enumeration? Direct reads do not
    * use this gate: an unlisted page remains openable when its visibility/ACL
    * authorizes the caller. */
-  async canListPage(principal: Principal, pageId: string, base?: AccessBase): Promise<boolean> {
+  async canListPage(principal: Principal, pageId: string, base?: AccessBase, evenInTrash = false): Promise<boolean> {
     const b = base ?? (await this.accessBase(principal));
-    const {decision, exists, listed} = await this.decidePageAccess(principal, pageId, b);
+    const {decision, exists, listed} = await this.decidePageAccess(principal, pageId, b, evenInTrash);
     return exists && decision.canRead && (listed || this.listingPrivileged(principal, b));
   }
 
@@ -6286,6 +6405,18 @@ export class PageStore {
     const out: PageMeta[] = [];
     for (const meta of discoverable) {
       if (await this.canReadPage(principal, meta.id, b)) out.push(meta);
+    }
+    return out;
+  }
+
+  /** The trash, without the pages that somebody could read only while they were public. */
+  async listTrashFor(principal: Principal): Promise<PageMeta[]> {
+    const base = await this.accessBase(principal);
+    const metas = await this.listTrash();
+    if (this.listingPrivileged(principal, base)) return metas;
+    const out: PageMeta[] = [];
+    for (const meta of metas) {
+      if (await this.canListPage(principal, meta.id, base)) out.push(meta);
     }
     return out;
   }
@@ -6370,6 +6501,8 @@ export class PageStore {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
         JSON.stringify([input.pageId, input.formId]),
       ]);
+      // A form can also own a file that only forms had before: storing it ends their claim.
+      const onlyForms = (await tx.query('SELECT 1 FROM form_uploads WHERE asset_id = $1 AND owns_asset FOR UPDATE', [assetId])).length > 0;
       let ownsAsset = false;
       const totalBudget = budgets.maxTotalBytes;
       if (totalBudget != null && totalBudget >= 0) {
@@ -6452,7 +6585,7 @@ export class PageStore {
           input.formId,
           input.fieldId,
           input.name,
-          ownsAsset,
+          ownsAsset || onlyForms,
           input.capabilityHash ?? null,
           budgets.maxFormBytes,
           budgets.maxFormStagedBytes,
@@ -6487,6 +6620,8 @@ export class PageStore {
         }
         throw new FormAssetBudgetError(Number(durableTotal), bytes.byteLength, budgets.maxFormBytes);
       }
+      // Also those from before: each counts as the form's own again, whichever is left.
+      if (onlyForms) await tx.query('UPDATE form_uploads SET owns_asset = TRUE WHERE asset_id = $1 AND NOT owns_asset', [assetId]);
       return {
         token: input.token,
         assetId,
@@ -6611,23 +6746,29 @@ export class PageStore {
         [tokens, pageId, formId],
       );
       const ownedIds = [...new Set(removed.filter((row) => row.owns_asset).map((row) => row.asset_id))];
-      await this.deleteUnreferencedAssetIds(tx, ownedIds);
+      await this.deleteFormFiles(tx, ownedIds);
     });
   }
 
-  /** Activity-triggered 30-minute orphan sweep used by both public form routes. */
+  /** Give up the forms that were never sent, and leave their files to the asset GC. */
+  async dropExpiredFormUploads(ttlMs: number, db: Db = this.db): Promise<Array<{asset_id: string; owns_asset: boolean}>> {
+    return db.query<{asset_id: string; owns_asset: boolean}>(
+      `DELETE FROM form_uploads
+       WHERE consumed_by IS NULL
+         AND created_at <= now() - ($1::bigint * interval '1 millisecond')
+         AND (claimed_by IS NULL OR created_at <= now() - ((2 * $1)::bigint * interval '1 millisecond'))
+       RETURNING asset_id, owns_asset`,
+      [Math.max(0, Math.trunc(ttlMs))],
+    );
+  }
+
+  /** {@link dropExpiredFormUploads}, with the files that only those forms had: the 30-minute
+   *  sweep of both public form routes, so that visitors can't fill the library for a day. */
   async gcExpiredFormUploads(ttlMs: number): Promise<{reaped: number; bytes: number}> {
-    return this.db.begin(async (tx) => {
-      const removed = await tx.query<{asset_id: string; owns_asset: boolean}>(
-        `DELETE FROM form_uploads
-         WHERE consumed_by IS NULL
-           AND created_at <= now() - ($1::bigint * interval '1 millisecond')
-           AND (claimed_by IS NULL OR created_at <= now() - ((2 * $1)::bigint * interval '1 millisecond'))
-         RETURNING asset_id, owns_asset`,
-        [Math.max(0, Math.trunc(ttlMs))],
-      );
+    return this.pageWriteTx(async (tx) => {
+      const removed = await this.dropExpiredFormUploads(ttlMs, tx);
       const ids = [...new Set(removed.filter((row) => row.owns_asset).map((row) => row.asset_id))];
-      const reaped = await this.deleteUnreferencedAssetIds(tx, ids);
+      const reaped = await this.deleteFormFiles(tx, ids);
       return {
         reaped: reaped.length,
         bytes: reaped.reduce((total, row) => total + Number(row.size), 0),
@@ -6635,8 +6776,10 @@ export class PageStore {
     });
   }
 
-  /** Delete only assets with no authoritative form-stage or reachability edge. */
-  private async deleteUnreferencedAssetIds(db: Db, ids: string[]): Promise<Array<{id: string; size: number | string}>> {
+  /** Delete files that a form owned to the end (`owns_asset`): nobody else ever stored or linked
+   *  them (migration 0042), so nothing can show them. A visitor's request can't wait until the
+   *  whole library is read for them, as the asset GC does. It gets the others. */
+  private async deleteFormFiles(db: Db, ids: string[]): Promise<Array<{id: string; size: number | string}>> {
     if (ids.length === 0) return [];
     return db.query<{id: string; size: number | string}>(
       `DELETE FROM assets asset
@@ -6725,23 +6868,52 @@ export class PageStore {
     return this.putAssetUsing(this.db, bytes, mime, opts);
   }
 
-  /** Store an authenticated upload and create its reachability edge atomically. */
+  /**
+   * Store an authenticated upload and create its reachability edge atomically. `held` keeps
+   * it from the page's public, unless the page has it already: see {@link canReadAsset}. The
+   * answer says whether it is.
+   *
+   * With `agent`, an agent uploads it. A file can take long to arrive, so its token, its access
+   * and whether the page's changes are reviewed are read here, under the locks that every
+   * change of theirs takes, and not when the request began.
+   */
   async putAssetAndRef(
     bytes: Uint8Array,
     mime: string,
     pageId: string,
-    opts: {maxTotalBytes?: number} = {},
-  ): Promise<{id: string}> {
+    {held = false, agent, ...opts}: {maxTotalBytes?: number; held?: boolean; agent?: {tokenId: string; principal: Principal}} = {},
+  ): Promise<{id: string; held?: true}> {
+    if (agent) {
+      return this.withAgentEditLocks(async () => ({pages: [pageId], databases: [], policy: [pageId]}), async (store) => {
+        await store.assertAgentMayWrite(agent, pageId);
+        const reviewed = (await store.effectiveAgentEdits(pageId)) !== 'direct';
+        return store.putAssetAndRef(bytes, mime, pageId, {...opts, held: held || reviewed});
+      });
+    }
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, pageId);
       const stored = await this.putAssetUsing(tx, bytes, mime, opts);
       await tx.query(
-        `INSERT INTO asset_refs (asset_id, page_id) VALUES ($1, $2)
-         ON CONFLICT (asset_id, page_id) DO NOTHING`,
-        [stored.id, pageId],
+        `INSERT INTO asset_refs (asset_id, page_id, held)
+         SELECT $1, id, $3 AND position($1 IN data::text) = 0 AND position($1 IN properties::text) = 0 FROM pages WHERE id = $2
+         ON CONFLICT (asset_id, page_id) DO UPDATE SET held = EXCLUDED.held, created_at = now() WHERE asset_refs.held`,
+        [stored.id, pageId, held],
       );
-      return stored;
+      const [ref] = await tx.query<{held: boolean}>('SELECT held FROM asset_refs WHERE asset_id = $1 AND page_id = $2', [stored.id, pageId]);
+      return ref?.held ? {...stored, held: true} : stored;
     });
+  }
+
+  /** Under {@link withAgentEditLocks}: the token still lives and may still change the page. */
+  private async assertAgentMayWrite({tokenId, principal}: {tokenId: string; principal: Principal}, pageId: string): Promise<void> {
+    const live = await this.db.query(
+      `SELECT 1 FROM agent_tokens WHERE id = $1 AND scope = 'write' AND revoked_at IS NULL
+         AND (expires_at IS NULL OR expires_at > now()) FOR SHARE`, [tokenId],
+    );
+    if (!live.length || !(await isAgentApiEnabled(this))) throw new HTTPException(401, {message: 'unauthorized'});
+    const {decision, exists} = await this.decidePageAccess(principal, pageId);
+    if (!exists || !decision.canRead) throw new HTTPException(404, {message: 'page not found'});
+    if (!decision.canWrite) throw new HTTPException(403, {message: 'you do not have write access to this page'});
   }
 
   private async assetStorageBytesUsing(db: Db): Promise<number> {
@@ -6784,7 +6956,7 @@ export class PageStore {
       await this.assertPageLiveTx(tx, pageId);
       await tx.query(
         `INSERT INTO asset_refs (asset_id, page_id) VALUES ($1, $2)
-         ON CONFLICT (asset_id, page_id) DO NOTHING`,
+         ON CONFLICT (asset_id, page_id) DO UPDATE SET held = FALSE WHERE asset_refs.held`,
         [assetId, pageId],
       );
     });
@@ -6815,13 +6987,18 @@ export class PageStore {
    * no existence oracle: an absent asset and an unreadable one answer alike). The
    * roster lookup is amortised across the (usually one) referencing pages via a
    * shared {@link AccessBase}.
+   *
+   * A file that an agent uploaded where its changes are reviewed is `held`: until the page has
+   * it, it is for those who see the page's suggestions ({@link hasOwnAccess}). The database
+   * ends that itself when the page is written (migration 0041).
    */
   async canReadAsset(principal: Principal, assetId: string): Promise<boolean> {
-    const pageIds = await this.pagesReferencingAsset(assetId);
-    if (pageIds.length === 0) return false;
+    const refs = await this.db.query<{page_id: string; held: boolean}>('SELECT page_id, held FROM asset_refs WHERE asset_id = $1', [assetId]);
+    if (refs.length === 0) return false;
     const base = await this.accessBase(principal);
-    for (const pageId of pageIds) {
-      if (await this.canReadPage(principal, pageId, base)) return true;
+    for (const {page_id: pageId, held} of refs) {
+      const {decision, exists} = await this.decidePageAccess(principal, pageId, base);
+      if (exists && decision.canRead && (!held || hasOwnAccess(decision))) return true;
     }
     return false;
   }
@@ -6846,16 +7023,28 @@ export class PageStore {
    * but a block that MOVES to a different page keeps only the original page's ref
    * (block-move re-ref is a deferred follow-up). So an asset can have ZERO refs
    * while a moved block on ANOTHER page still renders it. Trusting `asset_refs`
-   * alone would reap that asset → a broken image. Instead we treat every page's
-   * stored document as the truth: an asset is reapable only when its 64-hex content
-   * id appears in NO page's `data` OR `properties` — the `image` block's plain-text
-   * `assetId` always lands in the `data` blockdoc JSON projection, and `properties`
+   * alone would reap that asset → a broken image. Instead we treat what is stored as
+   * the truth: an asset is reapable only when its 64-hex content id appears in none of
+   * the places that `unusedAssets.ts` reads. These are every page's `data` and
+   * `properties`, every old version of every page, the settings of databases and of the
+   * library, plugins, comments, and suggestions that are open or were decided recently. The `image`
+   * block's plain-text `assetId` always lands in the `data` blockdoc JSON projection, and `properties`
    * (cover config, future uploadable file-attachment fields) is scanned too so an
    * assetId that starts landing there the day such a feature ships is not silently
    * reaped. The `NOT EXISTS asset_refs` clause is a cheap, conservative pre-filter
    * (an asset that still has any ref is kept regardless), and the id-in-document scan
    * is the confirming check that makes the GC block-move-safe: 0 refs but present in a
    * page document ⇒ KEPT.
+   *
+   * It reads the whole library, in small parts with pauses, so the maintenance job calls
+   * it once a day as long as there are files in question.
+   *
+   * **Files that wait for review.** A `held` ref (migration 0041) only says that an agent
+   * uploaded the file to that page. It keeps the file for the grace period, and after that a
+   * suggestion has to name it that is open, or was decided within the grace period (a page is
+   * saved after its suggestion is accepted). So the file of a rejected or deleted suggestion
+   * goes like any other unused file. Its hold stays until then: it is never open to the page's
+   * public.
    *
    * Backup capture's `referencedAssets` deliberately mirrors this substring
    * predicate (including future keys and `/assets/<id>` URLs), so anything this
@@ -6880,27 +7069,9 @@ export class PageStore {
    * cleans up any (already-absent, by the pre-filter) refs when the row goes.
    * Returns what it reaped, for the maintenance-job log.
    */
-  async gcUnreferencedAssets(opts: {graceMs?: number} = {}): Promise<{reaped: number; bytes: number; ids: string[]}> {
+  async gcUnreferencedAssets(opts: {graceMs?: number; signal?: AbortSignal} = {}): Promise<UnusedAssets> {
     const graceMs = Math.max(0, Math.trunc(opts.graceMs ?? 24 * 60 * 60 * 1000));
-    const rows = await this.db.query<{id: string; size: number | string}>(
-      `DELETE FROM assets a
-       WHERE a.created_at <= now() - ($1::bigint * interval '1 millisecond')
-         AND NOT EXISTS (SELECT 1 FROM asset_refs r WHERE r.asset_id = a.id)
-         AND NOT EXISTS (
-           SELECT 1 FROM pages p
-           WHERE position(a.id IN p.data::text) > 0
-              OR position(a.id IN p.properties::text) > 0
-         )
-       RETURNING a.id, a.size`,
-      [graceMs],
-    );
-    let bytes = 0;
-    const ids: string[] = [];
-    for (const r of rows) {
-      bytes += Number(r.size) || 0;
-      ids.push(r.id);
-    }
-    return {reaped: rows.length, bytes, ids};
+    return deleteUnusedAssets(this.db, {graceMs, signal: opts.signal});
   }
 }
 
@@ -7113,7 +7284,7 @@ const notOnThisPage = (): HTTPException => new HTTPException(400, {message: 'A s
 
 const SUGGESTION_COLS =
   'id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload, ' +
-  'author_subject, author_issuer, author_verified, created_at, updated_at';
+  'author_subject, author_issuer, author_verified, author_email_key, asked_by, created_at, updated_at';
 
 interface SuggestionRow {
   id: string;
@@ -7129,35 +7300,53 @@ interface SuggestionRow {
   author_subject: string | null;
   author_issuer: string | null;
   author_verified: string | null;
+  author_email_key: string | null;
+  asked_by: Asker | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
 
-function suggestionFromRow(row: SuggestionRow): StoredSuggestion {
+type MemberTest = (account: Account | null) => boolean | undefined;
+
+/** The database couldn't read the text as an id. Then no page has it. */
+const isNoId = (error: unknown): boolean => ['22P02', '22021'].includes((error as {code?: string} | null)?.code ?? '');
+
+const accountOf = (row: {author_subject: string | null; author_issuer: string | null; author_verified: string | null; author_email_key: string | null}): Account | null =>
+  row.author_subject && row.author_verified
+    ? {subject: row.author_subject, issuer: row.author_issuer ?? '', via: row.author_verified as VerifiedVia, emailKey: row.author_email_key} : null;
+
+const askerFrom = (row: SuggestionRow): Asker | null => (row.asked_by ? parseJson<Asker | null>(row.asked_by, null) : null);
+
+function suggestionFromRow(row: SuggestionRow, member?: MemberTest): StoredSuggestion {
+  const asker = askerFrom(row);
   return {
     id: row.id,
     pageId: row.page_id,
-    authorKind: row.author_kind as StoredSuggestion['authorKind'],
-    authorName: row.author_name,
+    authorKind: isVisitor(row.author_verified) ? 'human' : row.author_kind as StoredSuggestion['authorKind'],
     kind: row.kind as StoredSuggestion['kind'],
     target: parseJson<SuggestionTarget>(row.target, {}),
     before: row.before_text ?? '',
     after: row.after_text ?? '',
     status: row.status as StoredSuggestion['status'],
     payload: parseJson<Record<string, unknown>>(row.payload, {}),
-    ...authorFields(row),
+    ...authorFields(row, member),
+    ...(asker ? assistantFor(row.author_name, asker, member?.(asker)) : {}),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
 }
 
-/** Project the server-stamped author identity columns (OB-165), omitting nulls. */
+/** Project the server-stamped author columns (OB-165), omitting nulls. */
 function authorFields(row: {
+  author_name: string;
   author_subject: string | null;
   author_issuer: string | null;
   author_verified: string | null;
-}): {authorSubject?: string; authorIssuer?: string; authorVerified?: VerifiedVia} {
-  const out: {authorSubject?: string; authorIssuer?: string; authorVerified?: VerifiedVia} = {};
+  author_email_key: string | null;
+}, member?: MemberTest): AuthoredIdentity & {authorName: string} {
+  const out: AuthoredIdentity & {authorName: string} = namedAs(row.author_name, row.author_verified, row.author_subject);
+  const belongs = member?.(accountOf(row));
+  if (belongs !== undefined) out.authorMember = belongs;
   if (row.author_subject) out.authorSubject = row.author_subject;
   if (row.author_issuer) out.authorIssuer = row.author_issuer;
   if (row.author_verified) out.authorVerified = row.author_verified as VerifiedVia;
@@ -7166,7 +7355,7 @@ function authorFields(row: {
 
 const COMMENT_COLS =
   'id, page_id, suggestion_id, block_id, parent_id, author_name, body, ' +
-  'author_subject, author_issuer, author_verified, created_at';
+  'author_subject, author_issuer, author_verified, author_email_key, created_at';
 
 interface CommentRowRecord {
   id: string;
@@ -7179,19 +7368,20 @@ interface CommentRowRecord {
   author_subject: string | null;
   author_issuer: string | null;
   author_verified: string | null;
+  author_email_key: string | null;
   created_at: Date | string;
 }
 
-function commentFromRow(row: CommentRowRecord): StoredComment {
+function commentFromRow(row: CommentRowRecord, member?: MemberTest): StoredComment {
   return {
     id: row.id,
     pageId: row.page_id,
     suggestionId: row.suggestion_id ?? null,
     blockId: row.block_id ?? null,
     parentId: row.parent_id ?? null,
-    authorName: row.author_name,
+    authorKind: row.author_verified === 'pat' ? 'ai' : 'human',
     body: parseJson<CommentRun[]>(row.body, []),
-    ...authorFields(row),
+    ...authorFields(row, member),
     createdAt: toIso(row.created_at),
   };
 }
@@ -7216,17 +7406,20 @@ interface EditRow {
 }
 
 function editFromRow(row: EditRow): StoredEdit {
+  const by = namedAs(row.author_name, row.verified_via, row.author_subject);
+  // For these the details are the author's name. Old ones have what a visitor said it was.
+  const named = by.visitor !== undefined && (row.kind === 'suggestion.create' || row.kind === 'comment.create');
   return {
     id: row.id,
     pageId: row.page_id ?? null,
     authorSubject: row.author_subject,
     authorIssuer: row.author_issuer ?? '',
-    authorName: row.author_name ?? '',
+    ...by,
     verifiedVia: row.verified_via as VerifiedVia,
     kind: row.kind,
     assertionKid: row.assertion_kid ?? null,
     assertionJti: row.assertion_jti ?? null,
-    summary: row.summary ?? '',
+    summary: named ? by.authorName : row.summary ?? '',
     createdAt: toIso(row.created_at),
   };
 }
@@ -7243,16 +7436,19 @@ interface PageVersionRow {
   author_subject: string | null;
   author_issuer: string | null;
   author_name: string | null;
+  author_verified: string | null;
   created_at: Date | string;
 }
 
 function pageVersionMetaFromRow(row: PageVersionRow): PageVersionMeta {
+  // A version from before says it only in the subject of a guest.
+  const via = row.author_verified ?? (row.author_subject?.startsWith('guest:') ? 'guest' : null);
   return {
     id: row.id,
     pageId: row.page_id,
     authorSubject: row.author_subject ?? null,
     authorIssuer: row.author_issuer ?? null,
-    authorName: row.author_name ?? null,
+    ...(isVisitor(via, row.author_subject) ? namedAs(row.author_name, via, row.author_subject) : {authorName: row.author_name ?? null}),
     createdAt: toIso(row.created_at),
   };
 }

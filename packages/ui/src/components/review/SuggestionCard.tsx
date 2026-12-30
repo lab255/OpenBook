@@ -1,18 +1,18 @@
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useRef, useState} from 'react';
-import {Bot, Check, ChevronDown, ChevronRight, Copy, User, X} from 'lucide-react';
+import {Check, ChevronDown, ChevronRight, Copy, X} from 'lucide-react';
 import type {CommentInput, StoredComment, StoredSuggestion} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
 import {TOUCH_HEIGHT} from '@/components/ui/button-app-classes';
 import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger} from '@/components/ui/context-menu';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {copyText} from '@/lib/pageActions';
-import {shownName} from '@/lib/shownName';
 import {suggestionLabel} from '@/lib/suggestionPreview';
 import {useTranslation} from '@/providers';
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 import {CommentThread} from './CommentThread';
+import {AuthorLabel} from './AuthorLabel';
 import {SuggestionChange, SuggestionWords} from './SuggestionChange';
 import {useSuggestionPreview} from './useSuggestionPreview';
 
@@ -87,12 +87,7 @@ export function SuggestionCard({
           )}
         >
           <div className="flex items-center gap-2">
-            {s.authorKind === 'ai' ? (
-              <Bot className="size-3.5 text-muted-foreground" aria-hidden />
-            ) : (
-              <User className="size-3.5 text-muted-foreground" aria-hidden />
-            )}
-            <span className="min-w-0 break-words text-xs font-medium">{shownName(s.authorName)}</span>
+            <AuthorLabel author={s} kind={s.authorKind} />
             {label && (
               <span className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{t(label)}</span>
             )}

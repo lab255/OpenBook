@@ -485,6 +485,8 @@ describe('external tools taint the run: later writes go through review even with
     // Tainted → the write became a reviewable suggestion, NOT a direct apply.
     expect(events.some((e) => e.type === 'suggestions')).toBe(true);
     expect(events.some((e) => e.type === 'apply')).toBe(false);
+    // It says who asked for it.
+    expect(await store.listSuggestions(page.id)).toMatchObject([{authorKind: 'ai', authorName: 'Assistant, asked by a visitor', askedBy: {via: 'guest', visitor: ''}}]);
   });
 
   it('taint is CONVERSATION-STICKY: a later turn with externalToolsUsed edits into review even if it calls no external tool itself', async () => {

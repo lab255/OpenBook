@@ -49,6 +49,7 @@ const VIEWABLE: readonly RegExp[] = [
   API.instance,
   API.pages,
   `${API.pages}/:id`,
+  `${API.pages}/:id/access`,
   `${API.pages}/:id/backlinks`,
   `${API.pages}/:id/comments`,
   `${API.pages}/:id/suggestions`,

@@ -5,6 +5,7 @@ import {createPortal} from 'react-dom';
 import {useAwareness} from '../../components/presence/useAwareness';
 import {getPageIdForDoc} from '../../lib/aiBridge';
 import {pageLinks, subscribePageLinks} from '../../lib/pageLinks';
+import {shortcutKey} from '../../lib/shortcuts';
 import {useCanvasProducer, CanvasPresence} from './CanvasPresence';
 import {MeetingPageContext} from '../meetingPageContext';
 import {useExpansion} from './useExpansion';
@@ -308,10 +309,10 @@ export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
   const onKey=(e:ReactKeyboardEvent)=>{
     // Native fields own editing/navigation keys, while app-global shortcuts
     // (for example Cmd/Ctrl+K) still reach their document-level listeners.
-    const blockKey=['Delete','Backspace','Escape','Enter','ArrowUp','ArrowDown'].includes(e.key)||((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='d');
+    const blockKey=['Delete','Backspace','Escape','Enter','ArrowUp','ArrowDown'].includes(e.key)||((e.metaKey||e.ctrlKey)&&shortcutKey(e.nativeEvent)==='d');
     if(blockKey)e.stopPropagation();
     if(composing.current||e.nativeEvent.isComposing||editableTarget(e.target))return;
-    const command=e.metaKey||e.ctrlKey,key=e.key.toLowerCase();
+    const command=e.metaKey||e.ctrlKey,key=shortcutKey(e.nativeEvent);
     const handled=()=>{e.preventDefault();e.stopPropagation();};
     if(key==='escape'){
       handled();if(cancel())return;if(arrangeOpen){closeArrange();return;}if(objects){setObjects(false);return;}if(help){setHelp(false);return;}if(selected.size){choose([]);return;}
@@ -324,7 +325,9 @@ export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
     if(command&&key==='z'){handled();undo(e.shiftKey);return;}
     if(e.ctrlKey&&key==='y'){handled();undo(true);return;}
     if(command&&key==='d'){handled();if(!readOnly)duplicate();return;}
-    if(command&&(e.code==='BracketLeft'||e.code==='BracketRight')){handled();if(!readOnly)arrange(e.code==='BracketRight'?(e.shiftKey?'front':'forward'):(e.shiftKey?'back':'backward'));return;}
+    // The character first: on Dvorak the brackets sit elsewhere. Then the position, for layouts that need Alt to type one.
+    const bracket=/^[[{]$/.test(key)?'BracketLeft':/^[\]}]$/.test(key)?'BracketRight':e.code;
+    if(command&&(bracket==='BracketLeft'||bracket==='BracketRight')){handled();if(!readOnly)arrange(bracket==='BracketRight'?(e.shiftKey?'front':'forward'):(e.shiftKey?'back':'backward'));return;}
     if(command)return;
     if(key==='f'){handled();if(!gesture.current&&!keyboardPath)expansion.toggle();return;}
     if(key==='?'){handled();setObjects(false);setArrangeOpen(false);setHelp(v=>!v);return;}

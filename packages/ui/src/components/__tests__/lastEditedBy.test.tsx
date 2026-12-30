@@ -38,16 +38,25 @@ describe('LastEditedBy', () => {
       subscribePage: () => () => {},
     };
     wrap(client);
-    expect(await screen.findByText(/Edited by Caryl/)).toBeTruthy();
+    expect(await screen.findByText(/Edited by \u2068Caryl\u2069/)).toBeTruthy();
   });
 
-  it('labels an anonymous guest edit neutrally (no "by a guest" — it is usually you)', async () => {
-    const client: Partial<DataClient> = {
-      listPageEdits: async () => [edit({authorName: '', verifiedVia: 'guest'})],
-      subscribePage: () => () => {},
-    };
-    wrap(client);
-    expect(await screen.findByText(/^Edited ·/)).toBeTruthy();
+  it.each([
+    ['a visitor by the name they gave', {authorName: 'Eliot (visitor)', visitor: 'Eliot', verifiedVia: 'guest'}, 'Edited by Eliot', '(visitor)', 'Edited by Eliot (visitor) · '],
+    ['a visitor without a name', {authorName: 'Visitor', visitor: '', verifiedVia: 'guest'}, 'Edited by a visitor', undefined, 'Edited by a visitor · '],
+    ['a visitor, as an older server names them', {authorName: 'Eliot', verifiedVia: 'unverified'}, 'Edited by Eliot', '(visitor)', 'Edited by Eliot (visitor) · '],
+    ['a name that would hide something', {authorName: '\u202EtoilE'}, 'Edited by �toilE', undefined, 'Edited by �toilE · '],
+    ['somebody without a name', {authorName: ''}, 'Edited by someone', undefined, 'Edited by someone · '],
+  ] as const)('names %s, and never cuts the mark', async (_, over, name, mark, full) => {
+    const {container} = wrap({listPageEdits: async () => [edit(over)], subscribePage: () => () => {}});
+    await screen.findByText(/Edited by/);
+    const plain = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '');
+    const cut = container.querySelector('.truncate')!;
+    expect(plain(cut.textContent)).toBe(name);
+    const after = container.querySelector('[data-visitor-mark]');
+    expect(after?.textContent).toBe(mark);
+    if (after) expect([after.className, cut.contains(after)]).toEqual(['shrink-0', false]);
+    expect(plain(container.querySelector('[title]')!.getAttribute('title'))).toMatch(new RegExp(`^${full.replace(/[()]/g, '\\$&')}`));
   });
 
   it('renders nothing when the server has no edit log', async () => {

@@ -123,10 +123,17 @@ async function main(): Promise<void> {
   check('missing page returns a typed error', missing.isError === true && text(missing).includes('page-not-found'));
 
   await ownerSdk.setInstancePolicy({agentEdits: 'suggest'});
-  const readonly = await client.callTool({name: 'upload_asset', arguments: {pageId: page.id, mime: 'image/png', base64: 'YQ=='}});
-  check('suggest/read-only policy refuses immediate upload', readonly.isError === true && text(readonly).includes(
-    'read-only: Uploads apply immediately and are never queued as suggestions, so this page needs direct agent-edit access.',
-  ));
+  const upload = async (base64: string, pageId = page.id) => {
+    const answer = await client.callTool({name: 'upload_asset', arguments: {pageId, mime: 'image/png', base64}});
+    return JSON.parse(text(answer)) as {assetId: string; held?: true; note?: string};
+  };
+  const waiting = await upload('YQ==');
+  check('on Suggest the file is uploaded and the answer says that it waits, and for what', waiting.held === true && /Until a suggestion that shows the file is accepted, only people who see the page's suggestions can open it/.test(waiting.note ?? ''));
+  const ownId = /with id ([\w-]{36})/.exec(text(await client.callTool({name: 'create_page', arguments: {title: 'Mine', content: 'New'}})))?.[1];
+  check('so it is on a page the agent just made', Boolean(ownId) && (await upload('Yg==', ownId)).held === true);
+  await ownerSdk.setPageAgentEdits(page.id, 'direct');
+  const direct = await upload('Yw==');
+  check('on Direct nothing waits, and nothing is said about it', direct.held === undefined && direct.note === undefined);
 
   await client.close();
   await server.close();

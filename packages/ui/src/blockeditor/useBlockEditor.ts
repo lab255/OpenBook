@@ -12,7 +12,7 @@ import {
   makeBlock,
   mergeWithPrevious,
   nestInToggle,
-  moveBlock,
+  moveBlockBy,
   removeBlock,
   rootBlocks,
   visibleBlocks,
@@ -275,13 +275,7 @@ export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorControl
       moveSelected(delta) {
         if (readOnly) return; // defense-in-depth: never mutate a read-only surface
         if (selection.size !== 1) return;
-        const id = [...selection][0];
-        const found = findBlock(doc, id);
-        if (!found) return;
-        const to = found.index + (delta === 1 ? 2 : -1);
-        if (to < 0 || to > found.parent.length) return;
-        // moveBlock interprets the index without the moved block.
-        moveWithin(doc, id, delta === 1 ? found.index + 1 : found.index - 1);
+        moveBlockBy(doc, [...selection][0], delta);
       },
 
       textBlockIds: orderedTextIds,
@@ -302,20 +296,4 @@ function stripIds(node: {id?: string; children?: unknown[]}): void {
 
 function makeFrom(json: NewBlock): BlockMap {
   return makeBlock(json);
-}
-
-function moveWithin(doc: Y.Doc, id: string, toIndex: number): void {
-  const found = findBlock(doc, id);
-  if (!found) return;
-  const parent = found.parent;
-  const parentBlock = parentIdOf(doc, parent);
-  moveBlock(doc, id, parentBlock, toIndex);
-}
-
-function parentIdOf(doc: Y.Doc, arr: Y.Array<BlockMap>): string | null {
-  if (arr === rootBlocks(doc)) return null;
-  for (const {block} of walkBlocks(rootBlocks(doc))) {
-    if ((block.get('children') as Y.Array<BlockMap> | undefined) === arr) return (__OB_SAFE_EXPORT_VIEWER__ ? block.get('id') as string : resolvedBlockId(block));
-  }
-  return null;
 }

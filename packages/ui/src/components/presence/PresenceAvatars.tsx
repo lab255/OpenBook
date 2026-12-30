@@ -2,7 +2,9 @@ import {t} from '@/i18n';
 import type {AwarenessState} from '@/blockeditor';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {initialsOf} from '@/components/ProfileAvatar';
+import {bareName, markedName} from '@/lib/authors';
 import {presencePeers, readableTextColor} from '@/lib/presence';
+import {visibleText} from '@/lib/shownName';
 import {useAwareness} from './useAwareness';
 
 /**
@@ -36,14 +38,15 @@ export function PresenceAvatars({pageId}: {pageId: string}) {
         <Tooltip key={peer.clientId}>
           <TooltipTrigger asChild>
             <span
-              aria-label={peer.name}
+              role="img"
+              aria-label={markedName(t, peer)}
               className="flex h-6 w-6 select-none items-center justify-center rounded-full text-[10px] font-semibold leading-none ring-2 ring-background"
               style={{backgroundColor: peer.color, color: readableTextColor(peer.color)}}
             >
-              {initialsOf(peer.name)}
+              {initialsOf(visibleText(peer.visitor === undefined ? peer.name : peer.visitor || bareName(t, peer)))}
             </span>
           </TooltipTrigger>
-          <TooltipContent>{peer.name}</TooltipContent>
+          <TooltipContent>{markedName(t, peer)}</TooltipContent>
         </Tooltip>
       ))}
       {overflow > 0 && (
@@ -56,7 +59,7 @@ export function PresenceAvatars({pageId}: {pageId: string}) {
           <TooltipContent>
             {peers
               .slice(MAX_AVATARS)
-              .map((p) => p.name)
+              .map((p) => markedName(t, p))
               .join(', ')}
           </TooltipContent>
         </Tooltip>

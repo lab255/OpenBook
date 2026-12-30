@@ -83,7 +83,7 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
   const account = useOptionalAccount();
   const author = account?.accounts.find(({subject}) => subject !== undefined && subject === recovery?.typedBy);
   const whose = author && accountPerson(author, t).label;
-  const statusText = !statusKey ? '' : whose ? t('unsaved.byAccount', {name: whose}) : t(statusKey);
+  const statusText = !statusKey ? '' : whose ? t('unsaved.byAccount', {name: whose}) : t(status === 'view only' && !viewOnly ? 'unsaved.refused' : statusKey);
   const elses = status === 'not yours';
   const reloadText = t(elses ? 'unsaved.discard' : 'page.conflictReload');
   const problemMenu = (

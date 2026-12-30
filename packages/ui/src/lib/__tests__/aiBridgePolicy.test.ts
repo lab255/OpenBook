@@ -1,6 +1,7 @@
-import {describe, it, expect, vi, beforeEach} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
 import type {AgentEditsMode, AgentEditsPolicy, PageInput, StoredDatabase, StoredPage, StoredSuggestion} from '@book.dev/sdk';
 import {applyProposal, applyProposalToDoc, registerBlockEditorDoc, routeAiSuggestions, suggestionToProposal, type ApplyClient, type PolicyClient} from '../aiBridge';
+import {resolveAgentEdits} from '@book.dev/sdk';
 import {blockChildren, blockText, blockType, createDoc, encodeSnapshot, findBlock, decodeSnapshot, rootBlocks} from '@/blockeditor/model';
 import type {AgentProposal} from '@book.dev/sdk';
 
@@ -33,7 +34,7 @@ function makeSuggestion(id: string, pageId: string, blockId: string, text: strin
 
 /**
  * A fake data client wired to a single stored page. Records the calls the policy
- * router makes (getPageAgentEdits per page, deleteSuggestion, savePage) so tests
+ * router makes (getEffectiveAgentEdits per page, deleteSuggestion, savePage) so tests
  * can assert routing without a real server.
  */
 function makeClient(opts: {
@@ -50,8 +51,7 @@ function makeClient(opts: {
     saved,
     deleted,
     updated,
-    getInstanceInfo: vi.fn(async () => ({agentEdits: opts.instance}) as never),
-    getPageAgentEdits: vi.fn(async (pageId: string) => opts.pagePolicy(pageId)),
+    getEffectiveAgentEdits: vi.fn(async (pageId: string) => resolveAgentEdits(opts.pagePolicy(pageId), opts.instance)),
     deleteSuggestion: vi.fn(async (id: string) => {
       if (opts.deleteThrows) throw new Error('delete failed');
       deleted.push(id);
@@ -314,7 +314,7 @@ describe('AGED-4 routeAiSuggestions: the page override beats the instance mode b
       expect(routing.suggested.map((s) => s.id)).toEqual(['sb']);
       expect(blockText(findBlock(doc1, 'b1')!.block)!.toString()).toBe('A!'); // direct page applied
       expect(blockText(findBlock(doc2, 'b1')!.block)!.toString()).toBe('b'); // suggest page untouched
-      expect(client.getPageAgentEdits).toHaveBeenCalledTimes(2); // read per suggestion
+      expect(client.getEffectiveAgentEdits).toHaveBeenCalledTimes(2); // read per suggestion
     } finally {
       u1();
       u2();
@@ -322,21 +322,11 @@ describe('AGED-4 routeAiSuggestions: the page override beats the instance mode b
   });
 });
 
-describe('AGED-4 routeAiSuggestions: instance mode is read once per batch', () => {
-  beforeEach(() => vi.clearAllMocks());
-  it('resolves the whole batch against a single getInstanceInfo call', async () => {
-    const doc = createDoc([{id: 'b1', type: 'paragraph', text: 'old'}]);
-    const unregister = registerBlockEditorDoc('p7', doc);
-    try {
-      const client = makeClient({instance: 'direct', pagePolicy: () => 'inherit'});
-      await routeAiSuggestions(client, [
-        makeSuggestion('s7a', 'p7', 'b1', 'one'),
-        makeSuggestion('s7b', 'p7', 'b1', 'two'),
-      ]);
-      expect(client.getInstanceInfo).toHaveBeenCalledTimes(1);
-    } finally {
-      unregister();
-    }
+describe('AGED-4 routeAiSuggestions: a mode that the server does not tell', () => {
+  it('keeps the change for review', async () => {
+    const client = makeClient({instance: 'direct', pagePolicy: () => { throw new Error('offline'); }});
+    const s7 = makeSuggestion('s7', 'p7', 'b1', 'one');
+    expect(await routeAiSuggestions(client, [s7])).toMatchObject({applied: 0, suggested: [s7]});
   });
 });
 

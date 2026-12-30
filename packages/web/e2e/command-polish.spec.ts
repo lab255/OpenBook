@@ -102,27 +102,7 @@ for (const width of [1280, 390]) {
     const clearEnd = await page.evaluate(() => performance.now());
     const cleared = await geometry();
     await page.screenshot({path: `${out}/cleared.png`});
-    const transit = await page.evaluate(async () => {
-      const input = document.querySelector<HTMLElement>('[cmdk-input]')!;
-      const glide = document.querySelector<HTMLElement>('[data-fluid-hover="command"]')!;
-      const from = glide.getBoundingClientRect().toJSON();
-      const frames: {t: number; top: number; bottom: number; opacity: string; count: number; same: boolean; filter: string; rowTransform: string}[] = [];
-      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));
-      const start = performance.now();
-      await new Promise<void>(done => {
-        const frame = () => {
-          const row = document.querySelector<HTMLElement>('[cmdk-item][aria-selected="true"]')!;
-          const r = glide.getBoundingClientRect();
-          frames.push({t: performance.now()-start, top: r.top, bottom: r.bottom, opacity: getComputedStyle(glide).opacity,
-            count: document.querySelectorAll('[data-fluid-hover="command"]').length,
-            same: document.querySelector('[data-fluid-hover="command"]') === glide,
-            filter: getComputedStyle(row).filter, rowTransform: getComputedStyle(row).transform});
-          if (performance.now()-start < 350) requestAnimationFrame(frame); else done();
-        }; requestAnimationFrame(frame);
-      });
-      return {from, to: document.querySelector('[cmdk-item][aria-selected="true"]')!.getBoundingClientRect().toJSON(), frames};
-    });
-    for (let i = 0; i < 27; i++) await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < 28; i++) await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(450);
     const scrolled = await geometry();
     await page.screenshot({path: `${out}/scrolled.png`});
@@ -161,6 +141,34 @@ for (const width of [1280, 390]) {
         cls: {open: sum(opening), query: sum(query), clear: sum(clearing), openIncludingRecentInput: sum(opening,true),
           queryIncludingRecentInput: sum(query,true), clearIncludingRecentInput: sum(clearing,true), entries: state.shifts}};
     }, {queryStart, queryEnd, clearStart, clearEnd});
+    // The highlight's way to the next row, on a clock that only moves when told to: on a busy
+    // machine all of it can pass between two real frames. The page is loaded anew because the
+    // animations take their clock when they load.
+    await page.clock.install();
+    await page.reload();
+    await expect(page.getByRole('button', {name: 'Page actions', exact: true})).toBeVisible();
+    await open();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
+    const lit = page.locator('[cmdk-item][aria-selected="true"]');
+    const before = (await lit.getAttribute('data-value'))!;
+    const glide = await page.locator('[data-fluid-hover="command"]').elementHandle();
+    const frameAt = (t: number) => page.evaluate(({glide, t}) => {
+      const r = glide!.getBoundingClientRect();
+      const row = getComputedStyle(document.querySelector<HTMLElement>('[cmdk-item][aria-selected="true"]')!);
+      return {t, top: r.top, bottom: r.bottom, opacity: getComputedStyle(glide!).opacity,
+        count: document.querySelectorAll('[data-fluid-hover="command"]').length,
+        same: document.querySelector('[data-fluid-hover="command"]') === glide,
+        filter: row.filter, rowTransform: row.transform};
+    }, {glide, t});
+    const from = await frameAt(0);
+    await page.keyboard.press('ArrowDown');
+    await expect(lit).not.toHaveAttribute('data-value', before);
+    const frames = [await frameAt(0)];
+    for (let t = 16; t <= 352; t += 16) {
+      await page.clock.runFor(16);
+      frames.push(await frameAt(t));
+    }
+    const transit = {from, to: await lit.evaluate((row) => row.getBoundingClientRect().toJSON() as DOMRect), frames};
     const environment = {browser: browser.version(), node: process.version, singleProcess: process.env.SINGLE_PROCESS === '1',
       buildId: await page.evaluate(() => JSON.parse(document.getElementById('__NEXT_DATA__')!.textContent!).buildId)};
     const result = {stage, width, reduced, environment,

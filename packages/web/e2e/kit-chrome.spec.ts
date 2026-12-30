@@ -1,4 +1,4 @@
-import {test, expect} from './fixtures';
+import {test, expect, showReadOnly} from './fixtures';
 import {newPage} from './seed';
 
 const options = [{label: 'One'}, {label: 'Two'}, {label: 'Three'}];
@@ -146,12 +146,7 @@ for (const dark of [false, true]) {
       editorjs: {blocks: []}, values: [], names: [],
     });
     if (dark) await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
-    await page.route('**/api/instance', async (route) => {
-      if (route.request().method() !== 'GET') return route.continue();
-      const real = await route.fetch();
-      const info = await real.json();
-      await route.fulfill({json: {...info, guestAccess: 'read'}});
-    });
+    await showReadOnly(page);
     await page.goto(`/?page=${id}`);
     await expect(page.locator('.obe-root')).toHaveClass(/obe-readonly/);
     const todo = page.locator('.obe-kit-meeting [data-block-row="todo"] .obe-todo-box');

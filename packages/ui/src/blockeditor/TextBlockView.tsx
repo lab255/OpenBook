@@ -31,6 +31,7 @@ import {searchEmojis} from '@/lib/emoji';
 import {pageIconToText} from '@/lib/iconValue';
 import {copyText, pageLinkUrl} from '@/lib/pageActions';
 import {pageLinks, type PageLinkResult} from '@/lib/pageLinks';
+import {shortcutKey} from '@/lib/shortcuts';
 import {useOptionalNavigation} from '@/providers';
 import {
   ContextMenu,
@@ -622,7 +623,7 @@ export const TextBlockView: React.FC<{
     }
     if (mod && !isCode) {
       const fmt: Record<string, 'b' | 'i' | 'u' | 's' | 'c'> = {b: 'b', i: 'i', u: 'u', e: 'c'};
-      const key = e.key.toLowerCase();
+      const key = __OB_SAFE_EXPORT_VIEWER__ ? e.key.toLowerCase() : shortcutKey(e.nativeEvent);
       if (fmt[key] && !(e.shiftKey && key !== 's')) {
         e.preventDefault();
         ui.toggleFormat(fmt[key]);
@@ -634,13 +635,13 @@ export const TextBlockView: React.FC<{
         return;
       }
     }
-    if (mod && e.key.toLowerCase() === 'z') {
+    if (mod && (__OB_SAFE_EXPORT_VIEWER__ ? e.key.toLowerCase() : shortcutKey(e.nativeEvent)) === 'z') {
       e.preventDefault();
       if (e.shiftKey) editor.undo.redo();
       else editor.undo.undo();
       return;
     }
-    if (mod && e.key.toLowerCase() === 'd') {
+    if (mod && (__OB_SAFE_EXPORT_VIEWER__ ? e.key.toLowerCase() : shortcutKey(e.nativeEvent)) === 'd') {
       e.preventDefault();
       editor.setSelection([id]);
       editor.duplicateSelected();

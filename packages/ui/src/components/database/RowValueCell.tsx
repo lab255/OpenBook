@@ -1,6 +1,6 @@
 import type React from 'react';
 import {useOptionalData} from '@/data/DataProvider';
-import {useNetworkViewOnly} from '@/lib/networkView';
+import {useReadOnlyHere} from '@/lib/readOnlyHere';
 import {PropertyValueCell, type PropertyValueCellProps} from './databaseCells';
 import {keepUnsavedCell, UnsavedMark, useUnsavedCell} from './unsavedCells';
 
@@ -9,14 +9,21 @@ const CLICKED: readonly string[] = ['checkbox', 'rating', 'date', 'select', 'sta
 /** What they hold can be opened. Every button in them changes something. */
 const LINKING: readonly string[] = ['relation', 'files'];
 
-/** A row's value, to edit in place unless the library is view only. */
+/** A row's value, to edit in place where that is possible. */
 export const RowValueCell: React.FC<Omit<PropertyValueCellProps, 'controlProps'> & {rowId: string}> = ({rowId, ...props}) => {
   const client = useOptionalData();
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   const unsaved = useUnsavedCell(rowId, props.property.id);
   const {type} = props.property;
   const typed = !CLICKED.includes(type) && !LINKING.includes(type);
-  if (!viewOnly || !client) return <PropertyValueCell {...props} controlProps={typed ? {'data-cell': ''} : undefined} />;
+  if (!client || (!viewOnly && !unsaved)) return <PropertyValueCell {...props} controlProps={typed ? {'data-cell': ''} : undefined} />;
+  // The database can be changed, but this was refused. Leaving the cell tries once more.
+  if (!viewOnly) return (
+    <div className="flex items-center">
+      <div className="min-w-0 flex-1"><PropertyValueCell {...props} value={unsaved!.value} controlProps={typed ? {'data-cell': '', 'aria-invalid': true} : undefined} /></div>
+      <UnsavedMark />
+    </div>
+  );
   const cell = (
     <PropertyValueCell
       {...props}

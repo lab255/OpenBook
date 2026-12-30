@@ -1,5 +1,6 @@
 import type {
   AccessSummary,
+  MyPageAccess,
   AclLevel,
   AgentEditsMode,
   AgentEditsPolicy,
@@ -22,6 +23,8 @@ import type {
   DatabaseUpdate,
   BackupConfig,
   BackupStatus,
+  PutAssetOptions,
+  StoredAsset,
   ImportRequest,
   ImportResult,
   InstanceConfig,
@@ -79,7 +82,7 @@ import type {
   SuggestionStatus,
   SuggestionUpdate,
 } from '@book.dev/sdk';
-import {BACKUP_CADENCES, BACKUP_CADENCE_MS, localPrincipal, resolveAgentEdits} from '@book.dev/sdk';
+import {BACKUP_CADENCES, BACKUP_CADENCE_MS, localPrincipal} from '@book.dev/sdk';
 import {PageStore} from './store';
 import {LocalSearchIndex} from './ai/localSearch';
 import {PageHub} from './hub';
@@ -347,7 +350,7 @@ export class LocalDataClient implements DataClient {
   // for a late joiner. Persists nothing.
 
   postPageAwareness(id: string, update: string, clientId: number): Promise<void> {
-    const {stamped, present} = stampAwarenessIdentity(Buffer.from(update, 'base64'), awarenessUser(localPrincipal()), clientId);
+    const {stamped, present} = stampAwarenessIdentity(Buffer.from(update, 'base64'), awarenessUser(localPrincipal()), clientId, true);
     if (stamped.length === 0) return Promise.resolve();
     const stampedB64 = Buffer.from(stamped).toString('base64');
     this.hub.publishPageAwareness(id, stampedB64, clientId);
@@ -378,8 +381,8 @@ export class LocalDataClient implements DataClient {
   // read-gate and is immediately reachable. `getAsset` is ungated — the in-webview
   // store is single-user (the implicit local owner reads their own assets).
 
-  async putAsset(bytes: Uint8Array, mime: string, pageId: string): Promise<{id: string}> {
-    return this.store.putAssetAndRef(bytes, mime, pageId);
+  async putAsset(bytes: Uint8Array, mime: string, pageId: string, opts?: PutAssetOptions): Promise<StoredAsset> {
+    return this.store.putAssetAndRef(bytes, mime, pageId, {held: opts?.hold});
   }
 
   async getAsset(id: string): Promise<{bytes: Uint8Array; mime: string} | null> {
@@ -718,7 +721,7 @@ export class LocalDataClient implements DataClient {
   }
 
   listPageEdits(pageId: string, limit?: number): Promise<StoredEdit[]> {
-    return this.store.listEdits(pageId, limit);
+    return this.store.listEdits(pageId, limit, false);
   }
 
   // ── Sharing: per-page visibility scope + ACL (OB-182 §1.1; OB-191/203) ────────
@@ -748,14 +751,17 @@ export class LocalDataClient implements DataClient {
   // resolved against the instance default (never `inherit`). The in-webview caller
   // reads its own instance config freely, so this is a local resolve.
   async getEffectiveAgentEdits(pageId: string): Promise<AgentEditsMode> {
-    const page = (await this.store.getPageAgentEdits(pageId)) ?? 'inherit';
-    const config = await this.store.getInstanceConfig();
-    return resolveAgentEdits(page, config.agentEdits);
+    return this.store.effectiveAgentEdits(pageId);
   }
 
   async setPageAgentEdits(pageId: string, agentEdits: AgentEditsPolicy): Promise<AgentEditsPolicy> {
     await this.store.setPageAgentEdits(pageId, agentEdits);
     return agentEdits;
+  }
+
+  async getMyPageAccess(pageId: string): Promise<MyPageAccess | null> {
+    const {decision, exists} = await this.store.decidePageAccess(localPrincipal(), pageId);
+    return exists && decision.canRead ? {edit: decision.canWrite} : null;
   }
 
   listPageAcl(pageId: string): Promise<PageAcl[]> {

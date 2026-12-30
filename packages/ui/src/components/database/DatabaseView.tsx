@@ -53,8 +53,8 @@ import {useData} from '@/data';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD, MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {readPageIcon} from '@/lib/pageIcon';
 import {WhenEditable} from '@/components/WhenEditable';
-import {useNetworkViewOnly} from '@/lib/networkView';
-import {useCanWrite} from '@/lib/useCanWrite';
+import {ReadOnlyHere, useReadOnlyHere} from '@/lib/readOnlyHere';
+import {usePageAccess} from '@/lib/useCanWrite';
 import {useNavigation, useTranslation} from '@/providers';
 import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
@@ -139,7 +139,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
   dragHandle,
   tree,
 }) => {
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   const unsaved = useUnsavedCell(row.id, TITLE_PROPERTY_ID);
   const name = unsaved ? String(unsaved.value ?? '') : row.name ?? '';
   return <div data-title={row.name?.trim() || t('common.untitled')} className="flex items-center gap-1" style={tree ? {paddingLeft: tree.depth * 16} : undefined}>
@@ -165,7 +165,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
       readOnly={viewOnly}
       aria-invalid={unsaved ? true : undefined}
       onBlur={(e) => {
-        if (e.target.value !== name) void db.renameRow(row.id, e.target.value);
+        if (e.target.value !== name || (unsaved && !viewOnly)) void db.renameRow(row.id, e.target.value);
       }}
       onKeyDown={(e) => {
         // Enter commits the title (rename happens on blur), like a form field.
@@ -332,7 +332,7 @@ const ColumnContextMenu: React.FC<{
   // The right-click point, captured so "Edit property…" can anchor the full
   // editor where the user clicked (parity with the `⋯` button position).
   const pointer = useRef({clientX: 0, clientY: 0});
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   if (viewOnly) return <>{children}</>;
   return (
     <ContextMenu>
@@ -601,7 +601,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   const hasSubItems = db.visibleRows.some((r) => r.parentId);
   // Manual drag-reorder is only well-defined over the full, unfiltered, unsorted,
   // ungrouped, flat list (otherwise "where does it land?" is ambiguous).
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   const canReorder =
     !viewOnly &&
     !groupProp &&
@@ -1216,7 +1216,7 @@ export const ViewTabContextMenu: React.FC<{
   children: React.ReactNode;
 }> = ({db, view, onRename, children}) => {
   const {t} = useTranslation();
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   const canDeleteView = canDeleteDatabaseView(db.database?.schema.views ?? [], view.id);
   if (viewOnly) return <>{children}</>;
   return (
@@ -1284,7 +1284,7 @@ export const Toolbar: React.FC<{
   onChipEditorChange,
   searchRef,
 }) => {
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   const focusAfterRename = useRef<string | null>(null);
   const [dragView, setDragView] = useState<string | null>(null);
   const [overView, setOverView] = useState<string | null>(null);
@@ -1720,8 +1720,8 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   databaseIdHint,
   inline,
 }) => {
-  const canEdit = useCanWrite();
-  const viewOnly = useNetworkViewOnly();
+  const canEdit = usePageAccess(pageId).access === 'yes';
+  const viewOnly = !canEdit;
   const canManagePublication = useCanManageSharing() === true;
   // A page-level database (the `?page='d host, not an inline embed) mirrors its
   // active view into the URL (`?view=`); the hook further gates on this being
@@ -1747,7 +1747,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   const columns = visibleProperties(schema, view);
 
   return (
-    <>
+    <ReadOnlyHere.Provider value={viewOnly}>
       {/* Portaled — kept OUTSIDE the context-menu trigger, whose `asChild` demands
           a single child (a second child throws React.Children.only). */}
       <AutoExpiryDialog db={db} open={expiryOpen} onOpenChange={setExpiryOpen} />
@@ -1805,7 +1805,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
           </DatabaseRecovery>
         </div>
       </DatabaseContextMenu>
-    </>
+    </ReadOnlyHere.Provider>
   );
 };
 

@@ -11,7 +11,7 @@
 import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as Y from 'yjs';
 import {
   CLIENT_HEADER,
@@ -85,14 +85,14 @@ const bearer = (token: string) => ({Authorization: `Bearer ${token}`});
 const ownerHeaders = async () => ({'Content-Type': 'application/json', [IDENTITY_HEADER]: await idFor('owner')});
 const tick = () => new Promise((r) => setTimeout(r, 25));
 
-async function mintPat(scope: AgentTokenScope = 'write'): Promise<string> {
+async function mintPat(scope: AgentTokenScope = 'write', subject = OWNER): Promise<string> {
   const {generateAgentToken} = await import('./agentTokens');
   const {token, hash, preview} = generateAgentToken();
   await store.createAgentToken({
     name: 'test',
     tokenHash: hash,
     preview,
-    subject: OWNER,
+    subject,
     issuer: ISS,
     scope,
     createdBy: 'test',
@@ -417,5 +417,151 @@ describe('a caller without a token asks whether it may create pages', () => {
       await store.updateInstanceConfig({guestAccess});
       expect((await ask())[1], guestAccess).toBeNull();
     }
+  });
+});
+
+// ── Files: taken under Suggest too, but they wait ───────────────────────────────────
+
+describe('a file that an agent uploads', () => {
+  let files = 0;
+  /** Each file is a new one: the same bytes uploaded twice are one file. */
+  const send = (headers: Record<string, string>, pageId: string, json = false) => {
+    const bytes = new Uint8Array([137, 80, 78, 71, files += 1]);
+    return app().request(`/api/assets?pageId=${encodeURIComponent(pageId)}`, {
+      method: 'POST', headers: {...headers, 'Content-Type': json ? 'application/json' : 'image/png'},
+      body: json ? JSON.stringify({data: Buffer.from(bytes).toString('base64'), mime: 'image/png'}) : bytes,
+    });
+  };
+  /** Whether somebody who isn't signed in can open the file that an upload made. */
+  const open = async (upload: Response) => {
+    expect(upload.status).toBe(201);
+    const {id, held} = await upload.json() as {id: string; held?: true};
+    const path = `/api/assets/${id}`;
+    expect((await app().request(path, {headers: await ownerHeaders()})).status).toBe(200);
+    const isOpen = (await app().request(path)).status === 200;
+    expect(held).toBe(isOpen ? undefined : true); // the answer says so
+    return isOpen;
+  };
+  const page = async (mode: AgentEditsPolicy = 'inherit') => {
+    const {id} = await store.upsertPage({name: 'Plan', data: snapshot()});
+    await store.setPageVisibility(id, 'public');
+    await store.setPageAgentEdits(id, mode);
+    return id;
+  };
+
+  it.each([
+    ['suggest', 'direct', false], ['inherit', 'suggest', false], ['direct', 'suggest', true], ['inherit', 'direct', true],
+  ] as const)('on a page set to %s in a library set to %s: open at once is %s, and for a person always', async (mode, library, atOnce) => {
+    await store.updateInstanceConfig({agentEdits: library});
+    const id = await page(mode);
+    const token = bearer(await mintPat());
+    for (const json of [false, true]) {
+      expect(await open(await send(token, id, json))).toBe(atOnce);
+      expect(await open(await send(await ownerHeaders(), id, json))).toBe(true);
+    }
+  });
+
+  it.each(['suggest', 'direct'] as const)('is refused under %s where the person behind the key may not write, for a key that only reads, and in the trash', async (mode) => {
+    const id = await page(mode);
+    await store.setPageVisibility(id, 'restricted');
+    await store.setPageAcl(id, {subject: `${ISS}#reader`, level: 'read'});
+    const status = async (scope: AgentTokenScope, sub: string) => (await send(bearer(await mintPat(scope, `${ISS}#${sub}`)), id)).status;
+    expect(await status('write', 'stranger')).toBe(404);
+    expect(await status('write', 'reader')).toBe(403);
+    expect(await status('read', 'owner')).toBe(403);
+    await store.deletePage(id);
+    expect(await status('write', 'owner')).toBe(409);
+    expect(await store.assetStorageBytes()).toBe(0);
+  });
+
+  it('follows the page a row belongs to, and waits on a page the agent made itself', async () => {
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    const host = await page('suggest');
+    const database = await store.createDatabase({pageId: host});
+    const [row, own] = [await store.createRow(database.id, {}), await store.createRow(database.id, {})];
+    for (const {id} of [row, own]) await store.setPageVisibility(id, 'public');
+    await store.setPageAgentEdits(own.id, 'direct');
+    const token = bearer(await mintPat());
+    expect(await open(await send(token, row.id))).toBe(false);
+    expect(await open(await send(token, own.id))).toBe(true);
+    // A database's page set to Direct says nothing about its rows.
+    await store.updateInstanceConfig({agentEdits: 'suggest'});
+    await store.setPageAgentEdits(host, 'direct');
+    expect(await open(await send(token, row.id))).toBe(false);
+
+    const made = await app().request('/api/pages', {method: 'POST', headers: {...token, 'Content-Type': 'application/json'}, body: JSON.stringify({name: 'Mine', data: snapshot()})});
+    const {id} = await made.json() as {id: string};
+    await store.setPageVisibility(id, 'public');
+    expect(await open(await send(token, id))).toBe(false);
+  });
+
+  it('is judged when it is stored, not when the upload began', async () => {
+    const put = store.putAssetAndRef.bind(store);
+    /** What happens while the bytes are on their way, after the request was let in. */
+    const during = async (id: string, change: () => Promise<unknown>, sub = 'owner') => {
+      const token = bearer(await mintPat('write', `${ISS}#${sub}`));
+      const spy = vi.spyOn(store, 'putAssetAndRef').mockImplementationOnce(async (...args) => { await change(); return put(...args); });
+      const res = await send(token, id);
+      expect(spy).toHaveBeenCalled();
+      spy.mockRestore();
+      return res;
+    };
+    const id = await page('direct');
+    expect(await open(await during(id, () => store.setPageAgentEdits(id, 'suggest')))).toBe(false);
+    expect(await open(await during(id, () => store.setPageAgentEdits(id, 'direct')))).toBe(true);
+    await store.setPageAgentEdits(id, 'inherit');
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    expect(await open(await during(id, () => store.updateInstanceConfig({agentEdits: 'suggest'})))).toBe(false);
+
+    const before = await store.assetStorageBytes();
+    const refused = async (change: () => Promise<unknown>, sub?: string) => (await during(id, change, sub)).status;
+    expect(await refused(async () => { for (const token of await store.listAgentTokens()) await store.revokeAgentToken(token.id); })).toBe(401);
+    expect(await refused(async () => { await store.setSetting(AGENT_API_SETTING_KEY, {enabled: false}); })).toBe(401);
+    await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
+    await store.setPageVisibility(id, 'restricted');
+    const share = (level: 'read' | 'write') => store.setPageAcl(id, {subject: `${ISS}#writer`, level});
+    await share('write');
+    expect(await refused(() => share('read'), 'writer')).toBe(403);
+    await share('write');
+    expect(await refused(() => store.removePageAcl(id, {subject: `${ISS}#writer`}), 'writer')).toBe(404);
+    expect(await refused(() => store.deletePage(id))).toBe(409);
+    expect(await store.assetStorageBytes()).toBe(before);
+  });
+
+  it('waits when its tool asks for that, for an agent without a token', async () => {
+    const id = await page('suggest');
+    const headers = {...await ownerHeaders(), 'Content-Type': 'image/png'};
+    const res = await app().request(`/api/assets?pageId=${id}&hold=1`, {method: 'POST', headers, body: 'a picture'});
+    expect(await open(res)).toBe(false);
+    // One that anybody can open already stays open.
+    expect(await open(await app().request(`/api/assets?pageId=${id}`, {method: 'POST', headers, body: 'a picture'}))).toBe(true);
+    expect(await open(await app().request(`/api/assets?pageId=${id}&hold=1`, {method: 'POST', headers, body: 'a picture'}))).toBe(true);
+  });
+
+  it('is no edit of the page while it waits, and only its reviewers hear of it', async () => {
+    const id = await page('suggest');
+    const token = bearer(await mintPat());
+    expect(await open(await send(token, id))).toBe(false);
+    const kinds = async (query: string, headers: Record<string, string> = {}) =>
+      (await (await app().request(`/api/pages/${id}/edits${query}`, {headers})).json() as Array<{kind: string}>).map(({kind}) => kind).filter((kind) => kind.endsWith('.upload'));
+    await expect.poll(async () => kinds('?review=1', await ownerHeaders())).toEqual(['suggestion.upload']);
+    expect(await kinds('', await ownerHeaders())).toEqual([]);
+    expect(await kinds('?review=1')).toEqual([]);
+    await store.setPageAgentEdits(id, 'direct');
+    expect(await open(await send(token, id))).toBe(true);
+    await expect.poll(async () => kinds('')).toEqual(['asset.upload']);
+  });
+
+  it('is refused for something that is no page', async () => {
+    const token = bearer(await mintPat());
+    for (const id of ['', 'plan', '../x', '\u0000', '%', '\'', 'x'.repeat(5000), '00000000-0000-4000-8000-000000000000']) {
+      for (const headers of [token, await ownerHeaders()]) {
+        const {status} = await send(headers, id);
+        expect([400, 404], `${JSON.stringify(id.slice(0, 40))} ${status}`).toContain(status);
+        // Nor can it be read.
+        if (id) expect((await app().request(`/api/pages/${encodeURIComponent(id)}`, {headers})).status, JSON.stringify(id.slice(0, 40))).toBe(404);
+      }
+    }
+    expect(await store.assetStorageBytes()).toBe(0);
   });
 });

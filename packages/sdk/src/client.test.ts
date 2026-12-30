@@ -493,6 +493,45 @@ describe('HttpDataClient assets (base64-JSON is byte-exact on the http path)', (
   });
 });
 
+describe('HttpDataClient.putAsset for a page whose changes are reviewed', () => {
+  const upload = async (policy: Response, hold: boolean) => {
+    const sent: string[] = [];
+    const client = new HttpDataClient('', undefined, {fetchImpl: async (input, init) => {
+      sent.push(`${init?.method} ${input}`);
+      return init?.method === 'POST' ? Response.json({id: 'a', ...(hold ? {held: true} : {})}, {status: 201}) : policy;
+    }});
+    const result = await client.putAsset(new Uint8Array([1]), 'image/png', 'p', {hold}).catch((error: Error & {code?: string}) => error);
+    return {result, sent};
+  };
+  const ASKED = 'GET /api/pages/p/agent-edits';
+
+  it('asks the server to hold the file, where it can', async () => {
+    const {result, sent} = await upload(Response.json({agentEdits: 'inherit', effective: 'suggest', holdsFiles: true}), true);
+    expect(result).toEqual({id: 'a', held: true});
+    expect(sent).toEqual([ASKED, 'POST /api/assets?pageId=p&hold=1']);
+  });
+
+  it.each([
+    ['says nothing about it', () => Response.json({agentEdits: 'inherit', effective: 'suggest'})],
+    ['knows no such setting', () => Response.json({error: 'not found'}, {status: 404})],
+  ])('sends nothing to an older server, which %s', async (_, policy) => {
+    const {result, sent} = await upload(policy(), true);
+    expect(result).toMatchObject({name: 'AssetUploadError', code: 'read-only'});
+    expect(sent).toEqual([ASKED]);
+  });
+
+  it('sends nothing when it could not ask', async () => {
+    const {result, sent} = await upload(Response.json({error: 'broken'}, {status: 500}), true);
+    expect(result).toMatchObject({message: expect.stringContaining('500')});
+    expect(sent).toEqual([ASKED]);
+  });
+
+  it('needs none of that where changes apply at once', async () => {
+    const {sent} = await upload(Response.json({}), false);
+    expect(sent).toEqual(['POST /api/assets?pageId=p']);
+  });
+});
+
 describe('HttpDataClient form submissions', () => {
   it('stages form files as byte-exact base64 JSON and returns an opaque token', async () => {
     let captured: {url: string; init?: RequestInit} | null = null;
@@ -895,4 +934,115 @@ it('lets a change outlive the page while the browser allows it, and never a read
   lasting.length = 0;
   await Promise.all(Array.from({length: 12}, () => title('c')));
   expect(lasting.filter(Boolean)).toHaveLength(9); // Too many at once, and the browser refuses them.
+});
+
+describe('HttpDataClient.getMyPageAccess', () => {
+  const answers = (replies: Record<string, () => Response>) => {
+    const asked: string[] = [];
+    const client = new HttpDataClient('', undefined, {
+      fetchImpl: async (input) => {
+        asked.push(String(input));
+        return (replies[String(input)] ?? (() => new Response('', {status: 500})))();
+      },
+    });
+    return {client, asked};
+  };
+  const json = (value: unknown, status = 200) => () => new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json'}});
+
+  it('comes with the page, without another request', async () => {
+    const {client, asked} = answers({'/api/pages/p': json({id: 'p', access: {edit: true}}), '/api/pages/p/access': json({edit: false})});
+    const page = client.getPage('p');
+    expect(await client.getMyPageAccess('p')).toEqual({edit: true}); // on its way
+    await page;
+    expect(await client.getMyPageAccess('p')).toEqual({edit: true}); // just here
+    expect(asked).toEqual(['/api/pages/p']);
+    expect(await client.getMyPageAccess('p', {again: true})).toEqual({edit: false});
+  });
+
+  it('comes with a database too, about its page', async () => {
+    const {client, asked} = answers({'/api/databases/d': json({id: 'd', pageId: 'p', access: {edit: true}}), '/api/pages/q/database': json({id: 'e', pageId: 'q', access: {edit: false}})});
+    void client.getDatabase('d');
+    expect(await client.getMyPageAccess('p')).toEqual({edit: true});
+    void client.getPageDatabase('q');
+    expect(await client.getMyPageAccess('q')).toEqual({edit: false});
+    expect(asked).toEqual(['/api/databases/d', '/api/pages/q/database']);
+  });
+
+  it('is nothing for a page that isn’t there, also when it was asked for a database', async () => {
+    const {client, asked} = answers({'/api/pages/p': json({}, 404), '/api/pages/p/database': json({}, 404)});
+    void client.getPage('p');
+    void client.getPageDatabase('p');
+    expect(await client.getMyPageAccess('p')).toBeNull();
+    expect(asked).toHaveLength(2);
+  });
+
+  it('isn’t taken from what the page said to another sign-in, or after a while', async () => {
+    vi.useFakeTimers();
+    let jws = 'one';
+    const asked: string[] = [];
+    const client = new HttpDataClient('', undefined, {getIdentity: () => ({jws}), fetchImpl: async (input) => {
+      asked.push(String(input));
+      return json(String(input).endsWith('/access') ? {edit: false} : {id: 'p', access: {edit: true}})();
+    }});
+    await client.getPage('p');
+    jws = 'two';
+    expect(await client.getMyPageAccess('p')).toEqual({edit: false});
+    await client.getPage('p');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await client.getMyPageAccess('p')).toEqual({edit: false});
+    vi.useRealTimers();
+  });
+
+  it.each(['getPage', 'getDatabase', 'getPageDatabase'] as const)('says nothing about somebody who signed in while %s was on its way', async (read) => {
+    let jws = 'ann';
+    const asked: Array<[string, string]> = [];
+    let arrive!: () => void;
+    const coming = new Promise<void>((resolve) => { arrive = resolve; });
+    const client = new HttpDataClient('', undefined, {getIdentity: () => ({jws}), fetchImpl: async (input) => {
+      asked.push([String(input), jws]);
+      if (String(input).endsWith('/access')) return json({edit: false})();
+      await coming;
+      return json({id: 'p', pageId: 'p', access: {edit: true}})();
+    }});
+    const found = client[read]('p');
+    jws = 'bo';
+    const mine = client.getMyPageAccess('p');
+    arrive();
+    await found;
+    expect(await mine).toEqual({edit: false});
+    expect(await client.getMyPageAccess('p')).toEqual({edit: false});
+    expect(asked.slice(1)).toEqual([['/api/pages/p/access', 'bo'], ['/api/pages/p/access', 'bo']]);
+  });
+
+  it('takes one request on an older server, whose pages don’t say it', async () => {
+    const {client, asked} = answers({'/api/pages/p': json({id: 'p'}), '/api/pages/p/acl': json([])});
+    void client.getPage('p');
+    expect(await client.getMyPageAccess('p')).toEqual({edit: true});
+    expect(asked).toEqual(['/api/pages/p', '/api/pages/p/acl']);
+  });
+
+  it('is what the server says', async () => {
+    const {client, asked} = answers({'/api/pages/p/access': json({edit: false})});
+    expect(await client.getMyPageAccess('p')).toEqual({edit: false});
+    expect(asked).toEqual(['/api/pages/p/access']);
+  });
+
+  it.each([
+    ['who may change the page', json([]), {edit: true}],
+    ['who may only read it', json({error: 'you do not have write access to this page'}, 403), {edit: false}],
+    ['who can’t open it', json({error: 'page not found'}, 404), null],
+  ])('asks an older server another way, for somebody %s', async (_who, acl, expected) => {
+    // One answers 404. Another sends its web app for every address it doesn't know.
+    for (const unknown of [json({error: 'not found'}, 404), () => new Response('<!doctype html>', {status: 200})]) {
+      const {client} = answers({'/api/pages/p/access': unknown, '/api/pages/p/acl': acl});
+      expect(await client.getMyPageAccess('p')).toEqual(expected);
+    }
+  });
+
+  it('doesn’t take trouble for an answer', async () => {
+    for (const status of [401, 500, 503]) {
+      const {client} = answers({'/api/pages/p/access': json({error: 'x'}, status)});
+      await expect(client.getMyPageAccess('p')).rejects.toThrow(String(status));
+    }
+  });
 });
