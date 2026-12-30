@@ -252,12 +252,13 @@ const WRITE_PREFIXES = ['/api/pages', '/api/suggestions', '/api/comments', '/api
 const DB_ROWS_RE = /^\/api\/databases\/[^/]+\/rows(\/.*)?$/;
 
 /**
- * SHARING / EXPOSURE sub-paths (`…/acl`, `…/visibility`, and F-4's per-view
+ * SHARING / EXPOSURE sub-paths (`…/acl`, `…/visibility`, `…/sharing`,
+ * `…/move-access`, and F-4's per-view
  * `…/capability`). DENIED for ANY PAT of ANY scope: a PAT must not create a durable
  * public-fill grant that survives the PAT's own revocation, just as it must not
  * re-share a page or flip one public. Carved out here AND independently refused at
  * the handlers (`denyPatPolicy`). */
-const SHARING_CONTROL_RE = /\/(acl|visibility|capability)$/;
+const SHARING_CONTROL_RE = /\/(acl|visibility|sharing|move-access|capability)$/;
 
 /**
  * Page AGENT-EDITS policy sub-path (`…/agent-edits`, AGED-1). The WRITE is jws-only —

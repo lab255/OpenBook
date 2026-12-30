@@ -10,7 +10,6 @@ import {HTTPException} from 'hono/http-exception';
 import {randomUUID} from './uuid';
 import type {
   AccessCtx,
-  AclEntry,
   AclLevel,
   AgentEditsPolicy,
   AgentTokenMeta,
@@ -64,7 +63,7 @@ import type {
   SuggestionUpdate,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, FULLWIDTH_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin, VERIFICATION_PROPERTY_ID} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, FULLWIDTH_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin, VERIFICATION_PROPERTY_ID, type PageMoveAccess, type PageSharing} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {canonicalId, suggestedRow, suggestionFit, WEB_PAGE_LIMITS} from '@book.dev/sdk';
@@ -74,6 +73,11 @@ import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
 import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import {isAgentApiEnabled, type AgentTokenRow} from './agentTokens';
+import {
+  accessOfAll, accessWithin, applyPatches, changeSharing, keepImportClosed, keepTrashClosed, keptAlone, keptUnder, lockAccessTree, moveSignature, planMove, readAccessNodes, sharingUnder, underAfter,
+  type AccessNodes, type MovePlan, type StoredAccessNode,
+} from './accessTree';
+import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, perList, settingOfCopy, standsAlone, type AccessNode, type PageAccess} from './pageAccess';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
@@ -637,13 +641,15 @@ const AGENT_MOVE_PLAN = `
       AND NOT ((b.place < b2.place AND a.place < a2.place) OR (b.place > b2.place AND a.place > a2.place))
   ) AS crosses
   FROM before b JOIN after a ON a.id = b.id`;
-const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AGENT_ORDER_UNREADABLE =
   'Cannot reorder pages this token cannot read; omit orderedIds to move the page without reordering its siblings';
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string');
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
 const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
+/** Each statement sees everything committed before it. */
+const SEES_COMMITTED = {isolationLevel: 'read committed'} as const;
 /** How many databases in databases are followed to find who decides about a row. */
 const MAX_HOST_DEPTH = 32;
 interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
@@ -738,6 +744,14 @@ async function assetHash(bytes: Uint8Array): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+/** An id as the database writes it. It also takes others: in capitals, or without hyphens. */
+const plainId = (id: string): string => {
+  const digits = id.replace(/[{}-]/g, '').toLowerCase();
+  return digits.length === 32 ? digits.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-') : id;
+};
+
+const textHash = (text: string): Promise<string> => assetHash(new TextEncoder().encode(text));
 
 const ASSET_ID_RE = /^[0-9a-f]{64}$/;
 const ASSET_ID_RUN_RE = /[0-9a-f]{64,}/g;
@@ -971,6 +985,10 @@ async function preflightBackup(
     if (!(AGENT_EDITS_POLICIES as readonly unknown[]).includes(access.agentEdits)) {
       throw new BackupFormatError(`invalid backup v3: page ${access.pageId} has unknown agentEdits ${JSON.stringify(access.agentEdits)}`);
     }
+    if ((access.visibilityUnder !== undefined && (access.visibilityUnder as string === 'inherit' || !PAGE_VISIBILITIES.includes(access.visibilityUnder)))
+      || (access.ownAccess !== undefined && typeof access.ownAccess !== 'boolean')) {
+      throw new BackupFormatError(`invalid backup v3: page ${access.pageId} has a malformed setting for the pages under it`);
+    }
     if (!Array.isArray(access.acl)) {
       throw new BackupFormatError(`invalid backup v3: page ${access.pageId} ACL is not an array`);
     }
@@ -998,6 +1016,9 @@ async function preflightBackup(
       }
       if (acl.level !== 'read' && acl.level !== 'write') {
         throw new BackupFormatError(`invalid backup v3: page ${access.pageId} has unknown ACL level ${JSON.stringify(acl.level)}`);
+      }
+      if (acl.under !== undefined && acl.under !== 'read' && acl.under !== 'write') {
+        throw new BackupFormatError(`invalid backup v3: page ${access.pageId} has a malformed ACL entry`);
       }
       if (typeof acl.createdAt !== 'string' || !Number.isFinite(Date.parse(acl.createdAt))) {
         throw new BackupFormatError(`invalid backup v3: page ${access.pageId} has an invalid ACL timestamp`);
@@ -1099,6 +1120,13 @@ function toBytes(value: Uint8Array | string): Uint8Array {
     return Uint8Array.from(Buffer.from(hex, 'hex'));
   }
   return value instanceof Uint8Array ? value : new Uint8Array(value);
+}
+
+/** What a move does to who can read: the plan, and whether the person shares by it. */
+interface MoveAccess {
+  plan: MovePlan;
+  shared: boolean;
+  library: EffectiveVisibility;
 }
 
 /**
@@ -1672,8 +1700,8 @@ export class PageStore {
   /** Export exactly one access-state record per live exported page. */
   private async exportPageAccess(pageIds: string[], skipped?: BackupSkippedItem[]): Promise<BackupPageAccess[]> {
     const expected = new Set(pageIds);
-    const readRows = () => this.db.query<{id: string; visibility: string; agent_edits: string}>(
-      'SELECT id, visibility, agent_edits FROM pages WHERE deleted_at IS NULL ORDER BY created_at ASC',
+    const readRows = () => this.db.query<{id: string; visibility: string; visibility_under: EffectiveVisibility | null; own_access: boolean; agent_edits: string}>(
+      'SELECT id, visibility, visibility_under, own_access, agent_edits FROM pages WHERE deleted_at IS NULL ORDER BY created_at ASC',
     );
     let rows = await readRows();
     const coherent = (): boolean => rows.length === expected.size && rows.every((row) => expected.has(row.id));
@@ -1710,6 +1738,7 @@ export class PageStore {
         email: acl.email,
         issuer: acl.issuer,
         level: acl.level,
+        ...(raw.under ? {under: raw.under} : {}),
         invitedBy: acl.invitedBy,
         createdAt: acl.createdAt,
       });
@@ -1718,6 +1747,8 @@ export class PageStore {
     return rows.map((row) => ({
       pageId: row.id,
       visibility: row.visibility as PageVisibility,
+      ...(row.visibility_under ? {visibilityUnder: row.visibility_under} : {}),
+      ...(row.own_access ? {ownAccess: true as const} : {}),
       agentEdits: row.agent_edits as AgentEditsPolicy,
       acl: aclByPage.get(row.id) ?? [],
     }));
@@ -1812,6 +1843,13 @@ export class PageStore {
       const stripped = await this.stripManagedUsage(tx, req.pages, req.databases, usage);
       // …and any entry that targets the server-managed LEDGER (LGR-3).
       const {pages, databases} = await this.stripManagedLedger(tx, stripped.pages, stripped.databases, ledger);
+      await lockAccessTree(tx);
+      const library = await this.libraryVisibility(tx);
+      // While no page shares anything with those under it, a page's place opens nothing.
+      const placeCounts = req.pageAccess?.some((access) => access.visibilityUnder || access.acl.some((acl) => acl.under))
+        || (await tx.query('SELECT 1 FROM page_acl WHERE under IS NOT NULL UNION ALL SELECT 1 FROM pages WHERE visibility_under IS NOT NULL LIMIT 1')).length > 0;
+      const nodes = placeCounts ? await readAccessNodes(tx, null) : null;
+      const before = nodes && {nodes, access: accessOfAll(nodes, nodes.keys(), library)};
       let result =
         req.mode === 'overwrite'
           ? await this.importOverwriteTx(tx, pages, databases)
@@ -1859,6 +1897,10 @@ export class PageStore {
       if (skippedPageAccessIds.size > 0) {
         await this.restrictRestoredPageIdsTx(tx, skippedPageAccessIds, result.idMap);
       }
+      if (before) {
+        const covered = [...(req.pageAccess ?? []).map((access) => access.pageId), ...skippedPageAccessIds].flatMap((id) => result.idMap[id] ?? []);
+        await keepImportClosed(tx, before, new Set(covered), library);
+      }
       if (diagnostics.length > 0) result = {...result, diagnostics};
       // OB-170: a page may carry verified per-block authorship from the instance it
       // was authored on. Credit that as a `synced` edit-log entry — in the SAME
@@ -1868,7 +1910,7 @@ export class PageStore {
       await tx.query('UPDATE import_log SET result = $2::jsonb WHERE key = $1', [key, JSON.stringify(result)]);
       return result;
     });
-    if (!imported.deduped && ((req.pageAccess?.length ?? 0) > 0 || skippedPageAccessIds.size > 0)) this.bumpAccess();
+    if (!imported.deduped) this.bumpAccess(); // it may have moved pages, or changed who they are shared with
     return imported;
   }
 
@@ -2085,15 +2127,15 @@ export class PageStore {
       const targetPageId = idMap[access.pageId];
       if (!targetPageId) continue; // a managed target stripped by the import guard
       await tx.query(
-        'UPDATE pages SET visibility = $2, agent_edits = $3 WHERE id = $1',
-        [targetPageId, access.visibility, access.agentEdits],
+        'UPDATE pages SET visibility = $2, agent_edits = $3, visibility_under = $4, own_access = $5 WHERE id = $1',
+        [targetPageId, access.visibility, access.agentEdits, access.visibilityUnder ?? null, access.ownAccess === true],
       );
       await tx.query('DELETE FROM page_acl WHERE page_id = $1', [targetPageId]);
       for (const acl of access.acl) {
         await tx.query(
-          `INSERT INTO page_acl (page_id, subject, email, issuer, level, invited_by, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [targetPageId, acl.subject, acl.email, acl.issuer, acl.level, acl.invitedBy, acl.createdAt],
+          `INSERT INTO page_acl (page_id, subject, email, issuer, level, invited_by, created_at, under)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [targetPageId, acl.subject, acl.email, acl.issuer, acl.level, acl.invitedBy, acl.createdAt, acl.under ?? null],
         );
       }
     }
@@ -2109,7 +2151,7 @@ export class PageStore {
       const targetPageId = idMap[access.pageId];
       if (!targetPageId) continue; // a managed target stripped by the import guard
       await tx.query(
-        'UPDATE pages SET visibility = \'restricted\', agent_edits = \'suggest\' WHERE id = $1',
+        'UPDATE pages SET visibility = \'restricted\', visibility_under = NULL, own_access = false, agent_edits = \'suggest\' WHERE id = $1',
         [targetPageId],
       );
       await tx.query('DELETE FROM page_acl WHERE page_id = $1', [targetPageId]);
@@ -2126,7 +2168,7 @@ export class PageStore {
       const targetPageId = idMap[sourcePageId];
       if (!targetPageId) continue; // a managed target stripped by the import guard
       await tx.query(
-        'UPDATE pages SET visibility = \'restricted\', agent_edits = \'suggest\' WHERE id = $1',
+        'UPDATE pages SET visibility = \'restricted\', visibility_under = NULL, own_access = false, agent_edits = \'suggest\' WHERE id = $1',
         [targetPageId],
       );
       await tx.query('DELETE FROM page_acl WHERE page_id = $1', [targetPageId]);
@@ -2766,6 +2808,9 @@ export class PageStore {
       captureMode = 'force';
     }
     if (prior.length === 0 && input.parentId) await this.assertPageLiveTx(tx, input.parentId);
+    const start = prior.length === 0
+      ? await this.startAccessTx(tx, {id, up: input.parentId ?? null, row: false}, input.copyOf, !!input.ownAccess)
+      : {visibility: 'inherit' as const, ownAccess: false, listed: true};
     let priorData = prior.length > 0 ? parseSnapshot(prior[0].data) : null;
     if (priorData && refreshProjection(priorData) !== priorData) {
       // Only the format-migration case takes this lock. Recheck after locking so
@@ -2961,10 +3006,10 @@ export class PageStore {
       // FROM` compares the *normalized* jsonb value, so a different key order or
       // whitespace alone doesn't count as a change. A skipped update also leaves
       // `updated_at` untouched, so the mirror/watcher don't see a phantom edit.
-      `INSERT INTO pages (id, name, data, parent_id, position, listed, updated_at)
+      `INSERT INTO pages (id, name, data, parent_id, position, listed, own_access, visibility, updated_at)
        VALUES ($1, $2, $3::jsonb, $4,
          (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE parent_id IS NOT DISTINCT FROM $4),
-         COALESCE($5, true), now())
+         COALESCE($5, true), $7, $8, now())
        ON CONFLICT (id) DO UPDATE
          SET name = EXCLUDED.name,
              data = EXCLUDED.data,
@@ -2975,7 +3020,7 @@ export class PageStore {
             OR pages.name IS DISTINCT FROM EXCLUDED.name)
        RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
          (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
-      [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, input.listed ?? null, replacement],
+      [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, start.listed ? input.listed ?? null : false, replacement, start.ownAccess, start.visibility],
     );
     // ON CONFLICT locks/rechecks the current row, including after a concurrent
     // trash commits. Refusal rolls back the speculative version capture above.
@@ -2988,6 +3033,7 @@ export class PageStore {
       if (existing[0].deleted_at != null) throw new PageTrashedError();
       return pageFromRow(existing[0]);
     }
+    if (prior.length === 0 && input.copyOf) await this.keepCopyWithMakerTx(tx, id, author);
     return pageFromRow(rows[0]);
   }
 
@@ -3065,12 +3111,17 @@ export class PageStore {
    * move that would create a cycle (the new parent is the page itself or one of
    * its descendants) by returning `null`; also returns `null` when the page is
    * missing. Runs in one transaction so the tree never observes a half-move.
+   *
+   * A move opens the page, and those under it, to nobody new: whatever would is kept out
+   * of the new place's sharing. `confirm`, from {@link moveAccess}, lets exactly the people
+   * in that the person was shown. What the page had from its old place ends either way.
    */
   async movePage(
     id: string,
     parentId: string | null,
     orderedIds: string[],
     author?: Principal,
+    confirm?: string,
   ): Promise<StoredPage | null> {
     if (author?.verifiedVia === 'pat') {
       // The body is caller-supplied JSON. Refuse anything but ids before any SQL:
@@ -3142,6 +3193,7 @@ export class PageStore {
         return store.getPage(id);
       }, parentId === null);
     }
+    [id, parentId] = [plainId(id), parentId && plainId(parentId)];
     // LGR-3: a ledger page is never the MOVED page, and a ledger page is never
     // the DESTINATION parent — splicing a foreign page into the ledger subtree
     // is exactly what `stripManagedLedger` refuses on the import path, so the
@@ -3151,7 +3203,9 @@ export class PageStore {
     // skip-set, which refuses to re-home a ledger host page.)
     await this.assertNotLedgerPage(id);
     if (parentId) await this.assertNotLedgerPage(parentId);
+    let access: MoveAccess | null = null;
     const ok = await this.pageWriteTx(async (tx) => {
+      const turn = await this.lockMoveAccessTx(tx, id, parentId);
       await this.assertRowHostLiveTx(tx, id);
       if (parentId) await this.assertPageLiveTx(tx, parentId);
       const exists = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
@@ -3173,8 +3227,10 @@ export class PageStore {
         if (cycle.length > 0) return false;
       }
 
+      access = await this.planMoveAccessTx(tx, id, parentId, turn, author, confirm);
       const moved = await tx.query('UPDATE pages SET parent_id = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id', [id, parentId]);
       if (moved.length === 0) return false;
+      if (access) await this.settleMoveTx(tx, id, access);
       for (let i = 0; i < orderedIds.length; i += 1) {
         // No-op-skip (ER-9): only write rows whose position actually changes — the
         // same `IS DISTINCT FROM` guard `upsertPage` uses — so a renumber that leaves
@@ -3201,15 +3257,83 @@ export class PageStore {
       }
       return true;
     });
-    // NOTE (Collab T1, access epoch): reparenting deliberately does NOT bumpAccess
-    // today — a page's read decision is independent of its parent because ancestor
-    // visibility-INHERITANCE isn't implemented (see `effectiveVisibility`, which only
-    // resolves a page's OWN `inherit` to the instance default, not to an ancestor).
-    // WHEN the ancestor-walk lands, a move (and a parent's visibility/ACL change)
-    // becomes read-access-relevant for the whole subtree → add a `bumpAccess()` here
-    // (and bump on a parent's visibility/ACL mutation for its descendants) so the
-    // live read-gate cache can't serve a now-stale decision.
+    if (ok && access) this.bumpAccess(); // a page's place can decide who reads it, and those under it
     return ok ? this.getPage(id) : null;
+  }
+
+  /** True when the page would get another parent. Moves that can change who reads a page take turns. */
+  private async lockMoveAccessTx(tx: Db, id: string, parentId: string | null, locked = false): Promise<boolean> {
+    const [now] = await tx.query<{parent_id: string | null}>('SELECT parent_id FROM pages WHERE id = $1', [id]);
+    if (!now || now.parent_id === parentId) return false;
+    if (!locked) await lockAccessTree(tx);
+    return true;
+  }
+
+  /** What the move does to who can read, or null when it can't change that. */
+  private async planMoveAccessTx(tx: Db, id: string, parentId: string | null, turn: boolean, author?: Principal, confirm?: string): Promise<MoveAccess | null> {
+    if (!await this.lockMoveAccessTx(tx, id, parentId, turn)) return null; // read again: the page is locked now
+    const library = await this.libraryVisibility(tx);
+    // Most moves are between places that share nothing with the pages under them.
+    const nodes = await readAccessNodes(tx, parentId ? [id, parentId] : [id]);
+    const page = nodes.get(id);
+    const access = foldAccess(nodes, library);
+    if (page && !page.ownAccess && ![page.up, page.row ? null : parentId].some((up) => up && handsOn(access(up)))) return null;
+    const plan = await planMove(tx, id, parentId, library);
+    const shared = plan.opened.length > 0 && confirm !== undefined;
+    if (shared) await this.assertMoveConfirmedTx(tx, plan, parentId, author, confirm);
+    return {plan, shared, library};
+  }
+
+  /** The person sharing by a move was shown these people, and may let them in. */
+  private async assertMoveConfirmedTx(tx: Db, plan: MovePlan, parentId: string | null, author: Principal | undefined, confirm: string): Promise<void> {
+    if (await textHash(moveSignature(plan)) !== confirm) {
+      throw new HTTPException(409, {message: 'who can open the new place has changed; look again before moving'});
+    }
+    if (!author) return;
+    const can = await this.accessCheck(tx, author, plan);
+    if ((parentId && !can(parentId).canRead) || !plan.opened.every((page) => can(page.id).canWrite)) {
+      throw new HTTPException(403, {message: 'only someone who can change all of these pages can share them'});
+    }
+  }
+
+  private async settleMoveTx(tx: Db, id: string, {plan, shared, library}: MoveAccess): Promise<void> {
+    const nodes = await readAccessNodes(tx, [...plan.access.keys()]);
+    const page = nodes.get(id)!;
+    const up = page.up ? foldAccess(nodes, library)(page.up) : null;
+    // Where nothing comes from above, there is nothing to stay out of.
+    if (page.ownAccess && (shared || !up?.passes.visibility && !up?.passes.grants.length)) {
+      await applyPatches(tx, nodes, new Map([[id, {visibility: page.visibility, visibilityUnder: page.visibilityUnder, ownAccess: false}]]));
+    }
+    if (shared) await keepTrashClosed(tx, nodes, plan.access, library);
+    else await applyPatches(tx, nodes, keepClosed(nodes, plan.access, library));
+  }
+
+  /** Who a move would let in, and whether it shuts anybody out. */
+  async moveAccess(id: string, parentId: string | null, principal: Principal): Promise<PageMoveAccess> {
+    [id, parentId] = [plainId(id), parentId && plainId(parentId)];
+    return dependencyTransaction(this.db, async (tx) => {
+      const [now] = await tx.query<{parent_id: string | null}>('SELECT parent_id FROM pages WHERE id = $1', [id]);
+      if (!now || now.parent_id === parentId) return {opens: null, closes: false};
+      const plan = await planMove(tx, id, parentId, await this.libraryVisibility(tx));
+      if (!plan.opened.length) return {opens: null, closes: plan.closes};
+      const can = await this.accessCheck(tx, principal, plan);
+      const people = new Map<string, {name: string; from: string}>();
+      for (const {people: added} of plan.opened) {
+        for (const grant of added) people.set(grant.subject ?? grant.email!, {name: grant.email ?? grant.subject!, from: grant.on});
+      }
+      const scopes = plan.opened.flatMap(({scope}) => (scope && scope !== 'restricted' ? [scope] : []));
+      return {
+        opens: {
+          pages: plan.opened.length,
+          visibility: (['public', 'authenticated', 'members'] as const).find((scope) => scopes.includes(scope)) ?? null,
+          people: people.size,
+          names: [...people.values()].every(({from}) => can(from).canWrite) ? [...people.values()].map(({name}) => name) : null,
+          allowed: plan.opened.every((page) => can(page.id).canWrite),
+          confirm: await textHash(moveSignature(plan)),
+        },
+        closes: plan.closes,
+      };
+    });
   }
 
   /** Non-durable relay admission deliberately takes no transaction or row lock. */
@@ -3264,12 +3388,14 @@ export class PageStore {
     await this.checkPageAncestry(tx, pageId, true, true);
   }
 
-  /** Retry a deadlock victim in a fresh transaction; never expose a database 500. */
+  /** Retry a deadlock victim in a fresh transaction; never expose a database 500. What is
+   *  read after waiting for a lock has to be what the other transaction left, whatever the
+   *  server's default is: see {@link SEES_COMMITTED}. */
   private async pageWriteTx<T>(write: (tx: Db) => Promise<T>): Promise<T> {
     // The token gate owns its eight-attempt policy, including the final response.
-    if (this.agentRetryOwned) return dependencyTransaction(this.db, write);
+    if (this.agentRetryOwned) return dependencyTransaction(this.db, write, SEES_COMMITTED);
     for (let attempt = 0; ; attempt++) {
-      try { return await dependencyTransaction(this.db, write); }
+      try { return await dependencyTransaction(this.db, write, SEES_COMMITTED); }
       catch (error) {
         if ((error as {code?: string}).code !== '40P01') throw error;
         if (attempt >= 2) throw new HTTPException(409, {message: 'page write conflicted; retry the operation'});
@@ -3479,7 +3605,7 @@ export class PageStore {
           const after = await selected();
           if (JSON.stringify(before) !== JSON.stringify(after)) throw changed;
           return write(new PageStore(tx, this.sharedState, true, this.requireJsonRevision), after.policy);
-        });
+        }, SEES_COMMITTED);
       } catch (error) {
         // 40P01 deadlock_detected, 40001 serialization_failure: this attempt was
         // rolled back (to its savepoint under Idempotency-Key), releasing the
@@ -4304,10 +4430,12 @@ export class PageStore {
     // attributed to its (verified) creator (OB-170).
     const stamped = stampSnapshotMtimes(null, input.data ?? emptyPageSnapshot(), new Date().toISOString());
     const data = stampSnapshotAuthors(null, stamped, verifiedSubject(author));
-    const visibility: PageVisibility = input.restrictIfPublic && (await this.reachesNonMembersTx(tx, databaseId)) ? 'restricted' : 'inherit';
+    const start = await this.startAccessTx(tx, {id, up: input.copyOf ? await this.hostPageTx(tx, databaseId) : null, row: true}, input.copyOf);
+    const {visibility, ownAccess} = input.restrictIfPublic && (await this.sharesNewRowTx(tx, databaseId))
+      ? {visibility: 'restricted' as const, ownAccess: false} : start;
     const rows = await tx.query<PageRow>(
-      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, visibility, position, updated_at)
-       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb, $7,
+      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, visibility, own_access, listed, position, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb, $7, $8, $9,
          (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE database_id = $4), now())
        RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at, NULL AS hosted_database_id`,
       [
@@ -4318,17 +4446,73 @@ export class PageStore {
         JSON.stringify(input.properties ?? {}),
         input.parentId ?? null,
         visibility,
+        ownAccess,
+        start.listed,
       ],
     );
+    if (input.copyOf) await this.keepCopyWithMakerTx(tx, id, author);
     return visibility === 'restricted' ? {...pageFromRow(rows[0]), restricted: true} : pageFromRow(rows[0]);
   }
 
-  /** Whether a row that inherits its visibility could be read by people who are not members. */
-  private async reachesNonMembersTx(tx: Db, databaseId: string): Promise<boolean> {
-    const [host] = await tx.query<{visibility: PageVisibility}>(
-      'SELECT p.visibility FROM databases d JOIN pages p ON p.id = d.page_id WHERE d.id = $1', [databaseId]);
-    const scope = host && host.visibility !== 'inherit' ? host.visibility : (await new PageStore(tx).getInstanceConfig()).defaultVisibility;
-    return scope === 'public' || scope === 'authenticated';
+  /** Whether a new row could be read by people who are not members, or by somebody the
+   *  pages above it are shared with. */
+  private async sharesNewRowTx(tx: Db, databaseId: string): Promise<boolean> {
+    await lockAccessTree(tx);
+    const host = await this.hostPageTx(tx, databaseId);
+    if (!host) return true;
+    const {visibility, grants} = accessAt(await readAccessNodes(tx, [host]), {id: databaseId, up: host, row: true}, await this.libraryVisibility(tx));
+    return visibility === 'public' || visibility === 'authenticated' || grants.length > 0;
+  }
+
+  private async hostPageTx(tx: Db, databaseId: string): Promise<string | null> {
+    return (await tx.query<{page_id: string}>('SELECT page_id FROM databases WHERE id = $1', [databaseId]))[0]?.page_id ?? null;
+  }
+
+  /**
+   * The setting that a new page or row starts with. A copy is as closed as its original,
+   * and as much left out of lists, and `apart` keeps the page out of what is shared around it. Holds the tree's lock, so
+   * that a share made at the same moment either counts here or finds the new page there.
+   */
+  private async startAccessTx(
+    tx: Db, at: Pick<AccessNode, 'id' | 'up' | 'row'>, copyOf: string | undefined, apart = false,
+  ): Promise<{visibility: PageVisibility; ownAccess: boolean; listed: boolean}> {
+    const up = at.up && plainId(at.up);
+    const none = {visibility: 'inherit' as const, ownAccess: false, listed: true};
+    if (!copyOf && !(apart && up)) return none;
+    await lockAccessTree(tx);
+    const original = copyOf && plainId(copyOf);
+    const nodes = await readAccessNodes(tx, [original, up].filter((id): id is string => !!id));
+    if (original && !nodes.has(original)) throw new HTTPException(404, {message: 'the page to copy was not found'});
+    const from = original ? nodes.get(original)! : none;
+    return {...settingOfCopy({...from, ownAccess: from.ownAccess || apart}, nodes, {...at, up}, await this.libraryVisibility(tx)), listed: from.listed};
+  }
+
+  /** Somebody added to the original by name can open the copy they made of it. */
+  private async keepCopyWithMakerTx(tx: Db, id: string, author?: Principal): Promise<void> {
+    if (author?.verifiedVia !== 'jws' || !author.subject) return;
+    const can = await this.accessCheck(tx, author, {nodes: await readAccessNodes(tx, [id])});
+    if (can(id).canWrite) return;
+    await tx.query('INSERT INTO page_acl (page_id, subject, level, invited_by) VALUES ($1, $2, \'write\', $2)', [id, author.subject]);
+  }
+
+  private async libraryVisibility(tx: Db): Promise<EffectiveVisibility> {
+    return (await new PageStore(tx).getInstanceConfig()).defaultVisibility ?? 'members';
+  }
+
+  /** What a principal can do on each of the pages that were read. */
+  private async accessCheck(tx: Db, principal: Principal, {nodes}: {nodes: AccessNodes}): Promise<(id: string, then?: {node: StoredAccessNode; access: PageAccess}) => Decision> {
+    const base = await new PageStore(tx).accessBase(principal);
+    const access = foldAccess(nodes, base.full.defaultVisibility ?? 'members');
+    // With the same people and settings, a page gets the same decision.
+    const known = perList<PageAccess['grants'], Map<string, Decision>>(() => new Map());
+    return (id, then = {node: nodes.get(id)!, access: access(id)!}) => {
+      const {node, access: {grants, visibility}} = then;
+      const same = `${node.visibility} ${visibility} ${node.trashed}`;
+      const decisions = known(grants);
+      let decision = decisions.get(same);
+      if (!decision) decisions.set(same, decision = this.decide(principal, node, then.access, base));
+      return decision;
+    };
   }
 
   /**
@@ -5862,12 +6046,22 @@ export class PageStore {
 
   /** A page's stored audience scope plus its independent discovery posture, or
    *  `null` when the page doesn't exist. */
-  async getPageVisibility(pageId: string): Promise<PageVisibilitySettings | null> {
-    const rows = await this.db.query<{visibility: string; listed: boolean}>(
-      'SELECT visibility, listed FROM pages WHERE id = $1',
-      [pageId],
-    );
-    return rows.length > 0 ? {visibility: rows[0].visibility as PageVisibility, listed: rows[0].listed} : null;
+  async getPageVisibility(pageId: string, principal?: Principal): Promise<PageVisibilitySettings | null> {
+    pageId = plainId(pageId);
+    const nodes = await readAccessNodes(this.db, [pageId]);
+    const page = nodes.get(pageId);
+    if (!page) return null;
+    const base = principal && await this.accessBase(principal);
+    const library = (base?.full ?? await this.getInstanceConfig()).defaultVisibility ?? 'members';
+    const {visibility, from} = foldAccess(new Map([...nodes, [pageId, {...page, visibility: 'inherit' as const, ownAccess: false}]]), library)(pageId)!;
+    const own = from ? nodes.get(from)!.visibility : null;
+    const underVisibility = page.visibilityUnder && foldAccess(nodes, library)(pageId)!.passes.visibility;
+    const named = from && (!principal || this.decide(principal, nodes.get(from)!, foldAccess(nodes, library)(from)!, base!).canRead);
+    return {
+      visibility: page.visibility, listed: page.listed, under: !!page.visibilityUnder && page.visibilityUnder === page.visibility, ownAccess: page.ownAccess,
+      ...(underVisibility && underVisibility !== page.visibility ? {underVisibility} : {}),
+      above: from ? {visibility, page: named ? {id: from, name: nodes.get(from)!.name} : null, ...(own === visibility ? {} : {differs: true as const})} : null,
+    };
   }
 
   /**
@@ -5888,12 +6082,17 @@ export class PageStore {
    * `internal: true` is the seed's own path ({@link LedgerStore.ensureSetup}),
    * which sets `restricted` on pages that are only becoming ledger hosts moments
    * later — it bypasses the guard, and nothing outside the store passes it.
+   *
+   * `under` extends the setting to the pages under this one, and `ownAccess` keeps the page
+   * out of what is above it. Neither may open a page that `by` can't change. A page under
+   * this one opens to nobody new unless the update includes those pages.
    */
   async setPageVisibility(
     pageId: string,
     value: PageVisibility | PageVisibilityUpdate,
-    opts: {internal?: boolean} = {},
+    opts: {internal?: boolean; by?: Principal} = {},
   ): Promise<boolean> {
+    pageId = plainId(pageId);
     const update: PageVisibilityUpdate = typeof value === 'string' ? {visibility: value} : value;
     if (!opts.internal && update.visibility !== undefined && update.visibility !== 'restricted' && (await this.isLedgerHostPage(pageId))) {
       throw new LedgerError(
@@ -5901,22 +6100,38 @@ export class PageStore {
         'the ledger and its databases must stay restricted — share them with per-page ACL grants instead of changing their visibility scope',
       );
     }
+    if ((update.under || update.underForAll) && !opts.internal && await this.isLedgerPage(pageId)) throw new LedgerError('managed', 'the ledger is shared page by page');
     const changed = await this.pageWriteTx(async (tx) => {
+      await lockAccessTree(tx);
       await this.assertPageLiveTx(tx, pageId);
-      const rows = await tx.query<{visibility: string; listed: boolean}>(
-        'SELECT visibility, listed FROM pages WHERE id = $1',
+      const [before] = await tx.query<{visibility: PageVisibility; visibility_under: EffectiveVisibility | null; own_access: boolean; listed: boolean}>(
+        'SELECT visibility, visibility_under, own_access, listed FROM pages WHERE id = $1',
         [pageId],
       );
-      if (rows.length === 0) return null;
-      const before = rows[0];
-      await tx.query(
-        `UPDATE pages
-         SET visibility = COALESCE($2, visibility), listed = COALESCE($3, listed)
-         WHERE id = $1`,
-        [pageId, update.visibility ?? null, update.listed ?? null],
-      );
-      return (update.visibility !== undefined && update.visibility !== before.visibility)
-        || (update.listed !== undefined && update.listed !== before.listed);
+      if (!before) return null;
+      const visibility = update.visibility ?? before.visibility;
+      if (update.under && visibility === 'inherit' && update.visibility === undefined) throw new HTTPException(400, {message: 'choose who can open this page before including the pages under it'});
+      // Left out, what the pages under this one have stays as it is, unless the page itself
+      // becomes more closed than that.
+      const stated = update.underForAll ?? update.under;
+      const had = before.visibility_under;
+      const ownAccess = update.ownAccess ?? before.own_access;
+      const under = stated !== undefined ? (stated && visibility !== 'inherit' ? visibility : null)
+        : had && update.visibility !== undefined ? keptUnder(await readAccessNodes(tx, [pageId]), pageId, visibility, ownAccess, await this.libraryVisibility(tx)) : had;
+      // To put a page back with what is above it, and nothing else, is for all of them.
+      const includes = stated ?? (update.ownAccess === false && update.visibility === undefined);
+      const listed = update.listed ?? before.listed;
+      const write = async () => {
+        await tx.query(
+          'UPDATE pages SET visibility = $2, visibility_under = $3, own_access = $4, listed = $5 WHERE id = $1',
+          [pageId, visibility, under, ownAccess, listed],
+        );
+        if (update.underForAll !== undefined) await tx.query('UPDATE page_acl SET under = CASE WHEN $2 THEN level END WHERE page_id = $1', [pageId, update.underForAll]);
+      };
+      const audience = update.underForAll !== undefined || visibility !== before.visibility || under !== before.visibility_under || ownAccess !== before.own_access;
+      if (audience) await this.changeSharingTx(tx, pageId, opts.by, includes, write);
+      else if (listed !== before.listed) await write();
+      return audience || listed !== before.listed;
     });
     if (changed) this.bumpAccess(); // audience or discovery flip invalidates stream gates (UP-1 / Collab T1)
     return changed !== null;
@@ -5970,9 +6185,7 @@ export class PageStore {
 
   /** What the summary says about people and pages, without forms and agent tokens. */
   async libraryAccess(): Promise<Omit<AccessSummary, 'forms' | 'agents'>> {
-    const [config, members, pageGrants, openPages, closedPages] = await Promise.all([
-      this.getInstanceConfig(), this.listMembers(), this.listPageGrants(), this.listOpenPages(), this.countClosedPages(),
-    ]);
+    const [config, members] = await Promise.all([this.getInstanceConfig(), this.listMembers()]);
     return {
       ownerSubject: config.ownerSubject ?? null,
       guestAccess: config.guestAccess,
@@ -5981,42 +6194,45 @@ export class PageStore {
       emailAuthority: config.emailAuthority ?? null,
       members,
       membersFollowLibrary: config.libraryBinding !== undefined,
-      pageGrants,
-      openPages,
-      closedPages,
+      ...await this.librarySharing(config.defaultVisibility ?? 'members'),
     };
   }
 
-  /** Every page shared with a person, across the library. */
-  async listPageGrants(): Promise<AccessPageGrant[]> {
-    const rows = await this.db.query<AclRow & PageRefRow>(
-      `SELECT a.*, ${PAGE_REF_COLS} FROM page_acl a JOIN pages p ON p.id = a.page_id
-       ORDER BY lower(p.name), p.id, a.created_at`,
-    );
-    return rows.map((row) => ({...aclFromRow(row), page: pageRefFromRow(row)}));
-  }
-
-  /** Every page or row whose own setting opens it beyond the roster. */
-  async listOpenPages(): Promise<AccessOpenPage[]> {
-    const rows = await this.db.query<PageRefRow & {visibility: AccessOpenPage['visibility']; listed: boolean; rows: number}>(
-      `SELECT p.visibility, p.listed, ${PAGE_REF_COLS},
-         (SELECT count(*)::int FROM databases d JOIN pages r ON r.database_id = d.id
-          WHERE d.page_id = p.id AND r.visibility = 'inherit' AND r.deleted_at IS NULL) AS rows
-       FROM pages p
-       WHERE p.visibility IN ('public', 'authenticated') ORDER BY lower(p.name), p.id`,
-    );
-    return rows.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed, rows: row.rows}));
-  }
-
-  /** Pages and rows whose own setting, or their database's, keeps out visitors who aren't signed in. */
-  private async countClosedPages(): Promise<number> {
-    const [{n}] = await this.db.query<{n: number}>(
-      `SELECT count(*)::int AS n FROM pages p
-       LEFT JOIN databases d ON d.id = p.database_id LEFT JOIN pages host ON host.id = d.page_id
-       WHERE p.deleted_at IS NULL
-         AND COALESCE(NULLIF(p.visibility, 'inherit'), host.visibility, 'inherit') NOT IN ('inherit', 'public')`,
-    );
-    return n;
+  /** Every page shared with a person, every one whose own setting opens it beyond the
+   *  roster, and how many pages keep visitors out who aren't signed in. */
+  private async librarySharing(library: EffectiveVisibility): Promise<Pick<AccessSummary, 'pageGrants' | 'openPages' | 'closedPages'>> {
+    const [grants, open, nodes] = await Promise.all([
+      this.db.query<AclRow & PageRefRow>(
+        `SELECT a.*, ${PAGE_REF_COLS} FROM page_acl a JOIN pages p ON p.id = a.page_id ORDER BY lower(p.name), p.id, a.created_at`,
+      ),
+      this.db.query<PageRefRow & {visibility: AccessOpenPage['visibility']; listed: boolean}>(
+        `SELECT p.visibility, p.listed, ${PAGE_REF_COLS} FROM pages p
+         WHERE p.visibility IN ('public', 'authenticated') ORDER BY lower(p.name), p.id`,
+      ),
+      readAccessNodes(this.db, null),
+    ]);
+    const person = (from: string, {subject, email}: {subject?: string | null; email?: string | null}): string => `${from} ${subject ?? email}`;
+    const opened = new Map<string, {pages: number; rows: number}>();
+    const count = (at: string, row: boolean): void => {
+      const n = opened.get(at) ?? {pages: 0, rows: 0};
+      n[row ? 'rows' : 'pages'] += 1;
+      opened.set(at, n);
+    };
+    const opens = (at: string) => opened.get(at) ?? {pages: 0, rows: 0};
+    const access = foldAccess(nodes, library);
+    let closedPages = 0;
+    for (const node of nodes.values()) {
+      if (node.trashed) continue;
+      const now = access(node.id)!;
+      if (now.from && now.visibility !== 'public') closedPages += 1;
+      if (now.from && now.from !== node.id) count(now.from, node.row);
+      for (const {from, grant} of now.grants) if (from !== node.id) count(person(from, grant), node.row);
+    }
+    return {
+      pageGrants: grants.map((row) => ({...aclFromRow(row), page: pageRefFromRow(row), ...opens(person(row.page_id, row))})),
+      openPages: open.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed, ...opens(row.ref_id)})),
+      closedPages,
+    };
   }
 
   /** Every page that lets agents change it without review. */
@@ -6061,8 +6277,12 @@ export class PageStore {
    * `emailAuthority`, B1). `page_acl` is PK-less, so the grant is keyed on
    * `(page_id, subject)` or `(page_id, lower(email))` [Quinn]: any existing grant
    * for that key is replaced (delete-then-insert in one transaction).
+   *
+   * With `under`, the pages under this one are shared along with it, and `by` has to be
+   * able to change every one of them.
    */
-  async setPageAcl(pageId: string, grant: AclGrantInput): Promise<PageAcl> {
+  async setPageAcl(pageId: string, grant: AclGrantInput, by?: Principal): Promise<PageAcl> {
+    pageId = plainId(pageId);
     const email = normalizeEmail(grant.email);
     const subject = grant.subject ?? null;
     if (!subject === !email) {
@@ -6071,20 +6291,25 @@ export class PageStore {
     const issuer = email
       ? (grant.issuer ?? (await this.getInstanceConfig()).emailAuthority ?? DEFAULT_ACCOUNT_URL)
       : null;
+    if (grant.under && await this.isLedgerPage(pageId)) throw new LedgerError('managed', 'the ledger is shared page by page');
     return this.pageWriteTx(async (tx) => {
+      await lockAccessTree(tx);
       await this.assertPageLiveTx(tx, pageId);
-      if (subject) {
-        await tx.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2', [pageId, subject]);
-      } else {
-        await tx.query('DELETE FROM page_acl WHERE page_id = $1 AND lower(email) = $2', [pageId, email]);
-      }
-      const rows = await tx.query<AclRow>(
-        `INSERT INTO page_acl (page_id, subject, email, issuer, level, invited_by)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING ${ACL_COLS}`,
-        [pageId, subject, email, issuer, grant.level, grant.invitedBy ?? null],
-      );
-      return aclFromRow(rows[0]);
+      const key = subject ? 'subject = $2' : 'lower(email) = $2';
+      const [had] = await tx.query<{level: AclLevel; under: AclLevel | null}>(`SELECT level, under FROM page_acl WHERE page_id = $1 AND ${key}`, [pageId, subject ?? email]);
+      // Left out, the person can do no more on the pages under this one than before.
+      const under = grant.under === undefined ? had?.under && lowerLevel(lowerLevel(had.under, had.level), grant.level) : grant.under ? grant.level : null;
+      const replace = async (): Promise<PageAcl> => {
+        await tx.query(`DELETE FROM page_acl WHERE page_id = $1 AND ${key}`, [pageId, subject ?? email]);
+        const rows = await tx.query<AclRow>(
+          `INSERT INTO page_acl (page_id, subject, email, issuer, level, invited_by, under)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING ${ACL_COLS}`,
+          [pageId, subject, email, issuer, grant.level, grant.invitedBy ?? null, under ?? null],
+        );
+        return aclFromRow(rows[0]);
+      };
+      return under ? this.changeSharingTx(tx, pageId, by, !!grant.under, replace) : replace();
     }).then(async (acl) => {
       this.bumpAccess(); // a new per-page grant changes read decisions (Collab T1)
       // LGR-3 F3: sharing the ledger is permitted (ACL grants are the sanctioned
@@ -6099,6 +6324,54 @@ export class PageStore {
       }
       return acl;
     });
+  }
+
+  /** Change how a page is shared, and refuse if that includes or opens a page under it that
+   *  `by` can't change. */
+  private async changeSharingTx<T>(tx: Db, pageId: string, by: Principal | undefined, includes: boolean, change: () => Promise<T>): Promise<T> {
+    let result!: T;
+    const affected = await changeSharing(tx, pageId, await this.libraryVisibility(tx), includes, async () => {result = await change();});
+    if (by && affected.access.size) {
+      const can = await this.accessCheck(tx, by, affected);
+      if (![...affected.access.keys()].every((id) => can(id).canWrite)) {
+        throw new HTTPException(403, {message: 'only someone who can change every page under this one can share them with it'});
+      }
+    }
+    return result;
+  }
+
+  /** What sharing a page with those under it takes in, and who reaches it from above. */
+  async pageSharing(pageId: string, principal: Principal): Promise<PageSharing> {
+    pageId = plainId(pageId);
+    const {library, within, can} = await dependencyTransaction(this.db, async (tx) => {
+      const library = await this.libraryVisibility(tx);
+      const within = await accessWithin(tx, [pageId], library);
+      return {library, within, can: await this.accessCheck(tx, principal, within)};
+    });
+    // All is read. Under thousands of pages the rest takes a while too, so let others go first.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const {nodes} = within;
+    const page = nodes.get(pageId)!;
+    // What anybody was added to above is for those to know who manage that page.
+    const above = page.up ? foldAccess(nodes, library)(page.up)!.passes.grants : [];
+    const shown = above.filter(({from}) => can(from).canWrite).map(({from, grant}) => ({
+      subject: grant.subject ?? null, email: grant.email ?? null, level: grant.level, page: {id: from, name: nodes.get(from)!.name},
+    }));
+    const who = ({subject, email}: {subject?: string | null; email?: string | null}): string => subject ?? email!.toLowerCase();
+    const known = new Set(shown.map(who));
+    const after = underAfter(nodes, pageId, library, (id) => can(id).canRead);
+    const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
+    const others = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
+    return {
+      people: sharingUnder(nodes, pageId, library, 'people', can),
+      visibility: sharingUnder(nodes, pageId, library, 'visibility', can),
+      keeps: keptAlone(within, pageId, library, (id, then) => can(id, then).canRead),
+      ...(after ? {underAfter: after} : {}),
+      above: standsAlone(page) ? [] : shown,
+      moreAbove: standsAlone(page) ? 0 : more,
+      // One that is closed and also kept separate would still be kept separate without its setting.
+      ...(!above.length ? {} : page.visibility === 'restricted' ? page.ownAccess ? {} : {wouldReach: others} : page.ownAccess ? {apartFrom: others} : {}),
+    };
   }
 
   /** Remove a per-page ACL grant, keyed on `(page_id, subject)` or
@@ -6159,6 +6432,15 @@ export class PageStore {
           RETURNING id`,
         [subject, email, authority],
       );
+      // Somebody added twice, by account and by address, keeps the most of both.
+      const merged = await tx.query(
+        `UPDATE page_acl s SET level = GREATEST(s.level, pa.level), under = GREATEST(s.under, pa.under)
+           FROM page_acl pa
+          WHERE s.subject = $3 AND pa.page_id = s.page_id AND lower(pa.email) = $1 AND pa.issuer = $2
+            AND (pa.level > s.level OR pa.under IS NOT NULL)
+          RETURNING s.page_id`,
+        [email, authority, subject],
+      );
       await tx.query(
         `DELETE FROM page_acl pa
           WHERE pa.email IS NOT NULL AND lower(pa.email) = $1 AND pa.issuer = $2
@@ -6173,7 +6455,7 @@ export class PageStore {
       );
       // A claim re-keys invited grants to the now-signed-in subject — its access
       // is live this same request, so invalidate the live read-gate cache too.
-      if (members.length > 0 || acls.length > 0) this.bumpAccess();
+      if (members.length > 0 || acls.length > 0 || merged.length > 0) this.bumpAccess();
       return {members: members.length, acls: acls.length};
     });
   }
@@ -6211,59 +6493,6 @@ export class PageStore {
     };
   }
 
-  /** The page's stored scope, discovery posture, and database membership (NO
-   *  `deleted_at` filter, so it resolves a trashed page or a database row alike),
-   *  or `null` if absent. */
-  private async pageAccessRow(pageId: string): Promise<{
-    visibility: PageVisibility;
-    listed: boolean;
-    databaseId: string | null;
-    trashed: boolean;
-  } | null> {
-    const rows = await this.db.query<{visibility: string; listed: boolean; database_id: string | null; trashed: boolean}>(
-      'SELECT visibility, listed, database_id, deleted_at IS NOT NULL AS trashed FROM pages WHERE id = $1',
-      [pageId],
-    );
-    if (rows.length === 0) return null;
-    return {
-      visibility: rows[0].visibility as PageVisibility,
-      listed: rows[0].listed,
-      databaseId: rows[0].database_id ?? null,
-      trashed: rows[0].trashed,
-    };
-  }
-
-  /** Resolve `inherit` to an effective scope (§2.2/N9): a database row via its
-   *  database HOST PAGE, an ordinary page straight to the instance default. The
-   *  ancestor PARENT walk (and the host's own parent walk) is OB-207.
-   *
-   *  Collab T1 (access epoch) hook: because this does NOT yet walk ancestors, a
-   *  page's read decision depends only on its OWN visibility/ACL — so `movePage`
-   *  needs no `bumpAccess`. WHEN OB-207 makes a parent's scope inheritable, a
-   *  parent's visibility/ACL change AND a reparent both become read-relevant for the
-   *  whole subtree, and each must then `bumpAccess()` (see the note in `movePage`)
-   *  so the live read-gate cache (`streamGates`) can't serve a stale decision. */
-  private async effectiveVisibility(
-    row: {visibility: PageVisibility; databaseId: string | null},
-    base: AccessBase,
-  ): Promise<EffectiveVisibility> {
-    const fallback = (base.full.defaultVisibility ?? 'members') as EffectiveVisibility;
-    if (row.visibility !== 'inherit') return row.visibility;
-    if (row.databaseId) {
-      const db = await this.getDatabase(row.databaseId);
-      if (db) {
-        const host = await this.pageAccessRow(db.pageId);
-        if (host && host.visibility !== 'inherit') return host.visibility as EffectiveVisibility;
-      }
-    }
-    return fallback;
-  }
-
-  /** The per-page ACL grants as `authorize()` consumes them (nulls → absent). */
-  private async aclEntries(pageId: string): Promise<AclEntry[]> {
-    return (await this.getPageAcl(pageId)).map(aclEntry);
-  }
-
   /**
    * The full {@link authorize} decision for a principal on one page. `exists` is
    * false when the page row is gone (caller maps to 404 / hide-existence). Pass a
@@ -6278,25 +6507,38 @@ export class PageStore {
     base?: AccessBase,
     evenInTrash = false,
   ): Promise<{decision: Decision; exists: boolean; listed: boolean}> {
-    const row = await this.pageAccessRow(pageId).catch((error: unknown) => {
-      if (isNoId(error)) return null;
+    const nodes = await readAccessNodes(this.db, [pageId], principal).catch((error: unknown): AccessNodes => {
+      if (isNoId(error)) return new Map();
       throw error;
     });
-    if (!row) {
+    const node = nodes.get(plainId(pageId));
+    if (!node) {
       return {decision: {canRead: false, canWrite: false, reason: 'no-page'}, exists: false, listed: false};
     }
     const b = base ?? (await this.accessBase(principal));
-    const effectiveVisibility = await this.effectiveVisibility(row, b);
-    const acl = await this.aclEntries(pageId);
+    const access = foldAccess(nodes, b.full.defaultVisibility ?? 'members')(node.id)!;
+    return {decision: this.decide(principal, node, access, b, evenInTrash), exists: true, listed: node.listed};
+  }
+
+  /** `authorize()` on a page whose access is worked out: `inherit` resolved, and the people
+   *  added to pages above counted in. */
+  private decide(principal: Principal, node: StoredAccessNode, access: PageAccess, base: AccessBase, evenInTrash = false): Decision {
     const decision = authorize(
       principal,
-      {visibility: row.visibility, acl},
-      {config: b.config, role: b.role, effectiveVisibility, emailIsAuthoritative: b.emailIsAuthoritative},
+      {visibility: node.visibility, acl: access.grants.map(({grant}) => grant)},
+      {config: base.config, role: base.role, effectiveVisibility: access.visibility, emailIsAuthoritative: base.emailIsAuthoritative},
     );
-    if (row.trashed && !evenInTrash && !hasOwnAccess(decision)) {
-      return {decision: {canRead: false, canWrite: false, reason: 'in-trash'}, exists: true, listed: row.listed};
-    }
-    return {decision, exists: true, listed: row.listed};
+    return node.trashed && !evenInTrash && !hasOwnAccess(decision) ? {canRead: false, canWrite: false, reason: 'in-trash'} : decision;
+  }
+
+  /** Which of these pages the principal may read. Reads them, and all above them, at once. */
+  private async readableAmong(principal: Principal, ids: string[], base: AccessBase): Promise<Set<string>> {
+    const nodes = await readAccessNodes(this.db, ids, principal);
+    const access = foldAccess(nodes, base.full.defaultVisibility ?? 'members');
+    return new Set(ids.filter((id) => {
+      const node = nodes.get(id);
+      return node && this.decide(principal, node, access(id)!, base).canRead;
+    }));
   }
 
   /** Whether somebody sees the comments and suggestions on a page: see {@link hasOwnAccess}. */
@@ -6323,16 +6565,20 @@ export class PageStore {
         'SELECT subject FROM members WHERE status = \'active\' AND subject = ANY($1)', [signedIn.map(({subject}) => subject)],
       )).map(({subject}) => subject));
       const shares = new Map<string, string>();
-      for (const {email, issuer} of await this.aclEntries(pageId)) if (email && issuer) shares.set(await emailKeyOf(email, issuer), email);
       // The same for all of them. None has a role: that is only for members.
       const base = await this.accessBase(guestPrincipal(), config);
+      const nodes = await readAccessNodes(this.db, [pageId]);
+      const node = nodes.get(plainId(pageId));
+      // Also those who have it from a page above.
+      const access = node && foldAccess(nodes, base.full.defaultVisibility ?? 'members')(node.id)!;
+      for (const {grant: {email, issuer}} of access?.grants ?? []) if (email && issuer) shares.set(await emailKeyOf(email, issuer), email);
       for (const account of signedIn) {
         if (known.has(key(account))) continue;
         const {subject, issuer, emailKey} = account;
         const email = emailKey ? shares.get(emailKey) : undefined;
         const principal: Principal = {kind: 'user', subject, issuer, name: '', verifiedVia: 'jws', ...(email ? {email} : {})};
-        const own = members.has(subject) || hasOwnAccess(
-          (await this.decidePageAccess(principal, pageId, {...base, emailIsAuthoritative: isEmailAuthoritative(principal, config)}, true)).decision);
+        const own = members.has(subject) || (!!node && !!access && hasOwnAccess(
+          this.decide(principal, node, access, {...base, emailIsAuthoritative: isEmailAuthoritative(principal, config)}, true)));
         known.set(key(account), own || (emailKey == null && shares.size > 0 ? undefined : false));
       }
     }
@@ -6452,38 +6698,23 @@ export class PageStore {
     const blanket = this.blanketRead(principal, b);
     if (blanket === false) return new Set();
     if (blanket && all) return null;
-    const pages = await this.db.query<{id: string; visibility: string; host: string | null}>(
-      `SELECT p.id, p.visibility, h.visibility AS host
-         FROM pages p
-         LEFT JOIN databases d ON d.id = p.database_id
-         LEFT JOIN pages h ON h.id = d.page_id
-        WHERE p.deleted_at IS NULL${all ? '' : ' AND p.listed = TRUE'}`,
-    );
-    if (blanket) return new Set(pages.map((page) => page.id));
-    const grants = new Map<string, AclEntry[]>();
-    for (const row of await this.db.query<AclRow>(
-      `SELECT ${ACL_COLS} FROM page_acl WHERE subject = $1 OR lower(email) = lower($2)`,
-      [principal.subject ?? null, principal.email ?? null],
-    )) {
-      const entry = aclEntry(aclFromRow(row));
-      grants.set(row.page_id, [...(grants.get(row.page_id) ?? []), entry]);
+    if (blanket) {
+      return new Set((await this.db.query<{id: string}>('SELECT id FROM pages WHERE deleted_at IS NULL AND listed = TRUE')).map(({id}) => id));
     }
-    const inherited = (b.full.defaultVisibility ?? 'members') as EffectiveVisibility;
-    const reads = (effectiveVisibility: EffectiveVisibility, acl: AclEntry[]): boolean => authorize(
-      principal,
-      {visibility: effectiveVisibility, acl},
-      {config: b.config, role: b.role, effectiveVisibility, emailIsAuthoritative: b.emailIsAuthoritative},
-    ).canRead;
-    // Without a grant of its own, a page's scope decides alone.
+    const nodes = await readAccessNodes(this.db, null, principal);
+    const access = foldAccess(nodes, b.full.defaultVisibility ?? 'members');
+    // Without a share, a page's scope decides alone.
     const byScope = new Map<EffectiveVisibility, boolean>();
     const ids = new Set<string>();
-    for (const {id, visibility, host} of pages) {
-      const own = [visibility, host].find((scope) => scope && scope !== 'inherit') as EffectiveVisibility | undefined;
-      const scope = own ?? inherited;
-      const acl = grants.get(id);
-      let readable = acl ? reads(scope, acl) : byScope.get(scope);
-      if (readable === undefined) byScope.set(scope, readable = reads(scope, []));
-      if (readable) ids.add(id);
+    for (const node of nodes.values()) {
+      if (node.trashed || (!all && !node.listed)) continue;
+      const own = access(node.id)!;
+      let readable = own.grants.length ? undefined : byScope.get(own.visibility);
+      if (readable === undefined) {
+        readable = this.decide(principal, node, own, b).canRead;
+        if (!own.grants.length) byScope.set(own.visibility, readable);
+      }
+      if (readable) ids.add(node.id);
     }
     return ids;
   }
@@ -6508,11 +6739,8 @@ export class PageStore {
     if (discoverable.length === 0) return discoverable;
     const blanket = this.blanketRead(principal, b);
     if (blanket !== null) return blanket ? discoverable : [];
-    const out: PageMeta[] = [];
-    for (const meta of discoverable) {
-      if (await this.canReadPage(principal, meta.id, b)) out.push(meta);
-    }
-    return out;
+    const readable = await this.readableAmong(principal, discoverable.map((meta) => meta.id), b);
+    return discoverable.filter((meta) => readable.has(meta.id));
   }
 
   /** The trash, without the pages that somebody could read only while they were public. */
@@ -6555,11 +6783,8 @@ export class PageStore {
     if (discoverable.length === 0) return discoverable;
     const blanket = this.blanketRead(principal, b);
     if (blanket !== null) return blanket ? discoverable : [];
-    const out: DatabaseRow[] = [];
-    for (const row of discoverable) {
-      if (await this.canReadPage(principal, row.id, b)) out.push(row);
-    }
-    return out;
+    const readable = await this.readableAmong(principal, discoverable.map((row) => row.id), b);
+    return discoverable.filter((row) => readable.has(row.id));
   }
 
   /** A database's rows, gated on host-page read then filtered per row. */
@@ -6990,7 +7215,8 @@ export class PageStore {
     {held = false, agent, ...opts}: {maxTotalBytes?: number; held?: boolean; agent?: {tokenId: string; principal: Principal}} = {},
   ): Promise<{id: string; held?: true}> {
     if (agent) {
-      return this.withAgentEditLocks(async () => ({pages: [pageId], databases: [], policy: [pageId]}), async (store) => {
+      // The pages above can share theirs with it, so they hold still as well.
+      return this.withAgentEditLocks(async (tx) => ({pages: [pageId, ...(await readAccessNodes(tx, [pageId])).keys()], databases: [], policy: [pageId]}), async (store) => {
         await store.assertAgentMayWrite(agent, pageId);
         const reviewed = (await store.effectiveAgentEdits(pageId)) !== 'direct';
         return store.putAssetAndRef(bytes, mime, pageId, {...opts, held: held || reviewed});
@@ -7257,6 +7483,8 @@ export interface AclGrantInput {
    *  `emailAuthority`. Ignored for a subject grant. */
   issuer?: string | null;
   level: AclLevel;
+  /** Also for the pages under this one. Left out, it stays as it is for this person. */
+  under?: boolean;
   invitedBy?: string | null;
 }
 
@@ -7318,7 +7546,7 @@ function memberFromRow(row: MemberRow): Member {
   };
 }
 
-const ACL_COLS = 'page_id, subject, email, issuer, level, invited_by, created_at';
+const ACL_COLS = 'page_id, subject, email, issuer, level, under, invited_by, created_at';
 
 // Prefixed, so they can join a grant or a database without a name clash.
 const PAGE_REF_COLS = 'p.id AS ref_id, p.name AS ref_name, p.deleted_at IS NOT NULL AS ref_trashed';
@@ -7339,6 +7567,7 @@ interface AclRow {
   email: string | null;
   issuer: string | null;
   level: string;
+  under: AclLevel | null;
   invited_by: string | null;
   created_at: Date | string;
 }
@@ -7350,18 +7579,10 @@ function aclFromRow(row: AclRow): PageAcl {
     email: row.email ?? null,
     issuer: row.issuer ?? null,
     level: row.level as AclLevel,
+    under: row.under !== null,
+    ...(row.under === 'read' && row.level === 'write' ? {underLevel: row.under} : {}),
     invitedBy: row.invited_by ?? null,
     createdAt: toIso(row.created_at),
-  };
-}
-
-/** A grant as `authorize()` takes it (nulls → absent). */
-function aclEntry(grant: PageAcl): AclEntry {
-  return {
-    ...(grant.subject ? {subject: grant.subject} : {}),
-    ...(grant.email ? {email: grant.email} : {}),
-    ...(grant.issuer ? {issuer: grant.issuer} : {}),
-    level: grant.level,
   };
 }
 

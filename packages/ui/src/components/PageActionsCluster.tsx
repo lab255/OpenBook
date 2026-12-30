@@ -14,6 +14,7 @@ import type {Assistant} from '@/components/useAssistant';
 import NavContextMenu from '@/components/NavContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
+import {effectiveScope} from '@/lib/sharePages';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
@@ -248,13 +249,12 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
  * The titlebar "Published" indicator (GATE-6). Renders a live-status Globe only
  * when the page is actually reachable at the site address: the library is
  * published (`publishedHost`), the address serves public pages to signed-out
- * visitors (`public`/`published` scope), and this page's own visibility is
- * `public`. Clicking opens the Share dialog to change or revoke it.
+ * visitors (`public`/`published` scope), and this page is `public`, by itself or
+ * through a page above it. Clicking opens the Share dialog to change or revoke it.
  *
- * Deliberately keyed on the page's EXPLICIT `public` scope, not the resolved
- * `inherit` default — that keeps this to a single cheap `getPageVisibility` read
- * with no extra instance probe, and the Share dialog owns the nuanced effective
- * story. The fetch is gated on `publishedHost`, so an unpublished library (every
+ * Where only the library's default makes it public, this says nothing: that keeps
+ * it to a single cheap `getPageVisibility` read with no extra instance probe, and
+ * the Share dialog owns the nuanced effective story. The fetch is gated on `publishedHost`, so an unpublished library (every
  * web build, most desktop) does no work here.
  */
 function usePublishedLabel(pageId: string | null): string | null {
@@ -272,7 +272,7 @@ function usePublishedLabel(pageId: string | null): string | null {
     let live = true;
     client
       .getPageVisibility(pageId)
-      .then((settings) => live && setIsPublic(settings?.visibility === 'public'))
+      .then((settings) => live && setIsPublic(!!settings && effectiveScope(settings.visibility, settings, null) === 'public'))
       .catch(() => live && setIsPublic(false));
     return () => {
       live = false;

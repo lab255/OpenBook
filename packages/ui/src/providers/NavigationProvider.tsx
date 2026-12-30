@@ -27,6 +27,7 @@ import {registerKitPanelNav} from '@/blockeditor/kit/kitPanel';
 import {t as bareT} from '@/i18n';
 import {pagePathLabel} from '@/lib/pagePath';
 import {removeFavorite} from '@/lib/favorites';
+import {askMoveAccess} from '@/lib/pageActions';
 import {readCrashedPages} from '@/lib/crashRecovery';
 import {showToast} from '@/components/ui/toast';
 import {usePlatformCapabilities, type NewViewTarget} from './PlatformCapabilitiesProvider';
@@ -631,7 +632,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const src = await client.getPage(id);
       if (!src) return;
       const name = src.name && src.name.trim().length > 0 ? `${src.name} (copy)` : null;
-      const page = await client.savePage({name, data: src.data, parentId: src.parentId});
+      const page = await client.savePage({name, data: src.data, parentId: src.parentId, copyOf: id});
       // A database is 1:1 with its host page, so duplicating the host must
       // clone the database too (schema + rows + sub-item nesting) — a copy
       // that silently drops its table isn't a copy.
@@ -657,6 +658,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
               properties: row.properties,
               data: rowPage?.data,
               parentId: row.parentId ? (idMap.get(row.parentId) ?? null) : null,
+              copyOf: row.id,
             });
             created.add(row.id);
             idMap.set(row.id, copied.id);
@@ -723,10 +725,33 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
 
   const movePage = useCallback(
     async (id: string, parentId: string | null, orderedIds: string[]): Promise<void> => {
-      await client.movePage(id, {parentId, orderedIds});
-      await reload();
+      const page = pages.find((p) => p.id === id);
+      const to = parentId === null ? null : pages.find((p) => p.id === parentId) ?? {name: null};
+      // A server that can't say, and a failed question, both move without opening the page to anybody.
+      const ask = async (): Promise<'cancel' | {confirm?: string}> => {
+        if (!page || page.parentId === parentId) return {};
+        const access = await (async () => client.getMoveAccess(id, parentId))().catch(() => null);
+        if (!access || (!access.opens && !access.closes)) return {};
+        const choice = await askMoveAccess({page, to, access});
+        return choice === 'cancel' ? choice : choice === 'share' && access.opens ? {confirm: access.opens.confirm} : {};
+      };
+      try {
+        for (;;) {
+          const answer = await ask();
+          if (answer === 'cancel') return;
+          try {
+            await client.movePage(id, {parentId, orderedIds, ...answer});
+            return;
+          } catch (error) {
+            // Others could open the new place in the meantime: ask again.
+            if (!answer.confirm || !(error instanceof Error && /\b409\b/.test(error.message))) throw error;
+          }
+        }
+      } finally {
+        await reload();
+      }
     },
-    [client, reload],
+    [client, reload, pages],
   );
 
   // ── @-mention page links ──────────────────────────────────────────────────

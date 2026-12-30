@@ -285,6 +285,29 @@ describe('who a comment or suggestion is from', () => {
     expect((await belong()).stranger).toBeUndefined();
   });
 
+  it('counts those a page above is shared with, by account and by address', async () => {
+    const [top, middle] = [await page('restricted'), await f.page()];
+    const under = (await f.store.upsertPage({name: 'Under', data: snapshot, parentId: middle.id})).id;
+    await f.store.movePage(middle.id, top, [middle.id]);
+    await f.store.setPageVisibility(middle.id, {visibility: 'public', under: true});
+    f.headers.noor = await f.identity('noor', {email: 'noor@example.test'});
+    for (const who of ['stranger', 'dormant', 'noor']) await send(who, 'POST', `/api/pages/${under}/comments`, {...comment, body: [{t: who}]});
+    const belong = async () => Object.fromEntries((await f.store.listComments(under)).map((c) => [c.body[0].t, c.authorMember]));
+    const share = (on: string, all: boolean) => Promise.all([
+      f.store.setPageAcl(on, {email: 'noor@example.test', level: 'read', under: all}), f.store.setPageAcl(on, {subject: `${ISS}#stranger`, level: 'read', under: all}),
+    ]);
+    // A page that is open to everyone because of the one above has no more people for that.
+    expect(await belong()).toEqual({stranger: false, dormant: false, noor: false});
+    expect(await statuses(`/api/pages/${under}/comments`, ['stranger', 'dormant', 'noor'])).toEqual(all(['stranger', 'dormant', 'noor'], 403));
+    await share(top, false);
+    expect(await belong()).toEqual({stranger: false, dormant: false, noor: false});
+    await share(top, true);
+    expect(await belong()).toEqual({stranger: true, dormant: false, noor: true});
+    expect(await statuses(`/api/pages/${under}/comments`, ['stranger', 'dormant', 'noor'])).toEqual({stranger: 200, dormant: 403, noor: 200});
+    await f.store.setPageVisibility(middle.id, {ownAccess: true});
+    expect(await belong()).toEqual({stranger: false, dormant: false, noor: false});
+  });
+
   it('comes at the price of a few queries, however many have written', async () => {
     const id = await page();
     const cost = async (authors: number) => {
@@ -397,6 +420,20 @@ describe('a page in the trash', () => {
     }
     await f.store.restorePage(id);
     expect((await get('guest', `/api/pages/${id}/versions/${version.id}`)).status).toBe(200);
+  });
+
+  it('is still open to those a page above is shared with, whichever of them went there, and not to its public', async () => {
+    const top = await page('restricted');
+    const under = (await f.store.upsertPage({name: 'Under', data: snapshot, parentId: top})).id;
+    await f.store.setPageVisibility(top, {visibility: 'public', under: true});
+    await f.store.setPageAcl(top, {subject: `${ISS}#dormant`, level: 'read', under: true});
+    const who = ['guest', 'stranger', 'dormant', 'viewer', 'owner'];
+    for (const gone of [under, top]) {
+      expect(await statuses(`/api/pages/${under}/visibility`, who)).toEqual(all(who, 200));
+      await f.store.deletePage(gone);
+      expect(await statuses(`/api/pages/${under}/visibility`, who)).toEqual({...all(who, 200), guest: 404, stranger: 404});
+      await f.store.restorePage(gone);
+    }
   });
 
   it('is said to be gone to those who could see it, and to nobody else', async () => {

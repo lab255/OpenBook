@@ -7,6 +7,7 @@ import DragDropGuard from '@/components/DragDropGuard';
 import WindowTitle from '@/components/WindowTitle';
 import TemplateGallery from '@/components/TemplateGallery';
 import ImportDialog from '@/components/ImportDialog';
+import MoveAccessDialog from '@/components/MoveAccessDialog';
 import MovePageDialog from '@/components/MovePageDialog';
 import {MeetingSessionHost} from '@/components/MeetingSessionHost';
 import {SignedInNotice} from '@/components/account/SignedInNotice';
@@ -156,6 +157,7 @@ function Layout(props: DefaultLayoutProps) {
             <TemplateGallery/>
             <ImportDialog/>
             <MovePageDialog/>
+            <MoveAccessDialog/>
             <MeetingSessionHost/>
             <SignedInNotice/>
             <ToastHost/>

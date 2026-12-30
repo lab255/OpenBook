@@ -796,6 +796,8 @@ export interface RowInput {
    * For what an agent adds where its changes are reviewed.
    */
   restrictIfPublic?: boolean;
+  /** The row this one is a copy of. As with {@link PageInput.copyOf}. */
+  copyOf?: string;
 }
 
 /**

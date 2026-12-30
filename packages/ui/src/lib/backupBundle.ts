@@ -38,14 +38,59 @@ export interface BackupAccessDelta {
   agentEditRelaxations: number;
 }
 
+/**
+ * The restored pages that anyone can open: those that are public themselves, and pages
+ * that are shared publicly along with one above them. Rows count with their table's page.
+ */
+function publicPages({pageAccess = [], pages, databases}: Pick<LibraryBackup, 'pageAccess' | 'pages' | 'databases'>, selected: ReadonlySet<string>): number {
+  const settings = new Map(pageAccess.map((access) => [access.pageId, access]));
+  const places = new Map(pages.map((page) => [page.id, page]));
+  const hosts = new Map(databases.map((database) => [database.id, database.pageId]));
+  // What a page hands on to those under it. Any setting but "public" closes what is below,
+  // or leaves it to the library. In a damaged backup, pages in a loop hand on nothing.
+  const known = new Map<string, boolean>();
+  const handsOn = (id: string): boolean => {
+    const path: string[] = [];
+    const seen = new Set<string>();
+    let at: string | undefined = id;
+    let open = false;
+    while (at && selected.has(at) && !seen.has(at)) {
+      const done = known.get(at);
+      if (done !== undefined) {
+        open = done;
+        break;
+      }
+      seen.add(at);
+      path.push(at);
+      const own: BackupPageAccess | undefined = settings.get(at);
+      if (!own || own.visibilityUnder || own.ownAccess || (own.visibility !== 'inherit' && own.visibility !== 'public')) {
+        open = own?.visibilityUnder === 'public' && own.visibility === 'public';
+        break;
+      }
+      const place = places.get(at);
+      at = (place?.databaseId ? hosts.get(place.databaseId) : place?.parentId) ?? undefined;
+    }
+    for (const page of path) known.set(page, open);
+    return open;
+  };
+  let count = 0;
+  for (const id of selected) {
+    const own = settings.get(id);
+    const place = places.get(id);
+    if (own?.visibility === 'public') count += 1;
+    else if (own?.visibility === 'inherit' && !own.ownAccess && place?.parentId && !place.databaseId && handsOn(place.parentId)) count += 1;
+  }
+  return count;
+}
+
 /** Summarize the selected v3 access state before the user applies it. */
 export function backupAccessDelta(
-  pageAccess: readonly BackupPageAccess[] | undefined,
+  bundle: Pick<LibraryBackup, 'pageAccess' | 'pages' | 'databases'>,
   selectedPageIds: ReadonlySet<string>,
 ): BackupAccessDelta {
-  const selected = pageAccess?.filter((access) => selectedPageIds.has(access.pageId)) ?? [];
+  const selected = bundle.pageAccess?.filter((access) => selectedPageIds.has(access.pageId)) ?? [];
   return {
-    publicPages: selected.filter((access) => access.visibility === 'public').length,
+    publicPages: publicPages(bundle, selectedPageIds),
     subjectGrants: selected.reduce(
       (count, access) => count + access.acl.filter((grant) => typeof grant.subject === 'string').length,
       0,

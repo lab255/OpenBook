@@ -443,6 +443,11 @@ export interface PageInput extends ExpectedRevInput {
    * created; a later content save with the same id leaves the parent untouched.
    */
   parentId?: string | null;
+  /** Only when the page is created: keep it out of what the pages above it are open to. */
+  ownAccess?: true;
+  /** Only when the page is created: the page this one is a copy of. The copy starts as
+   *  closed as that page, and with nobody added to it but its maker. */
+  copyOf?: string;
   /**
    * Optional client idempotency key for the **create** path (no `id`). A retried/
    * replayed keyless create carrying the same key returns the page the first call
@@ -491,13 +496,34 @@ export interface PageVisibilitySettings {
   rev?: EntityRev;
   visibility: PageVisibility;
   listed: boolean;
+  /** Whether {@link visibility} is also for the pages under this one, and those added
+   *  later. An update that leaves it out leaves those pages as they are. Absent on a server that can't do that. */
+  under?: boolean;
+  /** The setting for the pages under this one, when they have one that is not this page's. */
+  underVisibility?: Exclude<PageVisibility, 'inherit'>;
+  /** Kept out of whatever the pages above are open to. */
+  ownAccess?: boolean;
+  /** The setting that reaches this page from one above, and that page unless you can't
+   *  open it. It decides only while `visibility` is `inherit`. */
+  above?: {visibility: Exclude<PageVisibility, 'inherit'>; page: {id: string; name: string | null} | null;
+    /** That page's own setting is another one. */
+    differs?: true} | null;
 }
 
 /** A non-empty update accepted by the page visibility/listing endpoint. */
 export type PageVisibilityUpdate = (
   | {visibility: PageVisibility; listed?: boolean}
   | {visibility?: PageVisibility; listed: boolean}
-) & ExpectedRevInput;
+  | {visibility?: PageVisibility; listed?: boolean; under: boolean}
+  | {visibility?: PageVisibility; listed?: boolean; ownAccess: boolean}
+  | {visibility?: PageVisibility; listed?: boolean; underForAll: boolean}
+) & {
+  under?: boolean;
+  ownAccess?: boolean;
+  /** Sets `under` for the general setting (unless that is `inherit`) and for everybody
+   *  added to the page, together. */
+  underForAll?: boolean;
+} & ExpectedRevInput;
 
 /**
  * The two INSTANCE-level agent-edits modes (AGED-1). Governs whether an agent (an
@@ -639,6 +665,10 @@ export interface PageAcl {
   email: string | null;
   issuer: string | null;
   level: AclLevel;
+  /** Also for the pages under this one, and those added later. Older servers leave it out. */
+  under?: boolean;
+  /** What the person can do on those pages, when that is less than here. */
+  underLevel?: 'read';
   invitedBy: string | null;
   createdAt: string;
 }

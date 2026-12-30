@@ -359,7 +359,7 @@ describe('BackupScheduler', () => {
     const db = (store as unknown as {db: {query(sql: string, params?: unknown[]): Promise<unknown[]>}}).db;
     const query = db.query.bind(db);
     vi.spyOn(db, 'query').mockImplementation((sql, params) => {
-      if (sql.includes('SELECT id, visibility, agent_edits FROM pages')) return Promise.resolve([]);
+      if (sql.includes('SELECT id, visibility, visibility_under, own_access, agent_edits FROM pages')) return Promise.resolve([]);
       return query(sql, params);
     });
 

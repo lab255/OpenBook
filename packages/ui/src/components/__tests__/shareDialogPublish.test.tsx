@@ -169,12 +169,12 @@ describe('ShareDialog — page discovery (UP-3)', () => {
     expect(tooltip.closest('[role="dialog"]')).toBeNull();
   });
 
-  it('uses the compact w-44 scope select width', async () => {
+  it('lets the scope select be as wide as its label needs', async () => {
     wrap('inherit');
     open();
 
     const select = await screen.findByRole('combobox', {name: 'Who can access'});
-    expect(select.parentElement?.className).toContain('w-44');
+    expect(select.parentElement?.className).toMatch(/\bmin-w-44\b/);
   });
 
   it('keeps the inherit trigger compact and exposes the resolved claimed default in its title and option description', async () => {

@@ -13,7 +13,7 @@ vi.mock('@/providers', () => ({
 const setActiveAccount = vi.hoisted(() => vi.fn());
 const accounts = vi.hoisted(() => [] as Array<{id: string; subject: string; email: string}>);
 vi.mock('@/providers/AccountProvider', async (original) => ({...await original<typeof import('@/providers/AccountProvider')>(), useOptionalAccount: () => ({accounts, activeAccountId: 'b', setActiveAccount})}));
-const client = vi.hoisted(() => ({getPageVisibility: async () => ({visibility: 'public'})}));
+const client = vi.hoisted(() => ({settings: {visibility: 'public'} as object, getPageVisibility: async () => client.settings}));
 vi.mock('@/data', () => ({useData: () => client}));
 vi.mock('@/components/NavContextMenu', () => ({default: ({forward}: {forward?: boolean}) => <i data-testid="menu" data-forward={forward} />}));
 const sharing = vi.hoisted(() => ({supported: false as boolean | null}));
@@ -117,6 +117,20 @@ test('Share says a page is published, for headers too narrow for the globe butto
   const share = screen.getByRole('button', {name: 'share.open'});
   expect(share.getAttribute('aria-description')).toBe('page.publishedAt');
   expect(share.querySelector('.lucide-globe, .lucide-earth')).toBeTruthy();
+  forwarding.publishedHost = undefined;
+});
+test('a page that is public through a page above it is published too, unless it is kept separate', async () => {
+  Object.assign(forwarding, {publishedHost: 'example.test', siteVisibility: 'public'});
+  sharing.supported = true;
+  const above = {visibility: 'public', page: null};
+  for (const [settings, published] of [[{visibility: 'inherit', above}, true], [{visibility: 'inherit', above, ownAccess: true}, false], [{visibility: 'inherit', above: null}, false], [{visibility: 'members', above}, false]] as const) {
+    client.settings = settings;
+    render(<PageActionsCluster pageId="page" />);
+    await act(async () => undefined);
+    expect(!!screen.queryByRole('button', {name: 'page.publishedAt'}), JSON.stringify(settings)).toBe(published);
+    cleanup();
+  }
+  Object.assign(client, {settings: {visibility: 'public'}});
   forwarding.publishedHost = undefined;
 });
 test('a failed save stays up while it retries, and goes when a save succeeds', () => {

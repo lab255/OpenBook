@@ -130,6 +130,17 @@ describe('what a suggestion says it does', () => {
     expect(suggestionLabel(s)).toBeTruthy();
   });
 
+  it.each([
+    [{names: ['ann@example.com'], more: 0}, ', including ann@example.com.'],
+    [{names: ['ann@example.com', 'bo@example.com', 'cy@example.com', 'di@example.com'], more: 2}, ', including ann@example.com, bo@example.com, cy@example.com and 3 more.'],
+    [{names: [], more: 1}, ', including 1 person the pages above it are shared with.'],
+    [{names: [], more: 4}, ', including 4 people the pages above it are shared with.'],
+    [undefined, '.'],
+  ])('says who else sees a row that is shown: %o', async (wouldReach, end) => {
+    const preview = await look({...library(), getPageSharing: async () => ({wouldReach})} as unknown as DataClient, file('show_row', {}));
+    expect(preview.state === 'ready' && bare(preview.what)).toBe(`Make this row visible to everyone who can see its database${end}`);
+  });
+
   it.each(Object.entries(CASES) as Array<[Kind, Case]>)('%s is refused for another page', async (kind, {payload, elsewhere, words}) => {
     const client = library();
     const s = file(kind, {...payload, ...elsewhere}, words);
