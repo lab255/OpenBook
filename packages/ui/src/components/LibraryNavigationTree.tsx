@@ -9,6 +9,7 @@ import {PageMenuItems} from '@/components/PageContextMenu';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {useLibraryClosed, useNothingToChange} from '@/lib/libraryClosed';
+import {pressSidebarRow, useForgetSidebarPress} from '@/lib/sidebarPlace';
 import {planTreeMove, type DropWhere} from '@/lib/treeMove';
 import {LayoutTemplate, MoreHorizontal, Plus, Table2} from 'lucide-react';
 import {t} from '@/i18n';
@@ -52,6 +53,7 @@ export default function LibraryNavigationTree() {
   // Sidebar navigation always drives the primary (left) pane — the split pane
   // only follows its own links or an explicit "open in split".
   const openPrimary = (id: string): void => selectPageInPane(id, 'primary');
+  useForgetSidebarPress(currentPageId);
   const editable = !useNothingToChange() && !asVisitor;
   const closed = useLibraryClosed().refusal !== null;
   const {setHud} = useHud();
@@ -140,7 +142,11 @@ export default function LibraryNavigationTree() {
           data={data}
           className="w-full flex-1 border-0"
           selectedItemId={currentPageId ?? undefined}
-          onSelectChange={(item) => item && openPrimary(item.id)}
+          onSelectChange={(item) => {
+            if (!item) return;
+            pressSidebarRow('pages', item.id);
+            openPrimary(item.id);
+          }}
           renderItemContextMenu={(item) => <PageMenuItems pageId={item.id} />}
           renderRowActions={(item, {openMenu}) => (
             <>

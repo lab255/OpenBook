@@ -161,6 +161,8 @@ for (const mode of ['tinted', 'accent']) {
       const selector = '[data-sidebar-rows="favorites"] [data-sidebar-page-row]';
       const rows = page.locator(selector);
       await expect(rows).toHaveCount(3);
+      // The page is open already; pressing its favorite moves the fill here from Pages.
+      await rows.nth(1).click();
       await expect(rows.nth(1)).toHaveAttribute('data-selected', 'true');
       await rows.first().hover(); await page.waitForTimeout(500);
       const hover = await paintedFill(page, `${selector}:nth-child(1)`, 'sidebar-favorites');

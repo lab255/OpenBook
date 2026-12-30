@@ -8,6 +8,7 @@ import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import {readFavorites, subscribeFavorites} from '@/lib/favorites';
 import {readRecents, subscribeRecents} from '@/lib/recents';
+import {pressSidebarRow, useSidebarMark} from '@/lib/sidebarPlace';
 import {SIDEBAR_HOVER, SIDEBAR_SELECTED_ROW} from '@/lib/sidebarStyles';
 import {cn} from '@/lib/utils';
 import {t as bareT} from '@/i18n';
@@ -86,14 +87,18 @@ const displayName = (name: string | null): string => (name && name.trim().length
 /** A flat page row: icon + name, selectable, with the shared page context menu. */
 export function SidebarPageRow({page}: {page: PageMeta}) {
   const {currentPageId, selectPageInPane} = useNavigation();
-  const selected = page.id === currentPageId;
+  const selected = useSidebarMark('suggested', page.id, page.id === currentPageId);
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
           data-sidebar-page-row
           data-selected={selected || undefined}
-          onClick={() => selectPageInPane(page.id, 'primary')}
+          aria-current={selected ? 'page' : undefined}
+          onClick={() => {
+            pressSidebarRow('suggested', page.id);
+            selectPageInPane(page.id, 'primary');
+          }}
           className={cn(
             'relative mx-1 flex cursor-pointer items-center rounded-md py-1 pl-2 pr-1.5 text-sm text-sheet-1-foreground transition-colors',
             SIDEBAR_HOVER,
