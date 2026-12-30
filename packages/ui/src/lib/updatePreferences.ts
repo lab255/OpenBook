@@ -12,7 +12,7 @@
  * the scheduler can read just the cadence without parsing the rest, and a
  * partial write can't clobber an unrelated field.
  *
- * Two timestamps, deliberately: `lastCheckAt` is stamped on every check
+ * Two timestamps, deliberately: `lastCheckAt` is stamped on every background check
  * *attempt* (success or failure) — it's what the scheduler throttles on, so a
  * failing update server can't cause a retry storm. `lastCheckSuccessAt` is
  * stamped only when a check *completed* — it's what the UI shows as "Last

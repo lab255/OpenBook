@@ -141,6 +141,21 @@ describe('UpdateScheduler host', () => {
     expect(platform.relaunched).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the notice of an update that only its Restart installs, also after they stay', async () => {
+    const platform = {...makePlatform(PLAIN_UPDATE), installsOnRelaunch: true};
+    mount(platform);
+    await flush();
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    platform.relaunched.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('disk full'));
+    for (const message of ['Update ready', 'Update ready', 'Couldn’t install the update. Try again.']) {
+      const notice = showToastMock.mock.lastCall![0];
+      expect(notice).toMatchObject({message, actionLabel: 'Restart to update', durationMs: Infinity});
+      act(() => notice.onAction!());
+      await flush();
+    }
+    expect(platform.relaunched).toHaveBeenCalledTimes(3);
+  });
+
   it('an active advisory opens the warning instead of racing an automatic install', async () => {
     const platform = makePlatform(ADVISORY_UPDATE);
     mount(platform);
@@ -192,7 +207,6 @@ describe('UpdateScheduler host', () => {
   });
 
   describe('a check from the open tab', () => {
-    // On Windows an install ends the app, so only the person or the timer may start one.
     it('installs nothing and does not put off a security fix that is due soon', async () => {
       vi.useFakeTimers();
       vi.spyOn(Math, 'random').mockReturnValue(0.5); // due after exactly a week

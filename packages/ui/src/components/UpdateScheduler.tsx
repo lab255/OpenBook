@@ -21,7 +21,7 @@ import {
   UPGRADE_PROGRESS,
   type MajorUpgrade,
 } from '@/lib/majorUpgrade';
-import {isSettingsSaveError, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
+import {installErrorKey, isSettingsSaveError, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {
   SCHEDULER_TICK_MS,
   decideUpdateAction,
@@ -74,11 +74,13 @@ export default function UpdateScheduler() {
   // single mount from stacking ticks.
   const busyRef = useRef(false);
   const remindRef = useRef<() => void>(() => {});
+  /** The notice of a staged update. A later one takes its place. */
+  const readyToastRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!updates) return;
 
-    const restart = async (): Promise<void> => {
+    const restart = async (security: boolean): Promise<void> => {
       // Saves flush automatically (debounced autosave), so a restart normally
       // needs no confirmation — the toast action *is* the explicit consent.
       // Guard only the risky case: a save mid-flight or failed, where an
@@ -95,9 +97,25 @@ export default function UpdateScheduler() {
       }
       try {
         await updates.relaunch();
+        // They kept the app open.
+        if (updates.installsOnRelaunch) showReady(security);
       } catch (e) {
         console.error('OpenBook: relaunch failed:', e);
+        if (updates.installsOnRelaunch) showReady(security, installErrorKey(e));
       }
+    };
+
+    const showReady = (security: boolean, message?: ReturnType<typeof installErrorKey>): void => {
+      if (readyToastRef.current !== null) dismissToast(readyToastRef.current);
+      readyToastRef.current = showToast({
+        message: t(message ?? (security ? 'updates.securityReadyToast' : 'updates.readyToast')),
+        actionLabel: t('updates.restartAction'),
+        onAction: () => void restart(security),
+        // A staged security fix must stay visible until the user deals
+        // with it; a routine update can auto-dismiss if it applies on the
+        // next natural restart anyway.
+        durationMs: security || updates.installsOnRelaunch ? Number.POSITIVE_INFINITY : undefined,
+      });
     };
 
     const tick = async (retry = false): Promise<void> => {
@@ -116,8 +134,8 @@ export default function UpdateScheduler() {
         if (!retry && !due) return;
 
         const result = await runUpdateCheck(updates);
-        // Only this check moves the timer, and only it may install: on Windows that ends
-        // the app, so looking for updates in Settings must neither do it nor put it off.
+        // Only this check moves the timer, and only it may download by itself: looking
+        // for updates in Settings must neither do it nor put it off.
         setUpdateLastCheckAt(Date.now());
         if (result.status === 'error') {
           // Background failures are silent: retry on a later tick (the attempt
@@ -185,15 +203,7 @@ export default function UpdateScheduler() {
           // whose action would relaunch onto the same version. Only announce a
           // restart when an update is actually waiting to be applied.
           if (!staged) return;
-          showToast({
-            message: action.install === 'security' ? t('updates.securityReadyToast') : t('updates.readyToast'),
-            actionLabel: t('updates.restartAction'),
-            onAction: () => void restart(),
-            // A staged security fix must stay visible until the user deals
-            // with it; a routine update can auto-dismiss (it applies on the
-            // next natural restart anyway).
-            durationMs: action.install === 'security' ? Number.POSITIVE_INFINITY : undefined,
-          });
+          showReady(action.install === 'security');
         }
       } finally {
         busyRef.current = false;

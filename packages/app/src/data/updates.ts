@@ -14,6 +14,8 @@
  *    and compiled into the binary. That pair is the supply-chain trust anchor:
  *    no localStorage value can redirect where installs come from or what key
  *    they must verify against.
+ *
+ * On Windows an update is only downloaded until relaunch(), because installing ends the app.
  */
 
 import {getVersion} from '@tauri-apps/api/app';
@@ -59,9 +61,24 @@ async function findUpdate(upgradeMajor?: number, options?: {timeout: number}): P
   return null;
 }
 
+const WAITING_KEY = 'updates.waiting';
+
 /** `Required`: this app always checks the exact build before it installs an upgrade. */
 export function createDesktopUpdates(): Required<UpdatesPlatform> {
+  // The Windows installer ends the app itself, so nothing may start it but the person. The
+  // plugin keeps a download in memory, and writes and starts the installer only on install().
+  const installerQuits = /Windows/i.test(navigator.userAgent);
+  /** On Windows: the downloaded update within this major, for relaunch() to install. */
+  let waiting: Update | null = null;
+  // The app was closed while one waited, so it is gone. Look again now, not when the next
+  // check is due. Other windows leave this to the main one.
+  if (installerQuits && globalThis.localStorage?.getItem(WAITING_KEY) && getCurrentWindow().label === 'main') {
+    localStorage.removeItem(WAITING_KEY);
+    localStorage.removeItem('updates.lastCheckAt');
+  }
   return {
+    installsOnRelaunch: installerQuits,
+
     // The cadence timestamp is shared across windows. Only the Mac writer
     // can complete a marked install, and the mark arrives after the check.
     backgroundChecks: typeof window === 'undefined' || !('__OPENBOOK_MAC_BRIDGE__' in window)
@@ -93,13 +110,17 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
         // For major upgrades beforeInstall waits for Restart and pending edits.
         const handoff = update.rawJson?.openbookMacBundleId === 'pub.book.open'
           && (await invoke<UpdateTarget>('update_target')).target === 'darwin';
-        // The Windows installer ends the app itself, so save before it starts.
-        const installerQuits = /Windows/i.test(navigator.userAgent);
         if (handoff && getCurrentWindow().label !== 'main') {
           await invoke('focus_update_window').catch(() => undefined);
           throw new Error('OPENBOOK_UPDATE_IN_MAIN');
         }
-        if (upgrade || handoff || installerQuits) {
+        if (installerQuits && !upgrade) {
+          await update.download();
+          const older = waiting;
+          waiting = update;
+          globalThis.localStorage?.setItem(WAITING_KEY, update.version);
+          if (older) await release(older);
+        } else if (upgrade || handoff) {
           await update.download();
           await upgrade?.beforeInstall(update.version);
           if (handoff) {
@@ -115,7 +136,7 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
         }
         return true;
       } finally {
-        await release(update);
+        if (waiting !== update) await release(update);
       }
     },
 
@@ -128,6 +149,9 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
 
     // The host saves in every window first, and asks there if it can't.
     savesBeforeRestart: true,
-    relaunch: () => invoke('restart_app'),
+    relaunch: async () => {
+      if (!waiting) return invoke('restart_app');
+      if (await invoke<boolean>('save_before_install')) await waiting.install(); // the process ends here
+    },
   };
 }

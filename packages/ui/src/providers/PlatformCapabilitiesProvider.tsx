@@ -224,6 +224,9 @@ export interface UpdatesPlatform {
    * when only this machine's build was withdrawn or replaced.
    */
   offeredVersion?(major: number): Promise<string | null>;
+  /** A staged update is installed only by {@link relaunch}, and lost if the app closes
+   *  without it, because installing ends the app. So its notice stays until answered. */
+  installsOnRelaunch?: boolean;
   /** The host saves everything before a restart and asks if it can't, so don't ask here too. */
   savesBeforeRestart?: boolean;
   /** Relaunch the app, applying any update staged by {@link downloadAndInstall}. Resolves
