@@ -120,6 +120,21 @@ describe('gatherSite — unlisted export leak fence (UP-4)', () => {
     expect(toHtmlSite(bundle)).not.toContain('Not calculated');
   });
 
+  it('leaves out what whoever exports may do on these pages', async () => {
+    const plain = fixtureClient();
+    const client = Object.assign(Object.create(plain) as DataClient, {
+      getPage: async (id: string) => { const page = await plain.getPage(id); return page && {...page, access: {edit: true}}; },
+      getDatabase: async (id: string) => { const database = await plain.getDatabase(id); return database && {...database, access: {edit: true}}; },
+    });
+    const root = {snapshot: rootSnapshot, title: 'UP4 Export Root', icon: ''};
+    const bundle = await gatherSite(client, ids.root, root);
+    expect(bundle.space.pages.length).toBeGreaterThan(1);
+    expect(bundle.space.databases).toHaveLength(1);
+    // The same file as from a server that doesn't say it.
+    expect(bundle.space).toEqual((await gatherSite(plain, ids.root, root)).space);
+    expect(toHtmlSite(bundle)).not.toContain('"access"');
+  });
+
   it('hard-skips hidden subpages, mentions, and database rows with no id/title left in the bundle', async () => {
     const bundle = await gatherSite(fixtureClient(), ids.root, {
       snapshot: rootSnapshot,

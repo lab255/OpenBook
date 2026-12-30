@@ -52,6 +52,7 @@ describe('which routes answer on the network', () => {
       'GET /api/page-graph',
       'GET /api/pages',
       'GET /api/pages/:id',
+      'GET /api/pages/:id/access',
       'GET /api/pages/:id/awareness',
       'GET /api/pages/:id/backlinks',
       'GET /api/pages/:id/comments',

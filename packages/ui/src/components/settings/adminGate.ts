@@ -20,6 +20,11 @@ export function isSignedOut(e: unknown): boolean {
   return /\b401\b/.test(e instanceof Error ? e.message : String(e));
 }
 
+/** `true` for a 403 alone: the server knows who is asking, and they may not do this. */
+export function isRefused(e: unknown): boolean {
+  return /\(403\b/.test(e instanceof Error ? e.message : String(e));
+}
+
 /** Strip the SDK transport wrapper while preserving useful server detail. */
 export function cleanError(e: unknown, generic: string): string {
   const raw = e instanceof Error ? e.message : String(e);

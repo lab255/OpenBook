@@ -14,7 +14,7 @@ import {
 } from '@book.dev/sdk';
 import {readPageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
-import {useNetworkViewOnly} from '@/lib/networkView';
+import {useReadOnlyHere} from '@/lib/readOnlyHere';
 import {cn} from '@/lib/utils';
 import {Select} from '@/components/ui/select';
 import type {UseDatabase} from './useDatabase';
@@ -468,7 +468,7 @@ const TimelineCanvas: React.FC<{
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   const movedRef = useRef(false);
   const byId = new Map(laid.map((l) => [l.row.id, l]));
 

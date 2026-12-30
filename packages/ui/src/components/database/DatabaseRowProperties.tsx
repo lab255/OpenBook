@@ -6,7 +6,7 @@ import type {DatabaseProperty, PropertyGroup} from '@book.dev/sdk';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {IconButton} from '@/components/ui/icon-button';
 import {readPageIcon} from '@/lib/pageIcon';
-import {WhenEditable} from '@/components/WhenEditable';
+import {usePageAccess} from '@/lib/useCanWrite';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 import {useDatabase, type UseDatabase} from './useDatabase';
@@ -161,6 +161,8 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
 export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string}> = ({pageId, databaseId}) => {
   const {t} = useTranslation();
   const db = useDatabase(pageId, databaseId);
+  // The values are this page's. The columns belong to the page the database is on.
+  const columnsEditable = usePageAccess(db.database?.pageId).access === 'yes';
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [showHidden, setShowHidden] = useState(false);
 
@@ -194,7 +196,7 @@ export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string
     <div className="group/props mb-2 flex flex-col gap-0.5">
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-semibold text-muted-foreground">{t('database.options.properties')}</span>
-        <WhenEditable><ConfigMenu db={db} properties={schema} groups={groups} /></WhenEditable>
+        {columnsEditable && <ConfigMenu db={db} properties={schema} groups={groups} />}
       </div>
 
       {/* Ungrouped, shown properties. */}

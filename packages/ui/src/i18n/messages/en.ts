@@ -1555,7 +1555,9 @@ export const en = {
     outTitle: 'You’re signed out',
     outText: 'Sign in again to open your page.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+    refused: 'Not saved: you can only view this page. Copy your text, or export a copy to keep it',
+    cell: 'Not saved. You can only view this.',
     otherAccount: 'Not saved: these changes are from another account and can only be saved with that one',
     byAccount: 'Not saved: these changes are from {name} and can only be saved with that account',
     shortOther: 'Not saved: changes from another account',

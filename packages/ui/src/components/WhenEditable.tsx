@@ -1,5 +1,5 @@
 import React from 'react';
-import {useNetworkViewOnly} from '@/lib/networkView';
+import {useReadOnlyHere} from '@/lib/readOnlyHere';
 
-/** Leaves out what changes the library where it can only be viewed. */
-export const WhenEditable: React.FC<React.PropsWithChildren> = ({children}) => useNetworkViewOnly() ? null : <>{children}</>;
+/** Leaves out what changes a page where it can only be read. */
+export const WhenEditable: React.FC<React.PropsWithChildren> = ({children}) => useReadOnlyHere() ? null : <>{children}</>;

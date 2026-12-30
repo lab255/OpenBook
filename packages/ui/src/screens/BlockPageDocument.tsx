@@ -24,8 +24,10 @@ import {toMarkdown} from '@/export/toMarkdown';
 import {resolveExportAssets} from '@/export/exportAssets';
 import {downloadBlob} from '@/lib/download';
 import {useData} from '@/data';
-import {useCanWrite, useWriteAccess} from '@/lib/useCanWrite';
-import {isAway, useLastPerson} from '@/lib/person';
+import {refusedPageWrite, usePageAccess} from '@/lib/useCanWrite';
+import {ReadOnlyHere} from '@/lib/readOnlyHere';
+import {isRefused} from '@/components/settings/adminGate';
+import {isAway, lastPerson, useLastPerson} from '@/lib/person';
 import {connectBroadcast} from '@/blockeditor/provider';
 import {connectPageRelay} from '@/blockeditor/relay';
 import {connectPageSaver, SaveRetryLimitError, type SaverConnection} from '@/blockeditor/saver';
@@ -48,7 +50,7 @@ import {PageCoverBanner} from '@/components/PageCover';
 import {usePageThemeStyle, usePageHasBackground} from '@/components/appearance/PageCustomiseBody';
 import {usePageFullWidth} from '@/lib/pageFullWidth';
 import {pageFontStyle, usePageFonts} from '@/lib/pageFont';
-import {pageHasUnsavedEdits, setPageSaveStatus, registerPageSaver, subscribePageSaveStatus} from '@/lib/pageSaveStatus';
+import {pageHasUnsavedEdits, resumePageSaves, setPageSaveStatus, registerPageSaver, subscribePageSaveStatus} from '@/lib/pageSaveStatus';
 import {showToast} from '@/components/ui/toast';
 import {pageHasPluginManifest} from '@/plugins';
 import {registerPageDocActions, type ExportKind, type PageDocActions} from '@/lib/pageDocActions';
@@ -167,10 +169,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const {appearance} = useTheme();
   const client = useData();
   const confirm = useConfirm();
-  // A viewer who can't write this instance reads the whole document locked: no
-  // edit chrome, interactive widgets still live (OB-205). Coarse + server-enforced
-  // — see useCanWrite. Until the server has said so nothing is locked for good.
-  const access = useWriteAccess();
+  // Somebody who can't change this page reads it locked: no edit chrome, interactive
+  // widgets still live (OB-205). The server says so, for this page: see usePageAccess.
+  const {access, confirmed: repairWritable} = usePageAccess(pageId);
   // Text stays with the person who typed it: until they are back, nobody else can save it.
   const person = useLastPerson();
   const [typedBy, setTypedBy] = useState<string | null | undefined>(undefined);
@@ -189,7 +190,6 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const own = isOwnLibrary(client, !!usePlatformCapabilities().serverControls);
   const channel = own || person === null ? `page:${pageId}` : `page:${pageId}:${person}`;
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict'>('idle');
-  const repairWritable = useCanWrite({defaultWritable: false});
   const writePermission = useRef(canWrite); writePermission.current = canWrite;
   const confirmedWritePermission = useRef(repairWritable); confirmedWritePermission.current = repairWritable;
   // Reached over the network, a library can turn view only while someone is typing. What
@@ -226,6 +226,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     // Who signs in after typing goes on with it.
     else setTypedBy((before) => before === null ? person : before);
   }, [canWrite, person, client, pageId]);
+  useEffect(() => { if (canWrite && pageId) resumePageSaves(pageId); }, [canWrite, pageId]);
   /** Ends it once nothing is unsaved any more: a save can still succeed after its person left. */
   const textUnsaved = useRef(false);
   const release = useCallback(() => {
@@ -412,6 +413,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       return;
     }
     setStatus('saving');
+    const by = lastPerson();
     try {
       const seq = ++saveSeqRef.current;
       await onSave(snapshot, {canSave: () => canonicalSeq === canonicalSeqRef.current && !retiredDocs.current.has(doc) && writePermission.current});
@@ -462,10 +464,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           if (attempt < 2) return performSave(repair, onCaptured, attempt + 1);
           throw new SaveRetryLimitError('Page revision changed during three save attempts');
         } else if (!acceptCanonical(e.page.data, replaced) && confirmedWritePermission.current) setStatus('conflict');
-      } else setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
+      } else {
+        setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
+        if (pageId && isRefused(e)) refusedPageWrite(client, pageId, by);
+      }
       throw e;
     }
-  }, [doc, onSave, acceptCanonical, release]);
+  }, [doc, onSave, acceptCanonical, release, client, pageId]);
   // The controller calls the latest projection without re-subscribing every render.
   const performSaveRef = useRef(performSave);
   performSaveRef.current = performSave;
@@ -1022,7 +1027,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
 
   return (
     <>
-      {pageId ? <PageContextMenu pageId={pageId}>{body}</PageContextMenu> : body}
+      <ReadOnlyHere.Provider value={!canWrite}>
+        {pageId ? <PageContextMenu pageId={pageId}>{body}</PageContextMenu> : body}
+      </ReadOnlyHere.Provider>
       {/* LX-2: the export-time "Include your books" toggle + warning. */}
       <ExportBooksDialog
         open={booksDialog !== null}

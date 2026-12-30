@@ -242,6 +242,8 @@ export const API = {
    * write of the page itself (you manage sharing of pages you can write).
    */
   pageAcl: (id: string): string => `/api/pages/${encodeURIComponent(id)}/acl`,
+  /** What the caller may do with the page: `GET` returns {@link MyPageAccess} (read-gated). */
+  pageAccess: (id: string): string => `/api/pages/${encodeURIComponent(id)}/access`,
   /**
    * A page's audience-scope visibility (OB-182 §1.1): `GET` returns
    * `{visibility}` (read-gated); `PUT` `{visibility}` sets it (write-gated — same

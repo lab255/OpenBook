@@ -1,11 +1,12 @@
 import {useSyncExternalStore} from 'react';
 import {useOptionalData} from '@/data/DataProvider';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {useTranslation} from '@/providers';
 
 /**
- * What was put into a database's cells after the library turned out to be view only. Nothing
- * saved it, so the rows keep the library's own value, and the cell goes on showing this one,
- * marked. It lasts as long as the connection: a view-only one never becomes anything else.
+ * What was put into a database's cells and refused, because the library, its database or the row
+ * can only be read. Nothing saved it, so the rows keep the library's own value, and the cell goes
+ * on showing this one, marked, until one is saved there or the connection ends.
  */
 interface UnsavedCell {
   value: unknown;
@@ -30,6 +31,11 @@ export function keepUnsavedCell(client: object, rowId: string, propertyId: strin
   listeners.forEach((listener) => listener());
 }
 
+/** What was put in last was saved there, so nothing is unsaved any more. */
+export function dropUnsavedCell(client: object, rowId: string, propertyId: string): void {
+  if (cells.get(client)?.delete(keyOf(rowId, propertyId))) listeners.forEach((listener) => listener());
+}
+
 /**
  * Changes on their way to the library. A second one to the same cell starts from a value that
  * only this screen has, so what the library has is remembered until every one is answered.
@@ -44,8 +50,11 @@ export class SentChanges {
     this.cells.set(key, {saved: cell.saved, latest: value, waiting: cell.waiting + 1});
   }
 
-  accepted(rowId: string, propertyId: string, value: unknown): void {
-    this.answered(rowId, propertyId).saved = value;
+  /** Whether this is what was put in last. Something newer can still be on its way, or refused. */
+  accepted(rowId: string, propertyId: string, value: unknown): boolean {
+    const cell = this.answered(rowId, propertyId);
+    cell.saved = value;
+    return comparable(value) === comparable(cell.latest);
   }
 
   /** What the library has, and what was put in last. */
@@ -75,8 +84,9 @@ export function useUnsavedCell(rowId: string, propertyId: string): UnsavedCell |
 /** Stands next to such a value. */
 export function UnsavedMark() {
   const {t} = useTranslation();
+  const viewOnly = useNetworkViewOnly();
   return (
-    <span data-unsaved title={t('networkView.notSaved')} className="shrink-0 whitespace-nowrap pr-2 text-xs text-destructive">
+    <span data-unsaved title={t(viewOnly ? 'networkView.notSaved' : 'unsaved.cell')} className="shrink-0 whitespace-nowrap pr-2 text-xs text-destructive">
       {t('networkView.mark')}
     </span>
   );

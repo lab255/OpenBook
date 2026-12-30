@@ -759,6 +759,16 @@
   },
   {
     "method": "GET",
+    "path": "/api/pages/:id/access",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/api/pages/:id/visibility",
     "gate": "page-read",
     "enumeration": false,

@@ -8,6 +8,7 @@
  * ({@link PageSnapshot}). The storage layer treats `data` as opaque JSON; its
  * internal shape is owned by the document editor.
  */
+import type {MyPageAccess} from './access.js';
 import type {VisitorMark} from './provenance.js';
 
 /**
@@ -385,6 +386,8 @@ export interface StoredPage {
   position?: number;
   /** Only in the answer to creating a row: it was kept restricted (`RowInput.restrictIfPublic`). */
   restricted?: boolean;
+  /** Only in the answer to opening the page: what whoever opened it may do with it. */
+  access?: MyPageAccess;
   createdAt: string;
   updatedAt: string;
 }

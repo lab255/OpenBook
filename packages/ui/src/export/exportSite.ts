@@ -260,7 +260,10 @@ export async function gatherSite(
     if (visited.has(id)) continue;
     visited.add(id);
 
-    const stored = await client.getPage(id).catch(() => null);
+    const found = await client.getPage(id).catch(() => null);
+    const stored = found && {...found};
+    // It is about whoever exports, and not part of the page.
+    if (stored) delete stored.access;
     // Current stores carry `listed` on the page record, avoiding a second RPC
     // for every crawled page. Older/test clients may omit it, so retain the
     // settings-endpoint fallback. Only an explicit false is hidden.
@@ -335,9 +338,11 @@ export async function gatherSite(
       ]);
       if (db) {
         page.database = {schema: db.schema, rows};
-        // A live collaboration token has no meaning in the portable source.
+        // A live collaboration token has no meaning in the portable source, and what
+        // whoever exports may do here is about them.
         const portable = {...db};
         delete portable.rev;
+        delete portable.access;
         spaceDatabases.set(db.id, portable);
         for (const r of rows) if (!pages.has(r.id)) queue.push(r.id);
       }

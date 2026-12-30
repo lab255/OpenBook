@@ -1,5 +1,6 @@
 import type {
   AccessSummary,
+  MyPageAccess,
   AclLevel,
   AgentEditsMode,
   AgentEditsPolicy,
@@ -756,6 +757,11 @@ export class LocalDataClient implements DataClient {
   async setPageAgentEdits(pageId: string, agentEdits: AgentEditsPolicy): Promise<AgentEditsPolicy> {
     await this.store.setPageAgentEdits(pageId, agentEdits);
     return agentEdits;
+  }
+
+  async getMyPageAccess(pageId: string): Promise<MyPageAccess | null> {
+    const {decision, exists} = await this.store.decidePageAccess(localPrincipal(), pageId);
+    return exists && decision.canRead ? {edit: decision.canWrite} : null;
   }
 
   listPageAcl(pageId: string): Promise<PageAcl[]> {

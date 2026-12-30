@@ -36,7 +36,7 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {WhenEditable} from '@/components/WhenEditable';
-import {useNetworkViewOnly} from '@/lib/networkView';
+import {useReadOnlyHere} from '@/lib/readOnlyHere';
 import {cn} from '@/lib/utils';
 import {useFolds, useOpenInPrint, usePrintOnly} from '@/lib/printing';
 import {chipBgVar} from '@/lib/dataColorVars';
@@ -1286,7 +1286,7 @@ export const CalendarView: React.FC<{
   const [overKey, setOverKey] = useState<string | null>(null);
 
   // Only manual `date` properties are reschedulable (timestamps are derived).
-  const viewOnly = useNetworkViewOnly();
+  const viewOnly = useReadOnlyHere();
   const editable = dateProp?.type === 'date' && !viewOnly;
 
   /** Drop a row on a day: set its date (shifting a range's end by the same delta). */

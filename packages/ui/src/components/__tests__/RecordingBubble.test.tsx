@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
   sessions: [] as {pageId: string; blockId: string; chunks: {phase: string}[]; waits?: boolean; unsaved?: boolean; error?: string; active?: boolean; discard?: ReturnType<typeof vi.fn>; visible: boolean; readOnly: boolean; mode: string; elapsedMs: number; pause: ReturnType<typeof vi.fn>; resume: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>}[],
 }));
 vi.mock('@/data', () => ({useData: () => state.client}));
-vi.mock('@/lib/useCanWrite', () => ({useWriteAccess: () => state.access}));
+vi.mock('@/lib/useCanWrite', () => ({usePageAccess: () => ({access: state.access})}));
 vi.mock('../appearance/PageCustomiseBody', () => ({usePageThemeStyle: () => undefined}));
 vi.mock('@/blockeditor/PresentBlocks', () => ({PresentBlocks: () => <p>Slide without a meeting</p>}));
 vi.mock('@/providers/ConfirmProvider', () => ({useConfirm: () => state.confirm}));

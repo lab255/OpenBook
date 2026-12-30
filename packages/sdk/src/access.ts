@@ -83,3 +83,13 @@ export interface AccessSummary {
     tokens: AgentTokenMeta[];
   };
 }
+
+/**
+ * What whoever asks may do with one page (`GET /api/pages/:id/access`). The server answers from
+ * the decision it refuses writes by, so an app has no need to guess from somebody's role. It is
+ * for showing the right controls: each write is still checked by itself.
+ */
+export interface MyPageAccess {
+  /** Change the page: its text, title and properties, and the rows of a database on it. */
+  edit: boolean;
+}

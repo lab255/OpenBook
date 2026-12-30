@@ -349,6 +349,10 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
         // viewers of listed pages still appear, while an unlisted page's presence
         // cannot disclose that page to unrelated firehose subscribers.
         return (await canListPageCached(event.pageId)) ? event : null;
+      case 'access':
+        // An agent asks each time it writes. A visitor to somebody's library never gets to.
+        if (principal.verifiedVia === 'pat') return null;
+        return principal.kind !== 'guest' || (await store.getInstanceConfig()).ownerSubject === undefined ? event : null;
       }
     }),
   };

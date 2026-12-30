@@ -3,7 +3,7 @@ import {useCallback, useEffect, useMemo, useState, type CSSProperties} from 'rea
 import {resolveAgentEdits, type AgentEditsMode, type AgentEditsPolicy, type DataClient} from '@book.dev/sdk';
 import {useHud, useNavigation, useTheme, useTranslation} from '@/providers';
 import {useOptionalData} from '@/data/DataProvider';
-import {useCanWrite} from '@/lib/useCanWrite';
+import {usePageAccess} from '@/lib/useCanWrite';
 import {cn} from '@/lib/utils';
 import {PANE_CHOICES, PANE_TILE, PANE_TILE_NAME} from '@/screens/page-app-classes';
 import {Switch} from '@/components/ui/switch';
@@ -197,7 +197,7 @@ function PresetPicker({pageId, scheme}: {pageId: string; scheme: 'light' | 'dark
  * via the SDK accessors, gated on page write.
  *
  * Owner/admin-gated: the whole field hides for a caller who can't write the page
- * ({@link useCanWrite} — a viewer or a claimed-instance guest), so we never render
+ * ({@link usePageAccess}), so we never render
  * a control that would 403. The server's `authorize()` (jws-only + page-write) is
  * the sole enforcement regardless.
  */
@@ -213,7 +213,7 @@ export function PageAgentEditsField({pageId}: {pageId: string}) {
 
 function PageAgentEditsFieldInner({pageId, client}: {pageId: string; client: DataClient}) {
   const {t} = useTranslation();
-  const canWrite = useCanWrite();
+  const canWrite = usePageAccess(pageId).access === 'yes';
   const [policy, setPolicy] = useState<AgentEditsPolicy | null>(null);
   const [instanceMode, setInstanceMode] = useState<AgentEditsMode | undefined>(undefined);
   // What applies to the page now. Only the server knows it: a row can follow its database.

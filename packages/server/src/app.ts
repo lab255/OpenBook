@@ -56,6 +56,7 @@ import {
   type MemberStatus,
   type PageInput,
   type PageVisibility,
+  type MyPageAccess,
   type PageVisibilityUpdate,
   type Principal,
   type RowInput,
@@ -896,6 +897,24 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       : c.json({proof});
   });
 
+  // Open apps show what their person may do. A request that changed this for anybody has them
+  // ask again, once it is done, so that they get the new answer. Several in a row count as one.
+  let announcing: ReturnType<typeof setTimeout> | undefined;
+  let announced: number | undefined; // the last change of access that open apps were told of
+  const announceAccess = (): void => {
+    clearTimeout(announcing);
+    announcing = setTimeout(() => {
+      announced = store.accessGeneration();
+      hub.publishAccess();
+    }, 100);
+    announcing.unref?.();
+  };
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method === 'GET') return next();
+    const before = store.accessGeneration();
+    try { await next(); } finally { if (store.accessGeneration() !== before) announceAccess(); }
+  });
+
   // Access-token gate (only when published on the LAN). A missing/wrong token is
   // rejected before any handler runs. The token may ride the Authorization
   // header or a `?token=` query param so `EventSource` (header-less) can connect.
@@ -1281,6 +1300,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   const callerCanEdit = (c: Context<AppEnv>, pageId: string): Promise<boolean> =>
     canEditPage(store, c.get('principal'), c.get('agentToken')?.scope, pageId);
 
+  /** What the caller may do with a page they can open, for an app to show it. The same decisions
+   *  refuse the write itself, so the two can't disagree. */
+  const myAccess = async (c: Context<AppEnv>, pageId: string): Promise<MyPageAccess> => {
+    if (c.get('viewOnly') || !(await callerCanEdit(c, pageId))) return {edit: false};
+    const kept = await opts.aiUsage?.isManagedPage(pageId) || await store.isLedgerPage(pageId); // by the server
+    return {edit: !kept};
+  };
+
   // Optional local-AI subsystem (status/search/generate). Mounted only when
   // the host passed a service; document APIs never depend on it.
   if (ai) mountAiRoutes(app, ai, store, broadcastList, opts.aiUsage, opts.mcp, opts.shutdownSignal);
@@ -1486,7 +1513,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.get(`${API.pages}/:id`, async (c) => {
     const page = await store.getPageFor(c.get('principal'), c.req.param('id'));
-    return page ? c.json(await readableAs(page, () => callerCanEdit(c, page.id))) : c.json({error: 'page not found'}, 404);
+    if (!page) return c.json({error: 'page not found'}, 404);
+    return c.json({...await readableAs(page, () => callerCanEdit(c, page.id)), access: await myAccess(c, page.id)});
   });
 
   app.put(`${API.pages}/:id`, async (c) => {
@@ -2566,6 +2594,13 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return c.body(null, 204);
   });
 
+  // The same as in the answer to opening the page, for an app that has it open already.
+  app.get(`${API.pages}/:id/access`, async (c) => {
+    const id = c.req.param('id');
+    await requireAccess(c, store, 'read', id);
+    return c.json(await myAccess(c, id));
+  });
+
   // A page's audience-scope visibility (OB-182 §1.1). Read is gated on reading the
   // page (so a viewer can see "who can see this"); changing it is gated on write
   // of the page — the same "you manage sharing of pages you can write" rule as the
@@ -2836,7 +2871,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.databases}/:id`, async (c) => {
     await requireDbAccess(c, store, 'read', c.req.param('id'));
     const database = await store.getDatabase(c.req.param('id'));
-    return database ? c.json(database) : c.json({error: 'database not found'}, 404);
+    return database ? c.json({...database, access: await myAccess(c, database.pageId)}) : c.json({error: 'database not found'}, 404);
   });
 
   app.patch(`${API.databases}/:id`, async (c) => {
@@ -3171,7 +3206,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/database`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
     const database = await store.getDatabaseByPage(c.req.param('id'));
-    return database ? c.json(database) : c.json({error: 'page hosts no database'}, 404);
+    return database ? c.json({...database, access: await myAccess(c, database.pageId)}) : c.json({error: 'page hosts no database'}, 404);
   });
 
   app.get(`${API.databases}/:id/rows`, async (c) => {
@@ -3753,9 +3788,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       }, gates.live);
       stream.onAbort(unsubscribe);
       try {
+        announced ??= store.accessGeneration();
         while (!stream.aborted) {
           await stream.sleep(25_000);
           if (!(await credentials.check())) break;
+          // What no request changed, such as a roster that was synced.
+          if (announced !== store.accessGeneration()) announceAccess();
           await stream.writeSSE({event: 'ping', data: ''});
         }
       } finally {
