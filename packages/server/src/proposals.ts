@@ -392,8 +392,8 @@ export class Proposals {
     if (!isPerson(by)) return Promise.reject(new HTTPException(403, {message: 'Only a person can accept or reject a proposal.'}));
     return this.store.write(async (tx) => {
       const {page_id: pageId} = await this.find(tx, id, by);
-      await this.store.live(tx, pageId);
       await lockAccessTree(tx);
+      await this.store.live(tx, pageId);
       return run(tx, await this.find(tx, id, by, true));
     });
   }

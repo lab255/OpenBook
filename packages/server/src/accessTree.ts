@@ -7,8 +7,10 @@ import {
   accessAt, alone, foldAccess, getsMore, keepClosed, keptClosed, narrowerSetting, newPeople, opens, opensScope, sameAccess, type AccessGrant, type AccessNode, type AccessPatch, type NewPerson, type PageAccess,
 } from './pageAccess';
 
-/** Changes to what pages hand on, and to where pages are, happen one after another. */
-const ACCESS_TREE_LOCK = 0x0b_ac_ce_55;
+/** Changes to what pages hand on, and to where pages are, happen one after another. Whatever
+ *  also locks pages takes this first: two that took them in different orders would wait for
+ *  each other. */
+export const ACCESS_TREE_LOCK = 0x0b_ac_ce_55;
 
 export interface StoredAccessNode extends AccessNode {
   name: string | null;

@@ -5,12 +5,13 @@
  * for two people at once need a server.
  */
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
-import {emptyPageSnapshot, guestPrincipal, type PageVisibility, type Principal} from '@book.dev/sdk';
-import {applyPatches, idsWithin, readAccessNodes} from './accessTree';
+import {emptyPageSnapshot, guestPrincipal, type PageVisibility, type Principal, type RowInput} from '@book.dev/sdk';
+import {applyPatches, idsWithin, lockAccessTree, readAccessNodes} from './accessTree';
 import type {Db} from './dbCore';
 import {externalPgUrl, provisionPostgres} from './ledgerFixtureSeed';
 import {PageStore} from './store';
 import {createBarrier, withQueryBarrier} from './testUtils/concurrency';
+import {waitsForTurn} from './testUtils/moveCycle';
 import {socketPostgres} from './testUtils/socketPostgres';
 
 const issuer = 'https://account.book.pub';
@@ -192,8 +193,6 @@ const CASES: Case[] = [
       held: ['UPDATE pages SET visibility|INSERT INTO page_acl', 'INSERT INTO pages'],
     },
     {
-      // It takes the lock in the middle, when it already holds the pages above. Where that ends
-      // in a deadlock, one of the two starts again.
       says: `a section ${how} while a row that has to stay closed is added to a table in it`, waits: true,
       tree: async () => {
         const Section = await page('Section', null, 'restricted');
@@ -273,5 +272,60 @@ describe('two people at once', () => {
     await Promise.all(running);
     expect(faults).toEqual([]);
     expect(allowed).toContainEqual(await outcome(tree));
+  });
+
+  // Whoever held a page while waiting here could be waiting for somebody who waits for that
+  // page: PostgreSQL then ends one of the two after a second, and it has to start again.
+  const app: Principal = {...owner, name: 'Connector (agent)', verifiedVia: 'pat'};
+  const shelf = async (): Promise<Tree> => {
+    const tree: Tree = {...await section('inherit'), Notes: await page('Notes')};
+    await store.createDatabase({pageId: tree.Other, name: 'Table', schema: {properties: [], views: []}});
+    return tree;
+  };
+  const row = (input: (tree: Tree) => RowInput, key?: string): Act => async (one, tree) => {
+    const {id} = (await store.getDatabaseByPage(tree.Other))!;
+    if (key) await one.createRow(id, input(tree), owner, {idempotency: {scope: tree.Other, key}});
+    else await one.createRow(id, input(tree), owner);
+  };
+  const TURNS: Array<[says: string, act: Act]> = [
+    ['a page is moved', (one, tree) => one.movePage(tree.Notes, tree.Pay, [tree.Notes], owner)],
+    ['an agent moves a page', (one, tree) => one.movePage(tree.Notes, tree.Pay, [tree.Salaries, tree.Notes], app)],
+    ['an agent moves a page to the top', (one, tree) => one.movePage(tree.Salaries, null, [], app)],
+    ['a page is copied', (one, tree) => one.upsertPage({name: 'Copy', data: emptyPageSnapshot(), parentId: tree.Pay, copyOf: tree.Notes}, owner)],
+    ['a page starts out kept separate', (one, tree) => one.upsertPage({name: 'Apart', data: emptyPageSnapshot(), parentId: tree.Pay, ownAccess: true}, owner)],
+    ['a row is copied', row((tree) => ({name: 'Copy', copyOf: tree.Notes}))],
+    ['a row that has to stay closed is added', row(() => ({name: 'Added', restrictIfPublic: true}))],
+    ['a row that has to stay closed is added once', row(() => ({name: 'Added', restrictIfPublic: true}), 'once')],
+    ['a page is shared with a person', shareSection],
+    ['a page is opened', openSection],
+    ['a proposal is accepted', async (one, tree) => {
+      const {id} = await store.proposals.propose(tree.Pay, {kind: 'page', name: 'Plan', blocks: []}, app);
+      await one.proposals.accept(id, (await store.proposals.get(id, owner)).fingerprint, owner);
+    }],
+  ];
+  for (const [says, act] of TURNS) it.skipIf(!url)(`waits for its turn before it holds a page: ${says}`, async () => {
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    const tree = await shelf();
+    const [busy, late] = await connections(2);
+    const pid = (await late.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid;
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {finish = resolve;});
+    const turn = busy.begin(async (tx) => {
+      await lockAccessTree(tx);
+      await finished;
+    });
+    let done = false;
+    const running = until(async () => (await f.db.query('SELECT 1 FROM pg_locks WHERE locktype = \'advisory\' AND granted')).length > 0, 'the turn to be taken')
+      .then(() => act(new PageStore(late), tree)).finally(() => {done = true;});
+    try {
+      await until(async () => done || waitsForTurn(f.db, pid), 'it to wait, or to be done');
+      expect(done).toBe(false);
+      const free = await f.db.begin((tx) => tx.query('SELECT id FROM pages WHERE id = ANY($1::uuid[]) FOR UPDATE SKIP LOCKED', [Object.values(tree)]));
+      expect(free).toHaveLength(Object.values(tree).length);
+    } finally {
+      finish();
+      await Promise.allSettled([turn, running]);
+    }
+    await Promise.all([turn, running]);
   });
 });

@@ -1,6 +1,7 @@
 import {expect} from 'vitest';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {ACCESS_TREE_LOCK} from '../accessTree';
 import {PageStore} from '../store';
 import type {Db} from '../dbCore';
 export const moveMainRef = 'a99c1acbf0a8d1f6a4031e47410494e11d35c210';
@@ -13,6 +14,7 @@ export const moveRowRead = 'SELECT id FROM pages WHERE id = $1 AND deleted_at IS
 const accessLines: Array<[head: string, reviewed: string]> = [
   ['    author?: Principal,\n    confirm?: string,\n', '    author?: Principal,\n'],
   ['    [id, parentId] = [plainId(id), parentId && plainId(parentId)];\n', ''],
+  ['      }, parentId === null, (tx) => this.lockMoveAccessTx(tx, id, parentId && plainId(parentId)));\n', '      }, parentId === null);\n'],
   ['    let access: MoveAccess | null = null;\n', ''],
   ['      const turn = await this.lockMoveAccessTx(tx, id, parentId);\n', ''],
   ['      access = await this.planMoveAccessTx(tx, id, parentId, turn, author, confirm);\n', ''],
@@ -39,11 +41,27 @@ export function assertMainMoveBaseline() {
   expect(move.replace(stableCall, '')).toBe(method(reviewed));
   expect(move.replace(stableCall, '').replace(`${moveRowRead} FOR UPDATE`, moveRowRead)).toBe(method(main));
 }
-/** Omit only the new post-source-lock stabilization reads. The method source
- * above is checked against both actual pinned versions. No other query changes. */
-function priorMoveDb(db: Db, main: boolean): Db {
+const takesTurn = (sql: string, params?: unknown[]): boolean => sql === 'SELECT pg_advisory_xact_lock($1)' && params?.length === 1 && params[0] === ACCESS_TREE_LOCK;
+/** Moves without the lock that makes them take turns. The locks on the pages themselves are
+ * then all that is left against a ring, and are tested on their own. `skipped` counts. */
+export const withoutTurns = (db: Db, skipped = {count: 0}): Db => ({
+  query: (sql, params) => {
+    if (!takesTurn(sql, params)) return db.query(sql, params);
+    skipped.count++;
+    return Promise.resolve([]);
+  },
+  begin: (fn, options) => db.begin(tx => fn(withoutTurns(tx, skipped)), options), close: () => db.close(),
+});
+/** Whether a connection waits for its turn to move pages. */
+export const waitsForTurn = async (db: Db, pid: number): Promise<boolean> => (await db.query(
+  'SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = \'advisory\' AND NOT granted AND ((classid::bigint << 32) | objid::bigint) = $2', [pid, ACCESS_TREE_LOCK])).length === 1;
+/** Omit the new post-source-lock stabilization reads, and the lock that came after both
+ * versions unless `turns`. The method source above is checked against both actual pinned
+ * versions. No other query changes. */
+function priorMoveDb(db: Db, main: boolean, turns = false): Db {
   let afterSourceLock = false;
   return {query: (sql, params) => {
+    if (!turns && takesTurn(sql, params)) return Promise.resolve([]);
     if (sql === `${moveRowRead} FOR UPDATE`) {
       afterSourceLock = true;
       return db.query(main ? moveRowRead : sql, params);
@@ -51,9 +69,11 @@ function priorMoveDb(db: Db, main: boolean): Db {
     if (afterSourceLock && sql.includes('WITH RECURSIVE ancestors(id)')) return Promise.resolve([]);
     if (sql.includes('SELECT id FROM subtree WHERE id = $2') || sql.startsWith('UPDATE pages SET parent_id')) afterSourceLock = false;
     return db.query(sql, params);
-  }, begin: (fn, options) => db.begin(tx => fn(priorMoveDb(tx, main)), options), close: () => db.close()};
+  }, begin: (fn, options) => db.begin(tx => fn(priorMoveDb(tx, main, turns)), options), close: () => db.close()};
 }
 export const mainMoveDb = (db: Db): Db => priorMoveDb(db, true);
+/** Main's moves, taking turns: nothing else keeps them from making a ring. */
+export const mainMoveInTurnsDb = (db: Db): Db => priorMoveDb(db, true, true);
 export const reviewedMoveDb = (db: Db): Db => priorMoveDb(db, false);
 export async function persistedForest(db: Db): Promise<boolean> {
   const rows = await db.query<{id: string; parent_id: string | null; host: string | null}>(

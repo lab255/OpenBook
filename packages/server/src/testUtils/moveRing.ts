@@ -3,15 +3,62 @@ import {emptyPageSnapshot, type Principal} from '@book.dev/sdk';
 import type {Db} from '../dbCore';
 import {PageStore} from '../store';
 import {createBarrier, withQueryBarrier} from './concurrency';
-import {persistedForest, reviewedMoveDb} from './moveCycle';
+import {persistedForest, reviewedMoveDb, waitsForTurn, withoutTurns} from './moveCycle';
 const token: Principal = {kind: 'user', name: 'owner', subject: 'https://verify.example#owner', issuer: 'https://verify.example', verifiedVia: 'pat'};
 const release = (barrier: ReturnType<typeof createBarrier>) => {while (barrier.arrived < barrier.parties) void barrier.arriveAndWait();};
 async function until(check: () => Promise<boolean>, label: string) {
   const end = Date.now() + 10000;
   while (!await check()) {if (Date.now() > end) throw new Error(label); await new Promise(r => setTimeout(r, 10));}
 }
+type Mode = 'human' | 'tokens-early' | 'tokens-late';
+/** The moves as they run: while the first decides, every other one waits for its turn. */
+export async function moveRingInTurns(db: Db, peers: Db[], count: number, reverse: boolean, mode: Mode): Promise<boolean> {
+  const store = new PageStore(db); await store.updateInstanceConfig({agentEdits: 'direct'});
+  const ids: string[] = [];
+  for (let i = 0; i < count; i++) ids.push((await store.upsertPage({data: emptyPageSnapshot()})).id);
+  if (reverse) ids.reverse();
+  const isToken = (i: number) => mode === 'tokens-early' ? i % 2 === 0 : mode === 'tokens-late' && i % 2 === 1;
+  const pids = await Promise.all(peers.map(async inner => (await inner.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
+  const barrier = createBarrier(2), faults: unknown[] = [], attempts = Array<number>(count).fill(0), checked: number[] = [];
+  let held = false;
+  const start = (i: number) => {
+    const counted: Db = {query: peers[i].query.bind(peers[i]), close: peers[i].close.bind(peers[i]),
+      begin: (fn, options) => {attempts[i]++; return peers[i].begin(fn, options);}};
+    const inner = withQueryBarrier(counted, {barrier, harnessFaults: faults, rendezvous: 'after-query', rendezvousTimeoutMs: 15000,
+      matches: sql => {
+        if (!sql.includes('SELECT id FROM subtree WHERE id = $2')) return false;
+        checked.push(i);
+        if (held) return false;
+        held = true; return true;
+      },
+    });
+    return new PageStore(inner).movePage(ids[i], ids[(i + 1) % count], [], isToken(i) ? token : undefined)
+      .then(page => page ? 200 : 409, error => {if (error.status === 409) return 409; throw error;});
+  };
+  const pending = [start(0)];
+  try {
+    await until(async () => barrier.arrived === 1, 'the first move decides');
+    for (let i = 1; i < count; i++) pending.push(start(i));
+    for (let i = 1; i < count; i++) await until(() => waitsForTurn(db, pids[i]), 'every other move waits for its turn');
+    expect(checked).toEqual([0]);
+  } finally {
+    release(barrier);
+    await Promise.allSettled(pending);
+  }
+  const outcomes = await Promise.all(pending);
+  expect(faults).toEqual([]);
+  // Whichever would close the ring comes last, and finds the others done.
+  expect([...outcomes].sort()).toEqual([...Array(count - 1).fill(200), 409]);
+  expect(outcomes[checked.at(-1)!]).toBe(409);
+  expect(attempts.every((n, i) => n >= 1 && n <= (isToken(i) ? 8 : 3))).toBe(true);
+  const forest = await persistedForest(db);
+  expect(forest).toBe(true);
+  return forest;
+}
+/** Without turns, what the locks on the pages prevent by themselves, and with `reviewed` what
+ * they did not. */
 export async function moveRing(db: Db, peers: Db[], count: number, reverse: boolean,
-  mode: 'human' | 'tokens-early' | 'tokens-late', reviewed = false): Promise<boolean> {
+  mode: Mode, reviewed = false): Promise<boolean> {
   const store = new PageStore(db); await store.updateInstanceConfig({agentEdits: 'direct'});
   const ids: string[] = [];
   for (let i = 0; i < count; i++) ids.push((await store.upsertPage({data: emptyPageSnapshot()})).id);
@@ -20,7 +67,8 @@ export async function moveRing(db: Db, peers: Db[], count: number, reverse: bool
   // sorted outer E/D locks can reorder that bridge before the intended barrier.
   // Both mixed patterns still include token participants in the contested ring.
   const isToken = (i: number) => i !== 4 && !(count === 5 && i === 3) && (mode === 'tokens-early' ? i % 2 === 0 : mode === 'tokens-late' && i % 2 === 1);
-  const raw = peers.map(inner => reviewed ? reviewedMoveDb(inner) : inner);
+  const skipped = peers.map(() => ({count: 0}));
+  const raw = peers.map((inner, i) => reviewed ? reviewedMoveDb(inner) : withoutTurns(inner, skipped[i]));
   const pids = await Promise.all(peers.map(async inner => (await inner.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
   // All actors overlap. In the five-actor schedule, D→E commits after the
   // first pair but while B→C and E→A are still in flight with stale chains.
@@ -81,6 +129,7 @@ export async function moveRing(db: Db, peers: Db[], count: number, reverse: bool
   const outcomes = await Promise.all(pending);
   expect(faults).toEqual([]);
   expect(attempts.every((n, i) => n >= 1 && n <= (isToken(i) ? 8 : 3))).toBe(true);
+  if (!reviewed) expect(skipped.every(({count: times}) => times > 0)).toBe(true);
   if (reviewed) expect(outcomes).toEqual(Array(count).fill(200));
   else expect(outcomes).toContain(409);
   const forest = await persistedForest(db);
