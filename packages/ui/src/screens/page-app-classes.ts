@@ -124,11 +124,21 @@ export const UNSAVED_NAME = {
   table: '@container',
   name: 'min-w-0 truncate text-sm',
   beside: 'flex shrink-0 items-center gap-1 pointer-coarse:gap-3.5 pointer-coarse:pl-2 @min-[30rem]:hidden',
-  retryIcon: 'ob-hit text-destructive hover:text-destructive',
+  retryIcon: 'ob-hit text-destructive hover:text-destructive aria-disabled:opacity-50',
   rest: 'ob-fixed-controls sticky left-[calc(220px+0.5rem)] flex w-fit items-center gap-2 whitespace-nowrap',
   mark: 'text-xs text-destructive',
   after: 'flex items-center gap-1 pointer-coarse:gap-3 @max-[30rem]:hidden',
-  retry: 'relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
+  trying: 'animate-spin motion-reduce:animate-none',
+  inPlace: 'absolute',
+  replaced: 'opacity-0',
+  spare: 'invisible',
+  /** In a row that exists, the other columns have values, so all of it is in the Name column. */
+  cell: '@container',
+  tools: 'flex shrink-0 items-center gap-1 pl-1 print:hidden pointer-coarse:gap-3.5 pointer-coarse:pl-2',
+  markIfRoom: 'whitespace-nowrap text-xs text-destructive @max-[18rem]:sr-only',
+  others: 'sticky left-2 flex w-fit max-w-[calc(100cqw-1.25rem)] items-center gap-2',
+  otherMark: 'min-w-0 truncate text-xs text-destructive',
+  retry: 'relative aria-disabled:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
 };
 
 /** The page's own text, above its database. While that is one line of text, it sits close

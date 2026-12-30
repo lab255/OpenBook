@@ -1,6 +1,7 @@
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
 import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {
   applyView,
   defaultStatusOptions,
@@ -41,7 +42,7 @@ import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type Col
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
 import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
-import {newRowNames} from './newRowNames';
+import {isGone, rowNames, tellRowGone} from './rowNames';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 import {sayRefused} from '@/lib/sayRefused';
@@ -168,8 +169,6 @@ export interface UseDatabase {
   /** Create a row whose name was typed in `group`. If that fails, the name is kept and shown
    *  as not saved, and there is no id. */
   addNamedRow: (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}) => Promise<string | undefined>;
-  /** Try such a name again. */
-  retryNamedRow: (key: string) => Promise<string | undefined>;
   /** Create one row from an in-app form without loading or refreshing the row
    *  stream. The table view will load it when the user switches back. */
   submitFormRow: (initial: Record<string, unknown>, name?: string) => Promise<string | undefined>;
@@ -652,22 +651,24 @@ export function useDatabase(
   const addNamedRow = useCallback(
     async (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}): Promise<string | undefined> => {
       if (!database) return undefined;
-      const id = await newRowNames(client, database.id).add(group, {...input, name});
+      const id = await rowNames(client, database.id).add(group, {...input, name});
       if (id) await refetchRows();
       return id;
     },
     [client, database, refetchRows],
   );
 
-  const retryNamedRow = useCallback(
-    async (key: string): Promise<string | undefined> => {
-      if (!database) return undefined;
-      const id = await newRowNames(client, database.id).retry(key);
-      if (id) await refetchRows();
-      return id;
-    },
-    [client, database, refetchRows],
-  );
+  // A name that couldn't be saved at first can arrive at any time.
+  const databaseId = database?.id;
+  useEffect(() => {
+    if (!databaseId) return;
+    return rowNames(client, databaseId).onSavedLate((rowId, name) => {
+      if (name === undefined) return void refetchRows();
+      rowsMutationVersion.current += 1;
+      flushSync(() => setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name} : r))));
+      setPageHint(rowId, name);
+    });
+  }, [client, databaseId, refetchRows, setPageHint]);
 
   const submitFormRow = useCallback(
     async (initial: Record<string, unknown>, name?: string): Promise<string | undefined> => {
@@ -803,6 +804,7 @@ export function useDatabase(
   const renameRow = useCallback(
     async (rowId: string, name: string): Promise<void> => {
       if (!database) return;
+      const names = rowNames(client, database.id);
       const next = name.trim().length > 0 ? name : null;
       changes.sent(rowId, TITLE_PROPERTY_ID, rowsRef.current.find((r) => r.id === rowId)?.name ?? null, next);
       setPageHint(rowId, name);
@@ -810,18 +812,29 @@ export function useDatabase(
       // recomputes immediately (the row stream then confirms it).
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: next} : r)));
+      const earlier = names.drop(rowId);
       try {
+        // An earlier name on its way again must not land after this one.
+        if (earlier) await earlier;
         await client.updateRow(database.id, rowId, {name: next});
-        if (changes.accepted(rowId, TITLE_PROPERTY_ID, next)) dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
+        if (changes.accepted(rowId, TITLE_PROPERTY_ID, next)) {
+          void names.drop(rowId);
+          dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
+        } else names.nowSaved(rowId, next);
       } catch (error) {
         const {saved, latest} = changes.refused(rowId, TITLE_PROPERTY_ID);
         const prevName = saved as string | null;
-        // The rename failed in transit (names are not unique, so this is a
-        // transport error, not a title conflict). Revert the optimistic title
-        // instead of letting the rejection bubble up as an unhandled crash.
+        // Names are not unique, so this is no title conflict. The row goes back to the
+        // library's name, and the typed one stays where it was typed, to be tried again.
+        const kept = isKept(error);
+        if (!kept) {
+          if (isGone(error)) tellRowGone(latest as string | null ?? '');
+          else names.keep(rowId, latest as string | null, prevName);
+          dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
+        }
         setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: prevName} : r)));
         setPageHint(rowId, prevName ?? '');
-        if (isKept(error)) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, prevName, latest);
+        if (kept) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, prevName, latest);
       }
     },
     [client, database, setPageHint, changes, isKept],
@@ -1444,7 +1457,6 @@ export function useDatabase(
     setSearch,
     addRow,
     addNamedRow,
-    retryNamedRow,
     submitFormRow,
     addSubItem,
     setRowParent,

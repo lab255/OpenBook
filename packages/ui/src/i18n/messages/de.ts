@@ -1895,7 +1895,11 @@ export const de: PartialMessages = {
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
     row: '„{name}“ wurde nicht gespeichert',
+    rows: '{count} Namen wurden nicht gespeichert',
     tryAgain: 'Erneut versuchen',
+    tryAll: 'Alle erneut versuchen',
+    retry: 'Nicht gespeichert. Erneut versuchen',
+    retryAll: 'Nicht gespeichert. Alle erneut versuchen',
     discardRow: '„{name}“ verwerfen',
     refused: 'Nicht gespeichert: Du kannst diese Seite nur ansehen. Kopiere deinen Text oder exportiere eine Kopie, um ihn zu behalten',
     cell: 'Nicht gespeichert. Du kannst das nur ansehen.',
