@@ -139,8 +139,9 @@ export const UNSAVED_NAME = {
   markIfNone: 'size-3.5 shrink-0 text-destructive @min-[18rem]:hidden',
   markIfRoom: 'whitespace-nowrap text-xs text-destructive @max-[18rem]:sr-only',
   foot: 'ob-fixed-controls sticky left-2 flex w-fit max-w-[calc(100cqw-1.25rem)] items-center gap-2 py-0.5',
-  /** A long text has the button under it in a narrow table, lined up with the text. */
-  footLong: '@max-[30rem]:flex-col @max-[30rem]:items-start @max-[30rem]:gap-0 @max-[30rem]:pt-1.5 @max-[30rem]:[&>button]:-ml-2.5',
+  /** A long text has the button under it in a narrow table, with an outline, as nothing beside it
+   *  says that it can be pressed. The outline is taken off the 36px for a finger, so they are given back. */
+  footLong: '@max-[30rem]:flex-col @max-[30rem]:items-start @max-[30rem]:gap-1.5 @max-[30rem]:py-1.5 @max-[30rem]:[&>button]:border @max-[30rem]:[&>button]:border-input @max-[30rem]:[&>button]:before:-inset-y-[5px]',
   footText: 'min-w-0 text-xs text-destructive',
   action: 'relative shrink-0 aria-disabled:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
 };
