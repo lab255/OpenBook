@@ -44,6 +44,8 @@ import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
 import {newRowNames} from './newRowNames';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
+import {sayRefused} from '@/lib/sayRefused';
+import {t as bareT} from '@/i18n';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
 
@@ -611,6 +613,30 @@ export function useDatabase(
     if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? fresh : prev));
   }, [client, database]);
 
+  // Does something to a row, and says so if that is refused. `false` if it was. One press can be
+  // for several rows, each asked for by itself: those started together are answered for together.
+  const press = useRef<{rows: number; waiting: number; refused: number} | null>(null);
+  const unlessRefused = useCallback(async (action: () => Promise<unknown>): Promise<boolean> => {
+    const mine = (press.current ??= {rows: 0, waiting: 0, refused: 0});
+    queueMicrotask(() => { if (press.current === mine) press.current = null; });
+    mine.rows += 1;
+    mine.waiting += 1;
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      if (!isRefused(error)) throw error;
+      mine.refused += 1;
+      return false;
+    } finally {
+      mine.waiting -= 1;
+      if (mine.waiting === 0 && mine.refused > 0) {
+        if (database) askPageAccess(client, database.pageId); // the row can be closed by itself, or all of them
+        sayRefused(mine.refused === mine.rows ? bareT('rights.refused') : bareT('rights.refusedRows', {count: mine.refused, total: mine.rows}));
+      }
+    }
+  }, [client, database]);
+
   const addRow = useCallback(
     async (initial?: Record<string, unknown>): Promise<string | undefined> => {
       if (!database) return undefined;
@@ -674,14 +700,11 @@ export function useDatabase(
       if (prev === parentId) return;
       rowsMutationVersion.current += 1;
       setRows((rows) => rows.map((r) => (r.id === rowId ? {...r, parentId} : r)));
-      try {
-        await client.movePage(rowId, {parentId, orderedIds: []});
-      } catch {
-        // The server refused (e.g. the move would create a cycle) — restore.
-        setRows((rows) => rows.map((r) => (r.id === rowId ? {...r, parentId: prev} : r)));
-      }
+      // It can also fail for another reason (e.g. the move would create a cycle).
+      const moved = await unlessRefused(() => client.movePage(rowId, {parentId, orderedIds: []})).catch(() => false);
+      if (!moved) setRows((rows) => rows.map((r) => (r.id === rowId ? {...r, parentId: prev} : r)));
     },
-    [client, database],
+    [client, database, unlessRefused],
   );
 
   // Drop `unique_id` values from a properties bag so a copied/templated row gets
@@ -698,34 +721,33 @@ export function useDatabase(
   const duplicateRow = useCallback(
     async (rowId: string): Promise<void> => {
       if (!database) return;
-      const src = await client.getPage(rowId);
-      if (!src) return;
-      // Copy the title, manual properties, and document, keeping the nesting
-      // level. Page names are workspace-unique, so a named row's copy is suffixed
-      // " (copy)" — retrying " (copy N)" on collision, then falling back to
-      // untitled — rather than failing.
-      const base = src.name?.trim();
-      const rest = {properties: stripAutoIds(src.properties), data: src.data, parentId: src.parentId ?? undefined, copyOf: rowId};
-      const tryName = async (name: string | null): Promise<boolean> => {
-        try {
-          await client.createRow(database.id, {name, ...rest});
-          return true;
-        } catch {
-          return false;
-        }
-      };
-      if (!base) {
-        await tryName(null);
-      } else {
+      const copy = async (): Promise<void> => {
+        const src = await client.getPage(rowId);
+        if (!src) return;
+        // Copy the title, manual properties, and document, keeping the nesting
+        // level. Page names are workspace-unique, so a named row's copy is suffixed
+        // " (copy)" — retrying " (copy N)" on collision, then falling back to
+        // untitled — rather than failing.
+        const base = src.name?.trim();
+        const rest = {properties: stripAutoIds(src.properties), data: src.data, parentId: src.parentId ?? undefined, copyOf: rowId};
+        const tryName = async (name: string | null): Promise<boolean> => {
+          try {
+            await client.createRow(database.id, {name, ...rest});
+            return true;
+          } catch (error) {
+            if (isRefused(error)) throw error; // whatever its name
+            return false;
+          }
+        };
         let done = false;
-        for (let n = 1; n <= 5 && !done; n += 1) {
+        for (let n = 1; base && n <= 5 && !done; n += 1) {
           done = await tryName(n === 1 ? `${base} (copy)` : `${base} (copy ${n})`);
         }
-        if (!done) await tryName(null); // give up on a unique name; copy the content
-      }
-      setRows(await client.listRows(database.id));
+        if (!done) await tryName(null); // no name, or give up on a unique one; copy the content
+      };
+      if (await unlessRefused(copy)) setRows(await client.listRows(database.id));
     },
-    [client, database, stripAutoIds],
+    [client, database, stripAutoIds, unlessRefused],
   );
 
   const importCsv = useCallback(
@@ -896,7 +918,8 @@ export function useDatabase(
       const properties = {...(row?.properties ?? {}), ...patch};
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
-      await saveValues(rowId, properties, row?.properties ?? {}, Object.keys(patch));
+      // For cards and bars that are dragged: they go back, and don't show what was kept.
+      if (!(await saveValues(rowId, properties, row?.properties ?? {}, Object.keys(patch)))) sayRefused(bareT('rights.refused'));
     },
     [database, saveValues],
   );
@@ -944,11 +967,11 @@ export function useDatabase(
 
   const deleteRow = useCallback(
     async (rowId: string): Promise<void> => {
-      await trashAfterSaving(rowId, () => client.deletePage(rowId));
+      if (!(await unlessRefused(() => trashAfterSaving(rowId, () => client.deletePage(rowId))))) return;
       // Refetch as a fallback (see addRow) so the row leaves the view promptly.
       if (database) setRows(await client.listRows(database.id));
     },
-    [client, database],
+    [client, database, unlessRefused],
   );
 
   // A row is a page, so it opens through the same navigation targets as any page

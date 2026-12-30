@@ -1886,6 +1886,7 @@ export const de: PartialMessages = {
     library: 'In dieser Bibliothek kannst du keine Seiten hinzufügen oder entfernen.',
     page: 'Du kannst diese Seite nur lesen.',
     refused: 'Dazu hast du hier keine Berechtigung.',
+    refusedRows: 'Bei {count} der {total} Zeilen hast du dazu keine Berechtigung.',
     noVersions: 'Keine früheren Versionen.',
     signInToComment: 'Zum Kommentieren anmelden',
     ownerInstalls: 'Nur wer die Bibliothek besitzt, kann Erweiterungen installieren.',
