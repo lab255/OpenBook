@@ -601,6 +601,7 @@ export const ja: PartialMessages = {
     graph: 'ページグラフ',
     agent: 'アシスタント',
     hide: '分割ビューを隠す',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: '{page}に戻る'}),
     makeMain: 'メインビューにする',
     splitView: '分割ビュー',
   },

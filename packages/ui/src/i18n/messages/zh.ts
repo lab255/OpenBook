@@ -601,6 +601,7 @@ export const zh: PartialMessages = {
     graph: '页面图谱',
     agent: '助手',
     hide: '隐藏拆分视图',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: '返回{page}'}),
     makeMain: '设为主视图',
     splitView: '拆分视图',
   },

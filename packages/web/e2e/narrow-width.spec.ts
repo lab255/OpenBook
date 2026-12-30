@@ -139,6 +139,12 @@ test('a row opens over a page with little room, and closing it returns to the ta
   await page.keyboard.press('Escape');
   await expect(pane).toHaveCount(0);
   await expect(open).toBeFocused();
+
+  // So does the button that names the page.
+  await page.keyboard.press('Enter');
+  await pane.getByRole('button', {name: /^Back to /}).click();
+  await expect(pane).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
 test('page header controls collapse by pane width without wrapping or overlap', {tag: ['@editor']}, async ({page, request}) => {

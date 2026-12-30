@@ -527,6 +527,7 @@ export const en = {
     agent: 'Assistant',
     history: 'Version history',
     hide: 'Hide split pane',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: 'Back to {page}'}),
     makeMain: 'Make this the main pane',
     splitView: 'Split view',
   },

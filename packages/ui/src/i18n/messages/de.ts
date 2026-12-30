@@ -602,6 +602,7 @@ export const de: PartialMessages = {
     graph: 'Seitengraph',
     agent: 'Assistent',
     hide: 'Geteilte Ansicht ausblenden',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: 'Zurück zu {page}'}),
     makeMain: 'Zur Hauptansicht machen',
     splitView: 'Geteilte Ansicht',
   },

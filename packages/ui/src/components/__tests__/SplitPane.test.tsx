@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {RichTextEditor} from '@/blockeditor/RichTextEditor';
 import {SplitPane} from '@/components/SplitPane';
 
@@ -12,8 +12,9 @@ vi.mock('@/providers', () => ({
     ...nav,
     panes: [{id: 'primary', pageId: nav.primaryPageId}, {id: 'secondary', pageId: 'customise', row: nav.row}],
     focusedPaneId: 'secondary',
+    pageLabel: (id: string) => `the ${id} page`,
   }),
-  useTranslation: () => ({t: (key: string) => key}),
+  useTranslation: () => ({t: (key: string, values?: {page: string}) => (values ? `${key} ${values.page}` : key)}),
 }));
 vi.mock('@/screens', () => ({ConnectedPageDocument: () => null, DataflowView: () => null, HomeScreen: () => null}));
 vi.mock('@/components/PageActionsCluster', () => ({default: () => null}));
@@ -192,6 +193,29 @@ describe('a row of a database', () => {
     expect(pane().hasAttribute('data-covers')).toBe(covers);
     escape(pane());
     expect(nav.closeSplit).toHaveBeenCalledTimes(covers ? 1 : 0);
+  });
+
+  it('names the page it covers as the way back, and only then', () => {
+    screenIs(false);
+    room(564, 820);
+    nav.row = true;
+    render(<SplitPane />);
+    expect(screen.queryByRole('button', {name: 'pane.hide'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'pane.backTo the home page'}));
+    expect(nav.closeSplit).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    room(1024, 1280);
+    render(<SplitPane />);
+    expect(screen.getByRole('button', {name: 'pane.hide'})).toBeTruthy();
+    expect(screen.queryByRole('button', {name: /backTo/})).toBeNull();
+    cleanup();
+
+    // Other panes hide, however much they cover.
+    screenIs(true);
+    nav.row = false;
+    render(<SplitPane />);
+    expect(screen.getByRole('button', {name: 'pane.hide'})).toBeTruthy();
   });
 
   it('gives focus back to the button in the table, and closes when the page changes', () => {

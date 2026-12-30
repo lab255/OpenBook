@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Maximize2, PanelRightClose} from 'lucide-react';
+import {ChevronLeft, Maximize2, PanelRightClose} from 'lucide-react';
 import {ScrollArea} from '@/components/ui/scroll-area';
+import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import PageActionsCluster from '@/components/PageActionsCluster';
 import {ConnectedPageDocument, DataflowView, HomeScreen} from '@/screens';
@@ -17,7 +18,7 @@ import {usePaneFocus} from '@/components/usePaneFocus';
 import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
 import {useCovered} from '@/lib/pageDocActions';
-import {HEADER_BAR, PANE_DIVIDER, PANE_COVERS} from '@/screens/page-app-classes';
+import {HEADER_BAR, PANE_BACK, PANE_COVERS, PANE_DIVIDER} from '@/screens/page-app-classes';
 import {NARROW, useMediaQuery} from '@/lib/useMediaQuery';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
@@ -68,7 +69,7 @@ const normalWidth = () => (typeof window === 'undefined' ? 480 : Math.min(560, M
  */
 export function SplitPane() {
   const {t} = useTranslation();
-  const {panes, focusedPaneId, splitOpen, focusPane, closeSplit, closePane, activeTabId, primaryPageId} = useNavigation();
+  const {panes, focusedPaneId, splitOpen, focusPane, closeSplit, closePane, activeTabId, primaryPageId, pageLabel} = useNavigation();
   const {refusal} = useLibraryClosed();
   const narrow = useMediaQuery(NARROW);
   const paneRef = useRef<HTMLElement>(null);
@@ -141,6 +142,7 @@ export function SplitPane() {
   if (!splitOpen || panes.length < 2) return null;
   const pane = panes[1];
   const focused = pane.id === focusedPaneId;
+  const back = covering && pane.row && primaryPageId ? pageLabel(primaryPageId) : null;
   const isFlow = pane.pageId === FLOW_PANE_ID;
   const isConfig = pane.pageId === CONFIG_PANE_ID;
   const isCustomise = pane.pageId === CUSTOMISE_PANE_ID;
@@ -185,10 +187,15 @@ export function SplitPane() {
           border, so the secondary pane reads as a calm peek rather than a second
           framed toolbar. */}
       <div className={cn('relative flex h-12 shrink-0 items-center justify-between gap-1 px-2', HEADER_BAR)}>
-        <div className="flex items-center gap-0.5">
-          <IconButton onClick={() => closeSplit()} aria-label={t('pane.hide')} title={t('pane.hide')}>
+        <div className={cn('flex items-center gap-0.5', back && 'min-w-0')}>
+          {back ? (
+            <Button variant="ghost" size="xs" onClick={() => closeSplit()} aria-label={t('pane.backTo', {page: back})} className={PANE_BACK.button}>
+              <ChevronLeft className={PANE_BACK.icon} />
+              <span className={PANE_BACK.name}>{back}</span>
+            </Button>
+          ) : <IconButton onClick={() => closeSplit()} aria-label={t('pane.hide')} title={t('pane.hide')}>
             <PanelRightClose className="h-4 w-4" />
-          </IconButton>
+          </IconButton>}
           {isPage && (
             <IconButton
               onClick={() => closePane('primary')}
