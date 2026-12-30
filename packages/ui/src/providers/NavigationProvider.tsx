@@ -644,9 +644,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   useEffect(goToWaiting, [win, goToWaiting]);
 
   /** Opens a new page at once, where `go` says, and makes it meanwhile. Resolves to its id in the
-   *  library. If that fails, the page stays open with what was typed, and can try again. */
-  const openNewPage = useMemo(
-    () => sayRefusal((go: (w: WindowState, id: string) => WindowState, {name = null, parentId = null, database = false}: {name?: string | null; parentId?: string | null; database?: boolean} = {}): Promise<string> => new Promise((resolve, reject) => {
+   *  library. If that fails, the page stays open with what was typed, and can try again: it says so
+   *  itself, so nobody has to wait for the answer. */
+  const openNewPage = useMemo(() => {
+    const open = sayRefusal((go: (w: WindowState, id: string) => WindowState, {name = null, parentId = null, database = false}: {name?: string | null; parentId?: string | null; database?: boolean} = {}): Promise<string> => new Promise((resolve, reject) => {
       const before = winRef.current && W.activeTab(winRef.current).split;
       // The window can show another library by the time something happens here.
       const at = (): Here | null => inWindow?.library === library ? inWindow : null;
@@ -787,9 +788,13 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       window.addEventListener('beforeunload', protect);
       forgetCursor();
       update((w) => go(w, id), (accepted) => { if (accepted) work = make(); else drop(); });
-    })),
-    [client, library, update],
-  );
+    }));
+    return (...args: Parameters<typeof open>): Promise<string> => {
+      const made = open(...args);
+      made.catch(() => undefined);
+      return made;
+    };
+  }, [client, library, update]);
 
   const createPage = useCallback((name: string | null = null, parentId: string | null = null) => openNewPage(W.navigateFocused, {name, parentId}), [openNewPage]);
   const createDatabasePage = useCallback((parentId: string | null = null) => openNewPage(W.navigateFocused, {parentId, database: true}), [openNewPage]);
@@ -812,7 +817,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
 
   const newPageIn = useMemo(
     () => sayRefusal(async (target: NewViewTarget): Promise<void> => {
-      if (target === 'tab' && platform.tabs?.inWindow) return void await openNewPage(W.addTab);
+      if (target === 'tab' && platform.tabs?.inWindow) return void openNewPage(W.addTab);
       const page = await client.savePage({name: null, data: emptyPageSnapshot()});
       await reload();
       openInNew(page.id, target);

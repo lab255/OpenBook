@@ -99,7 +99,7 @@ const open = async () => {
 };
 const settle = (ms = 20) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
 const start = async (make = () => nav.createPage()) => {
-  await act(async () => { make().catch(() => {}); });
+  await act(async () => { void make(); }); // as a button does: the page itself says what fails
   await settle();
 };
 const title = (pane = 'primary') => screen.getByRole('region', {name: pane}).querySelector<HTMLTextAreaElement>('[aria-label="Page title"]')!;
