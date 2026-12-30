@@ -80,11 +80,12 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - In a narrow split the toolbar gives way by its own width, in this order. Phones scroll it sideways instead.
   1. Below 672px the row count goes.
   2. Below 576px the other views show only their icon. Views of the same type keep their names, because their icons are the same.
-  3. Below 512px Group and Fields fold into View options, which already has both and now shows "…". Focus returns there when the Group chip's menu closes. The Group chip and a board's Collapse all go too, because View options has them. From here on the toolbar stays one line: views that don't fit scroll, and a menu beside them lists every view by name.
+  3. Below 512px Group and Fields fold into View options, which already has both and now shows "…". Focus returns there when the Group chip's menu closes. The Group chip and a board's Collapse all go too, because View options has them. From here on the toolbar stays one line: views that don't fit scroll, fading out at whichever edge cuts them off, and a menu beside them lists every view by name.
   4. Below 448px the search field shortens.
   5. Below 384px the open view, New and Search show only their icon. The search field opens on focus and stays open while it has text.
   6. Below 256px, as in a column of a page, the tools scroll in their line.
 - A board's empty columns are open, each with New for people who may add. They fold only if "Collapse empty groups" is on or someone folds them. Lists, tables, galleries and timelines still fold empty groups at first.
+- Columns that go on past a board's right edge fade out there. Scrolled to the end, the last one is clear of the fade.
 - "No value" is a board's last column, but comes first if it holds the only cards when the board opens. It then keeps its place until the board is opened again, so no column moves under someone's hand.
 - In a row made with "New row", Enter saves the name and starts the next row, which is only a name on the screen until it has one. Enter or Escape on an empty new row ends it and leaves nothing behind. In an older row Enter saves the name and the cursor stays.
 - A row's tools stand at the edge of its name, and the name gives way while they show, so they never lie over it. No column moves. On touch they always show, 36px apart. In a narrow window only "…" is left, and its menu has the others.

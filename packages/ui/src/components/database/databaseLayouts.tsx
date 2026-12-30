@@ -40,7 +40,7 @@ import {WhenEditable} from '@/components/WhenEditable';
 import {useReadOnlyHere} from '@/lib/readOnlyHere';
 import {cn} from '@/lib/utils';
 import {useFolds, useOpenInPrint, usePrintOnly, type Folds} from '@/lib/printing';
-import {UNDER_TOOLBAR} from '@/screens/page-app-classes';
+import {BOARD_SCROLL, UNDER_TOOLBAR} from '@/screens/page-app-classes';
 import {chipBgVar} from '@/lib/dataColorVars';
 import {hydratePageIcons, readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
@@ -1016,7 +1016,7 @@ export const BoardView: React.FC<{
         return next;
       });
     return (
-      <div className="overflow-x-auto pb-2">
+      <div className={cn('overflow-x-auto pb-2', BOARD_SCROLL)}>
         <div className="w-max space-y-3">
           <ColumnHeaders />
           {lanes.map((lane) => {
@@ -1118,7 +1118,7 @@ export const BoardView: React.FC<{
           />
         </div>
       )}
-      <div className="flex gap-3 overflow-x-auto pb-2">
+      <div className={cn('flex gap-3 overflow-x-auto pb-2', BOARD_SCROLL)}>
         {groups.map((group) => {
           const isCollapsed = groupCollapsed(group, collapsedCols, collapseEmpty);
           const glyph = groupGlyph(group, groupProp, groupByParent);

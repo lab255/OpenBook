@@ -1409,17 +1409,24 @@ export const ViewTabContextMenu: React.FC<{
 const VIEWS_MENU = 30;
 const VIEWS_FADE = 20;
 
-/** Whether a narrow toolbar cuts off some of its views. Keeps the open one in sight. */
-function useCutViews(strip: React.RefObject<HTMLDivElement | null>, activeId: string, views: DbView[]): boolean {
+/** Whether a narrow toolbar cuts off some of its views, and any before the ones in sight.
+ *  Keeps the open one in sight. */
+function useCutViews(strip: React.RefObject<HTMLDivElement | null>, activeId: string, views: DbView[]): {cut: boolean; before: boolean} {
   const [cut, setCut] = useState(false);
+  const [before, setBefore] = useState(false);
   useEffect(() => {
     const el = strip.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const measure = (): void => setCut((was) => el.scrollWidth - (was ? VIEWS_FADE : 0) > el.clientWidth + (was ? VIEWS_MENU : 0));
+    const scrolled = (): void => setBefore(el.scrollLeft > 1);
     measure();
     const resize = new ResizeObserver(measure);
     resize.observe(el);
-    return () => resize.disconnect();
+    el.addEventListener('scroll', scrolled, {passive: true});
+    return () => {
+      resize.disconnect();
+      el.removeEventListener('scroll', scrolled);
+    };
   }, [strip, activeId, views]);
   useEffect(() => {
     const el = strip.current;
@@ -1427,9 +1434,11 @@ function useCutViews(strip: React.RefObject<HTMLDivElement | null>, activeId: st
     if (!cut || !el || !tab) return;
     // Not scrollIntoView: that would scroll the page as well.
     const [box, at] = [el.getBoundingClientRect(), tab.getBoundingClientRect()];
-    el.scrollLeft += Math.min(0, at.left - box.left - 4) || Math.max(0, at.right - box.right + VIEWS_FADE);
+    // Clear of both fades. With no room for that, its start counts.
+    const [start, end] = [at.left - box.left - VIEWS_FADE, at.right - box.right + VIEWS_FADE];
+    el.scrollLeft += Math.min(start, Math.max(0, end));
   }, [strip, activeId, cut]);
-  return cut;
+  return {cut, before};
 }
 
 /** Every view by name, for a toolbar too narrow to show them. */
@@ -1475,7 +1484,7 @@ export const Toolbar: React.FC<{
   const [overView, setOverView] = useState<string | null>(null);
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
   const strip = useRef<HTMLDivElement>(null);
-  const cut = useCutViews(strip, view.id, db.database!.schema.views);
+  const {cut, before} = useCutViews(strip, view.id, db.database!.schema.views);
   return (
     <div
       className={cn('mb-2 flex items-center gap-2 overflow-x-auto print:hidden max-sm:ob-edge-fade-x max-sm:pr-5 sm:flex-wrap sm:justify-between sm:overflow-visible', TOOLBAR.bar)}
@@ -1486,7 +1495,7 @@ export const Toolbar: React.FC<{
           Wider windows measure the toolbar itself and give way in steps: see
           TOOLBAR. */}
       <div className={cn('flex shrink-0 items-center gap-0.5 sm:shrink sm:flex-wrap', TOOLBAR.views)}>
-        <div ref={strip} className={cn(TOOLBAR.strip, cut && TOOLBAR.stripCut)}>
+        <div ref={strip} className={cn(TOOLBAR.strip, cut && (before ? TOOLBAR.stripCutBoth : TOOLBAR.stripCut))}>
           {db.database!.schema.views.map((v) => {
             const Icon = viewIcon(v.type);
             const active = v.id === view.id;

@@ -77,6 +77,8 @@ export const TOOLBAR = {
   // The padding keeps focus rings from being cut off.
   strip: 'contents sm:@max-lg/dbbar:-m-1 sm:@max-lg/dbbar:flex sm:@max-lg/dbbar:min-w-0 sm:@max-lg/dbbar:items-center sm:@max-lg/dbbar:gap-0.5 sm:@max-lg/dbbar:overflow-x-auto sm:@max-lg/dbbar:p-1 sm:@max-lg/dbbar:[scrollbar-width:none]',
   stripCut: 'sm:@max-lg/dbbar:ob-edge-fade-x sm:@max-lg/dbbar:pr-5',
+  // Scrolled: a view is cut off at the start as well.
+  stripCutBoth: 'sm:@max-lg/dbbar:[mask-image:linear-gradient(to_right,transparent,black_1.25rem,black_calc(100%-1.25rem),transparent)] sm:@max-lg/dbbar:pr-5',
   // Narrower than its tools, as in a column of a page: they scroll in their line.
   tools: 'sm:@max-3xs/dbbar:-m-1 sm:@max-3xs/dbbar:min-w-0 sm:@max-3xs/dbbar:max-w-max sm:@max-3xs/dbbar:shrink sm:@max-3xs/dbbar:grow sm:@max-3xs/dbbar:basis-0 sm:@max-3xs/dbbar:overflow-x-auto sm:@max-3xs/dbbar:p-1 sm:@max-3xs/dbbar:[scrollbar-width:none]',
   newLabel: 'sm:@max-sm/dbbar:sr-only',
@@ -97,6 +99,10 @@ export const UNDER_TOOLBAR = {
   bar: '@container/dbunder',
   fold: '@max-lg/dbunder:hidden',
 };
+
+/** Columns that go on past a board's edge fade out there. Scrolled to the end, the last one is
+ *  clear of the fade. */
+export const BOARD_SCROLL = 'not-print:ob-edge-fade-x not-print:pr-5';
 
 /** A table row's tools stand at the edge of its name, which gives way while they show, so
  *  they never cover it. Until then they wait there unseen. The cell counts as one fixed
