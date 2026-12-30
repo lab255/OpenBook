@@ -4,7 +4,7 @@ import type {SuggestionAuthorKind} from '@book.dev/sdk';
 import {authorLine, authorOf, bareName, isOutsider, needsMark, visitorName, type Author} from '@/lib/authors';
 import {useTranslation} from '@/providers';
 
-const Mark = ({children}: {children: ReactNode}) => (
+export const AuthorMark = ({children}: {children: ReactNode}) => (
   <span className="mr-2 inline-block whitespace-nowrap rounded-full border border-border px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground" data-author-mark>{children}</span>
 );
 
@@ -22,8 +22,8 @@ export function AuthorLabel({author, kind, children}: {author: Author; kind?: Su
         : visitor ? <CircleDashed className={icon} aria-hidden data-author-icon="visitor" />
           : <User className={icon} aria-hidden data-author-icon="person" />}
       <span className="mr-2 font-medium">{authorLine(t, author, bareName)}</span>
-      {needsMark(authorOf(author)) && <Mark>{t('review.visitorMark')}</Mark>}
-      {isOutsider(author) && <Mark>{t('review.notMember')}</Mark>}
+      {needsMark(authorOf(author)) && <AuthorMark>{t('review.visitorMark')}</AuthorMark>}
+      {isOutsider(author) && <AuthorMark>{t('review.notMember')}</AuthorMark>}
       {children}
     </span>
   );

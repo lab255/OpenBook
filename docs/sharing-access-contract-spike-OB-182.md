@@ -210,6 +210,16 @@ What the tests cover:
   comments and suggestions and files that wait for review, and they keep the page while it
   is in the trash. Whoever only reaches it through a general setting from above does not.
 - **Search** ranks the pages that somebody could find in the lists, by the same rules.
+- **Proposals.** A page, row or database that an app proposes isn't in the
+  library until a person accepts it who may make it: for a row, whoever can edit the page
+  it waits on; for a page or a database, somebody of them who may also add pages to the
+  library. It then opens
+  to nobody but the members: it stays out of the share around it. Where only
+  invited people can open what is there, where visitors could open it anyway, or where its
+  database is shared, it starts out for invited people only, and that is its own setting:
+  opening the library or the pages around it later doesn't open it. One that opens to the
+  members stays open to them when the page above is limited later, and the sharing dialog
+  lists it as left out. The files it shows go with it to the new page.
 - **Imports** open no page because of where it lands. A backup brings its own
   shares back as they were.
 

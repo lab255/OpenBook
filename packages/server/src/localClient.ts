@@ -80,6 +80,11 @@ import type {
   StoredEdit,
   StoredPage,
   StoredPlugin,
+  AcceptedProposal,
+  ProposalInput,
+  ProposalList,
+  ProposalReceipt,
+  StoredProposal,
   StoredSuggestion,
   SuggestionInput,
   SuggestionStatus,
@@ -682,6 +687,32 @@ export class LocalDataClient implements DataClient {
     return this.store.deleteSuggestion(id);
   }
 
+  listProposals(pageId: string): Promise<ProposalList> {
+    return this.store.proposals.list(pageId, localPrincipal());
+  }
+
+  getProposal(id: string): Promise<StoredProposal> {
+    return this.store.proposals.get(id, localPrincipal());
+  }
+
+  createProposal(pageId: string, input: ProposalInput): Promise<ProposalReceipt> {
+    return this.store.proposals.propose(pageId, input, localPrincipal());
+  }
+
+  async acceptProposal(id: string, fingerprint: string): Promise<AcceptedProposal> {
+    const {pageId, made} = await this.store.proposals.accept(id, fingerprint, localPrincipal());
+    if (made) {
+      this.hub.publishPage(made);
+      await this.broadcastList();
+      if (made.databaseId) await this.broadcastRows(made.databaseId);
+    }
+    return {pageId};
+  }
+
+  async rejectProposal(id: string): Promise<void> {
+    await this.store.proposals.reject(id, localPrincipal());
+  }
+
   listComments(pageId: string): Promise<StoredComment[]> {
     return this.store.listComments(pageId);
   }
@@ -728,7 +759,7 @@ export class LocalDataClient implements DataClient {
   }
 
   listPageEdits(pageId: string, limit?: number): Promise<StoredEdit[]> {
-    return this.store.listEdits(pageId, limit, false);
+    return this.store.listEdits(pageId, limit, ['comment', 'suggestion', 'proposal']);
   }
 
   // ── Sharing: per-page visibility scope + ACL (OB-182 §1.1; OB-191/203) ────────

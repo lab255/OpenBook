@@ -1273,6 +1273,53 @@
   },
   {
     "method": "GET",
+    "path": "/api/pages/:id/proposals",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/proposals",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "A proposal makes nothing until a person accepts it.",
+        "fixture": "default"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/proposals/:id",
+    "gate": "proposal",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/proposals/:id/accept",
+    "gate": "proposal",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/proposals/:id/reject",
+    "gate": "proposal",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
     "path": "/api/pages/:id/suggestions",
     "gate": "page-read",
     "enumeration": false,

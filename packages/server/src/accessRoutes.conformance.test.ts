@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, expect, test } from 'vitest';
 import * as Y from 'yjs';
+import { localPrincipal } from '@book.dev/sdk';
 import { accessFixture, classes, snapshot, ISS, type PrincipalClass } from './testUtils/accessFixture';
 import { expectedOutcome, type Route } from './testUtils/accessExpectations';
 const inventory: Route[] = JSON.parse(readFileSync(new URL('./access-route-inventory.json', import.meta.url), 'utf8'));
@@ -63,7 +64,7 @@ for (const who of classes) {
         await f.store.setSetting('agentApi', { enabled: true });
         const method = route.method === 'ALL' ? 'POST' : route.method;
         const key = `${route.method} ${route.path}`;
-        const mutableContent = method !== 'GET' && /^\/api\/(pages|databases|comments|suggestions)/.test(route.path);
+        const mutableContent = method !== 'GET' && /^\/api\/(pages|databases|comments|suggestions|proposals)/.test(route.path);
         const page = mutableContent ? await f.page() : sharedPage;
         const resource = mutableContent ? await seed(page) : shared;
         let id = page.id;
@@ -75,6 +76,11 @@ for (const who of classes) {
           id = account.id;
         if (route.path.startsWith('/api/comments')) {
           id = (await f.store.createComment({ pageId: page.id, authorName: 'fixture', body: [] })).id;
+        }
+        let fingerprint: string | undefined;
+        if (route.path.startsWith('/api/proposals')) {
+          id = (await f.store.proposals.propose(page.id, {kind: 'page', name: 'fixture'}, localPrincipal())).id;
+          fingerprint = (await f.store.proposals.get(id, localPrincipal())).fingerprint;
         }
         if (route.path.startsWith('/api/suggestions')) {
           id = (await f.store.createSuggestion({
@@ -107,6 +113,8 @@ for (const who of classes) {
         };
         if (route.path === '/api/assets')
           body = { data: 'AQID', mime: 'audio/wav' };
+        if (route.path.endsWith('/proposals')) body = {kind: 'page', name: 'proposed'};
+        if (route.path.endsWith('/accept')) body = {fingerprint};
         if (route.path === '/api/pages' && method === 'POST') body = {name: 'created', data: snapshot};
         let headers = f.headers[who];
         // Keep one app; rotate PAT credentials before the per-token rate ceiling.
@@ -163,7 +171,7 @@ for (const who of classes) {
 afterAll(() => {
   expect(Object.keys(observations)).toHaveLength(classes.length);
   const protectedRoutes = inventory.filter((r) => !['public', 'public-oidc', 'enumeration'].includes(r.gate));
-  expect(protectedRoutes).toHaveLength(131);
+  expect(protectedRoutes).toHaveLength(136);
   expect(protectedRoutes.filter((r) => r.unexercised)).toHaveLength(54);
   for (const route of protectedRoutes) {
     if (route.unexercised) {

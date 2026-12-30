@@ -20,6 +20,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  localPrincipal,
   FORWARDED_HEADER,
   LOCAL_OWNER_HEADER,
   mintIdentityKeypair,
@@ -311,7 +312,9 @@ describe('mcpHttp scope is enforced by the PAT loop-back', () => {
       expect((await store.listPages()).length).toBe(before);
       expect(await store.listTrash()).toEqual([]);
     }
-    expect(await store.listSuggestions(host.id)).toHaveLength(2);
+    expect(await store.listSuggestions(host.id)).toEqual([]);
+    const {proposals} = await store.proposals.list(host.id, localPrincipal());
+    expect(proposals.map(({kind, shown, sender}) => [kind, shown?.name, sender.app])).toEqual([['database', 'Inside', true], ['database', 'Inside', true]]);
   });
 
   // Small, as most pictures are: the client sends requests up to 60 KB in another way.
