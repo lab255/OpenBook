@@ -61,6 +61,9 @@ import type {
   MemberStatus,
   PageAcl,
   PageGraph,
+  PageMove,
+  PageMoveAccess,
+  PageSharing,
   PageInput,
   PageMeta,
   PageVersionMeta,
@@ -217,14 +220,18 @@ export class LocalDataClient implements DataClient {
     return page;
   }
 
-  async movePage(id: string, move: {parentId: string | null; orderedIds: string[]}): Promise<StoredPage> {
+  async movePage(id: string, move: PageMove): Promise<StoredPage> {
     const existing = await this.store.getPage(id);
     if (!existing) throw new Error('page not found');
-    const page = await this.store.movePage(id, move.parentId, move.orderedIds);
+    const page = await this.store.movePage(id, move.parentId, move.orderedIds, undefined, move.confirm);
     if (!page) throw new Error('invalid move (would create a cycle)');
     this.hub.publishPage(page);
     await this.broadcastList();
     return page;
+  }
+
+  getMoveAccess(id: string, parentId: string | null): Promise<PageMoveAccess> {
+    return this.store.moveAccess(id, parentId, localPrincipal());
   }
 
   async deletePage(id: string): Promise<boolean> {
@@ -762,14 +769,19 @@ export class LocalDataClient implements DataClient {
     return this.store.getPageAcl(pageId);
   }
 
-  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read'): Promise<PageAcl> {
+  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read', under?: boolean): Promise<PageAcl> {
     const resolved = await resolveInvitee(invitee);
     return this.store.setPageAcl(pageId, {
       email: resolved.email ?? null,
       subject: resolved.subject ?? null,
       level,
+      ...(under === undefined ? {} : {under}),
       invitedBy: localPrincipal().subject,
     });
+  }
+
+  getPageSharing(pageId: string): Promise<PageSharing> {
+    return this.store.pageSharing(pageId, localPrincipal());
   }
 
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean> {

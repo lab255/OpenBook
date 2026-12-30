@@ -139,8 +139,8 @@ describe('the access summary agrees with the access decision', () => {
       {page: {id: shared.id, name: 'Shared', trashed: false}, email: 'maya@example.com', level: 'write'},
     ]);
     expect(summary.openPages).toEqual([
-      {page: {id: gone.id, name: 'Gone', trashed: true}, visibility: 'authenticated', listed: true, rows: 0},
-      {page: {id: open.id, name: 'Open', trashed: false}, visibility: 'public', listed: false, rows: 0},
+      {page: {id: gone.id, name: 'Gone', trashed: true}, visibility: 'authenticated', listed: true, pages: 0, rows: 0},
+      {page: {id: open.id, name: 'Open', trashed: false}, visibility: 'public', listed: false, pages: 0, rows: 0},
     ]);
   });
 });
@@ -318,8 +318,8 @@ it('every column of those tables is either in the summary or grants nothing', as
     database_form_capabilities: 'capability_hash created_at database_id updated_at view_id',
     databases: 'created_at id name page_id rev schema updated_at',
     members: 'created_at email id invited_by issuer role source status subject',
-    page_acl: 'created_at email invited_by issuer level page_id subject',
-    pages: 'agent_edits content_epoch created_at data database_id deleted_at id listed name parent_id position properties rev trash_batch_id updated_at visibility',
+    page_acl: 'created_at email invited_by issuer level page_id subject under',
+    pages: 'agent_edits content_epoch created_at data database_id deleted_at id listed name own_access parent_id position properties rev trash_batch_id updated_at visibility visibility_under',
   };
   const rows = await f.db.query<{table_name: string; columns: string}>(
     `SELECT table_name, string_agg(column_name, ' ' ORDER BY column_name) AS columns FROM information_schema.columns

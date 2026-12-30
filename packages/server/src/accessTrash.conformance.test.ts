@@ -25,7 +25,7 @@ test('A11 characterisation: trash grants nothing beyond the page own read/write 
       const response = await app.request(path, { headers: f.headers[who], signal: abort.signal });
       const expected = who === 'stranger' || route.path === '/api/pages/:id'
         ? 404
-        : route.path.endsWith('/acl') && who === 'reader' ? 403
+        : /\/(acl|sharing|move-access)$/.test(route.path) && who === 'reader' ? 403
           : route.path.endsWith('/database') ? 404 : 200;
       if (route.path.endsWith('/stream') && response.status === 200) {
         abort.abort();

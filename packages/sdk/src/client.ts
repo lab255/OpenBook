@@ -40,7 +40,7 @@ import {
   type FormUploadResult,
 } from './forms.js';
 import {FORM_VALIDATION_ERROR_CODES, type FormValidationError} from './formSchema.js';
-import type {AccessSummary} from './access.js';
+import type {AccessSummary, PageMoveAccess, PageSharing} from './access.js';
 import type {AgentTokenMeta, AgentTokenScope} from './identity.js';
 import type {BackupCadence, BackupConfig, BackupStatus, ImportRequest, ImportResult, LibraryBackup} from './backup.js';
 import type {LedgerExportSection, LedgerSectionRestoreResult} from './ledgerExportSection.js';
@@ -152,6 +152,15 @@ export interface StoredAsset {
  * moves between "store locally" and "connect to an external server"; the
  * document code never changes.
  */
+/** A page's new place. `orderedIds` are all the pages under `parentId`, this one included. */
+export interface PageMove {
+  parentId: string | null;
+  orderedIds: string[];
+  /** From {@link DataClient.getMoveAccess}: lets those people in. Without it, a move opens
+   *  the page to nobody new. */
+  confirm?: string;
+}
+
 export interface DataClient {
   /** HTTP origin used by connection-relative public URLs; empty for same-origin transports. */
   readonly connectionBaseUrl?: string;
@@ -224,7 +233,9 @@ export interface DataClient {
    * Used by drag-to-reorder / drag-to-nest. Rejects a move that would create a
    * cycle (nesting a page under itself or a descendant).
    */
-  movePage(id: string, move: {parentId: string | null; orderedIds: string[]}): Promise<StoredPage>;
+  movePage(id: string, move: PageMove): Promise<StoredPage>;
+  /** Who a move would let in or shut out. */
+  getMoveAccess(id: string, parentId: string | null): Promise<PageMoveAccess>;
 
   // ── Optional local AI ──────────────────────────────────────────────────────
   aiStatus(): Promise<AiStatus>;
@@ -584,8 +595,11 @@ export interface DataClient {
   setPageAgentEdits(pageId: string, agentEdits: AgentEditsPolicy): Promise<AgentEditsPolicy>;
   /** A page's per-page ACL grants (manager-only — gated on page write). */
   listPageAcl(pageId: string): Promise<PageAcl[]>;
-  /** Share a page with `invitee` (email or handle/subject) at `level`. */
-  sharePage(pageId: string, invitee: string, level?: AclLevel): Promise<PageAcl>;
+  /** Share a page with `invitee` (email or handle/subject) at `level`; with `under`, also
+   *  the pages under it, now and later. */
+  sharePage(pageId: string, invitee: string, level?: AclLevel, under?: boolean): Promise<PageAcl>;
+  /** What sharing the page takes in, and what reaches it from above (gated on page write). */
+  getPageSharing(pageId: string): Promise<PageSharing>;
   /** Revoke a page ACL grant by subject XOR email. `true` if one was removed. */
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean>;
   /** Everyone and everything that can open the library. Owner and admins only. */
@@ -1521,8 +1535,12 @@ export class HttpDataClient implements DataClient {
     return (await res.json()) as StoredPage;
   }
 
-  async movePage(id: string, move: {parentId: string | null; orderedIds: string[]}): Promise<StoredPage> {
+  async movePage(id: string, move: PageMove): Promise<StoredPage> {
     return this.request<StoredPage>('PUT', API.pageMove(id), move);
+  }
+
+  async getMoveAccess(id: string, parentId: string | null): Promise<PageMoveAccess> {
+    return this.request<PageMoveAccess>('GET', `${API.pageMoveAccess(id)}${parentId ? `?parentId=${encodeURIComponent(parentId)}` : ''}`);
   }
 
   async deletePage(id: string): Promise<boolean> {
@@ -2207,8 +2225,12 @@ export class HttpDataClient implements DataClient {
   }
 
   /** Share a page with `invitee` (email or handle/subject) at `level`. */
-  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read'): Promise<PageAcl> {
-    return this.request<PageAcl>('POST', API.pageAcl(pageId), {invitee, level});
+  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read', under?: boolean): Promise<PageAcl> {
+    return this.request<PageAcl>('POST', API.pageAcl(pageId), {invitee, level, ...(under === undefined ? {} : {under})});
+  }
+
+  async getPageSharing(pageId: string): Promise<PageSharing> {
+    return this.request<PageSharing>('GET', API.pageSharing(pageId));
   }
 
   /** Revoke a page ACL grant by subject XOR email. `true` if one was removed. */

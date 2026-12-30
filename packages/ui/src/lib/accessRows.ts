@@ -16,8 +16,9 @@ export interface PageEntry {
   page: AccessPageRef;
   level?: AccessLevel;
   form?: Pick<AccessForm, 'kind' | 'accepting'>;
-  /** Rows of a database on the page that open with it. */
+  /** Database rows, and pages under it, that open with it. */
   rows?: number;
+  under?: number;
   /** An invitation that can't be accepted any more. It opens nothing. */
   invalid?: boolean;
 }
@@ -103,7 +104,7 @@ function identities(summary: AccessSummary): Identity[] {
   const emails = (email: string | null) => (email === null ? [] : [email.toLowerCase()]);
   for (const m of summary.members) add({subject: m.subject, emails: emails(m.email), members: [m], pages: []});
   for (const g of summary.pageGrants) {
-    const page = entry(g.page, g.level === 'write' ? 'edit' : 'comment');
+    const page: PageEntry = {...entry(g.page, g.level === 'write' ? 'edit' : 'comment'), ...(g.rows ? {rows: g.rows} : {}), ...(g.pages ? {under: g.pages} : {})};
     add({subject: g.subject, emails: emails(g.email), members: [], pages: [isInvalid(summary, g) ? {...page, invalid: true} : page]});
   }
   return known;
@@ -156,7 +157,7 @@ function audienceRows(summary: AccessSummary, reachable: boolean): AudienceRow[]
       level: who === 'signedIn' || guestAccess === 'write' ? 'comment' : 'view',
       library: isOpen && audience(defaultVisibility) === who ? 'default' : null,
       // A page in the trash is open only to members and people it is shared with, until it is restored.
-      pages: summary.openPages.filter((o) => !o.page.trashed && audience(o.visibility) === who).map((o) => ({...entry(o.page), rows: o.rows})),
+      pages: summary.openPages.filter((o) => !o.page.trashed && audience(o.visibility) === who).map((o) => ({...entry(o.page), rows: o.rows, ...(o.pages ? {under: o.pages} : {})})),
     }));
   };
   return [...pageRows(), ...formRows].filter((row) => row.library !== null || row.pages.length > 0);

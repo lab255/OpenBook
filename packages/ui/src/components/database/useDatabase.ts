@@ -662,7 +662,7 @@ export function useDatabase(
       // " (copy)" — retrying " (copy N)" on collision, then falling back to
       // untitled — rather than failing.
       const base = src.name?.trim();
-      const rest = {properties: stripAutoIds(src.properties), data: src.data, parentId: src.parentId ?? undefined};
+      const rest = {properties: stripAutoIds(src.properties), data: src.data, parentId: src.parentId ?? undefined, copyOf: rowId};
       const tryName = async (name: string | null): Promise<boolean> => {
         try {
           await client.createRow(database.id, {name, ...rest});

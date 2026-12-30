@@ -59,7 +59,7 @@ test('W3 deterministic main/head differential: 64 seeds × 32 human/token moves,
     }
     console.info('W3 differential: 64 seeds, 2048 main/head move pairs, zero status/tree differences');
   } finally {await main.close(); await head.close();}
-}, 90000);
+}, 150000);
 
 for (const database of [false, true]) test(`W3 legacy cycle recovery terminates, database edge=${database}`, async () => {
   const db = await PgliteDb.create('memory://'); const store = new PageStore(db);

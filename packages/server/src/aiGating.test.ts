@@ -681,6 +681,25 @@ const runToolAs = async (
   return result;
 };
 
+describe('a row that the assistant adds', () => {
+  it('stays out of what the table is shared with, unless agents edit there right away', async () => {
+    await claim();
+    const section = (await store.upsertPage({name: 'Section', data: snapshot()})).id;
+    const pageId = (await store.upsertPage({name: 'Table', data: snapshot(), parentId: section})).id;
+    const {id} = await store.createDatabase({pageId, name: 'Table', schema: {properties: [], views: []}});
+    await store.setPageAcl(section, {subject: `${ISS}#granted`, level: 'read', under: true});
+    const add = (name: string) => runToolAs(principal('owner'), 'create_row', {pageId, name});
+    const seen = async () => (await store.listRowsFor(principal('granted'), id)).map((row) => row.name);
+    await store.setPageAgentEdits(pageId, 'suggest');
+    expect(await add('Draft')).toContain('only people added to the row can see it');
+    expect(await seen()).toEqual([]);
+    expect((await store.listRowsFor(principal('owner'), id)).map((row) => row.name)).toEqual(['Draft']);
+    await store.setPageAgentEdits(pageId, 'direct');
+    expect(await add('Entry')).not.toContain('only people added');
+    expect(await seen()).toEqual(['Entry']);
+  });
+});
+
 describe('agent read tools are gated per principal', () => {
   const TOKEN = 'quokkaql';
   let pub: string;

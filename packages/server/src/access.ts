@@ -19,7 +19,7 @@ import type {Context} from 'hono';
 import type {AgentTokenScope, Decision, InstanceConfig, PageSnapshot, Principal} from '@book.dev/sdk';
 import type {AppEnv} from './appEnv';
 import type {EventGate, ListEvent, LiveEvent, PageEvent, RowsEvent} from './hub';
-import type {PageStore} from './store';
+import {UUID_SHAPE, type PageStore} from './store';
 import {isAgentApiEnabled} from './agentTokens';
 import {agentMayEditDirectly} from './agentWriteGate';
 import {documentOnly} from './pageContent';
@@ -99,6 +99,14 @@ export async function requireCreate(c: Ctx, store: PageStore): Promise<void> {
   const decision = await store.decideCreateAccess(c.get('principal'));
   if (!decision.canWrite) {
     throw new HTTPException(403, {message: 'you do not have write access on this instance'});
+  }
+}
+
+/** Gate naming a page as the original of a copy: it has to be one the caller can read. */
+export async function requireOriginal(c: Ctx, store: PageStore, {copyOf}: {copyOf?: unknown}): Promise<void> {
+  if (copyOf === undefined) return;
+  if (typeof copyOf !== 'string' || !UUID_SHAPE.test(copyOf) || !(await store.canReadPage(c.get('principal'), copyOf))) {
+    throw new HTTPException(404, {message: 'the page to copy was not found'});
   }
 }
 

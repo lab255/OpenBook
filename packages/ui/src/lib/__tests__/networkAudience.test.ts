@@ -11,6 +11,8 @@ const audience = (over: Partial<AccessSummary>) => networkAudience({
 
 it('counts the pages, and their rows, that anyone with the link can open', () => {
   expect(audience({})).toMatchObject({every: false, pages: 2, rows: 7});
+  // A page that is shared with those under it opens them as well.
+  expect(audience({openPages: [{...page('public', 2), pages: 4}, page('public', 5)]})).toMatchObject({pages: 6, rows: 7});
   expect(audience({defaultVisibility: 'public'})).toMatchObject({every: true, except: 3});
 });
 

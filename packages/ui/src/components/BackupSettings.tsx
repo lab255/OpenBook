@@ -568,8 +568,8 @@ function RestoreDialog({
     [bundle, checked],
   );
   const accessDelta = useMemo(
-    () => backupAccessDelta(bundle.pageAccess, selectedPageIds),
-    [bundle.pageAccess, selectedPageIds],
+    () => backupAccessDelta(bundle, selectedPageIds),
+    [bundle, selectedPageIds],
   );
   const foreignPageAccess =
     bundle.version === 3 &&

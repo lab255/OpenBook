@@ -241,6 +241,8 @@ export const API = {
    * handle/subject) / `DELETE` (`?subject=` | `?email=` to revoke). Gated on
    * write of the page itself (you manage sharing of pages you can write).
    */
+  pageSharing: (id: string): string => `/api/pages/${encodeURIComponent(id)}/sharing`,
+  pageMoveAccess: (id: string): string => `/api/pages/${encodeURIComponent(id)}/move-access`,
   pageAcl: (id: string): string => `/api/pages/${encodeURIComponent(id)}/acl`,
   /**
    * A page's audience-scope visibility (OB-182 §1.1): `GET` returns

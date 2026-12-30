@@ -110,7 +110,7 @@ import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
 import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
 import {accessSummary} from './accessSummary';
-import {canEditPage, isAuthenticatedPrincipal, readableAs, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
+import {canEditPage, isAuthenticatedPrincipal, readableAs, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireOriginal, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
   AGENT_PROOF_PATH,
@@ -1322,6 +1322,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       await requireAgentDirectWrite(c, input.id);
     } else {
       await requireCreate(c, store);
+      await requireOriginal(c, store, input);
+      // An agent token can't share, so what it adds under a shared page stays out of the
+      // share, unless the owner lets agents change that page right away. As with rows.
+      if (c.get('principal').verifiedVia === 'pat' && input.parentId && !(await agentMayEditDirectly(store, input.parentId))) input.ownAccess = true;
     }
     // A POST carrying a managed usage page's id is an upsert onto it (ON CONFLICT →
     // name+data overwrite), so gate it like the other page routes. Placed after the
@@ -2096,11 +2100,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
     await requireAgentDirectWrite(c, id);
-    const body = await c.req.json<{parentId?: string | null; orderedIds?: string[]}>();
+    const body = await c.req.json<{parentId?: string | null; orderedIds?: string[]; confirm?: string}>();
+    if (body.confirm !== undefined && typeof body.confirm !== 'string') return c.json({error: 'confirm must be a string'}, 400);
     const existing = await store.getPage(id);
     if (!existing) return c.json({error: 'page not found'}, 404);
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const page = await activeStore.movePage(id, body.parentId ?? null, body.orderedIds ?? [], c.get('principal'));
+      const page = await activeStore.movePage(id, body.parentId ?? null, body.orderedIds ?? [], c.get('principal'), body.confirm);
       return page
         ? {status: 200, body: page}
         : {status: 409, body: {error: 'invalid move (would create a cycle)'}};
@@ -2112,6 +2117,17 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       logEdit(c, page.id, 'page.move');
     }
     return durableWriteResponse(c, response);
+  });
+
+  // Who a move would let in, asked before it. The answer names people only to somebody who
+  // could look them up where the page is going.
+  app.get(`${API.pages}/:id/move-access`, async (c) => {
+    const id = c.req.param('id');
+    denyPatPolicy(c);
+    await requireAccess(c, store, 'write', id);
+    const parentId = c.req.query('parentId') || null;
+    if (parentId) await requireAccess(c, store, 'read', parentId);
+    return c.json(await store.moveAccess(id, parentId, c.get('principal')));
   });
 
   // Soft delete: move the page (and its nested subtree) to the trash. It stays
@@ -2537,17 +2553,19 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     denyPatPolicy(c);
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
-    const body = await c.req.json<{invitee?: string; level?: AclLevel}>();
+    const body = await c.req.json<{invitee?: string; level?: AclLevel; under?: boolean}>();
     if (body.level !== undefined && !ACL_LEVELS.includes(body.level)) {
       return c.json({error: 'level must be a valid ACL level'}, 400);
     }
+    if (body.under !== undefined && typeof body.under !== 'boolean') return c.json({error: 'under must be a boolean'}, 400);
     const resolved = await resolveInvitee(body.invitee ?? '', opts.handleResolver);
     const grant = await store.setPageAcl(id, {
       email: resolved.email ?? null,
       subject: resolved.subject ?? null,
       level: body.level ?? 'read',
+      ...(body.under === undefined ? {} : {under: body.under}),
       invitedBy: c.get('principal').subject,
-    });
+    }, c.get('principal'));
     logEdit(c, id, 'acl.share', resolved.email ?? resolved.subject ?? '');
     return c.json(grant, 201);
   });
@@ -2566,6 +2584,15 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return c.body(null, 204);
   });
 
+  // What sharing the page takes in, and who reaches it from the pages above. For whoever
+  // manages its sharing, so gated like its ACL.
+  app.get(`${API.pages}/:id/sharing`, async (c) => {
+    const id = c.req.param('id');
+    denyPatPolicy(c);
+    await requireAccess(c, store, 'write', id);
+    return c.json(await store.pageSharing(id, c.get('principal')));
+  });
+
   // A page's audience-scope visibility (OB-182 §1.1). Read is gated on reading the
   // page (so a viewer can see "who can see this"); changing it is gated on write
   // of the page — the same "you manage sharing of pages you can write" rule as the
@@ -2573,7 +2600,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/visibility`, async (c) => {
     const id = c.req.param('id');
     await requireAccess(c, store, 'read', id);
-    return c.json((await store.getPageVisibility(id)) ?? {visibility: 'inherit', listed: true});
+    return c.json((await store.getPageVisibility(id, c.get('principal'))) ?? {visibility: 'inherit', listed: true});
   });
 
   app.put(`${API.pages}/:id/visibility`, async (c) => {
@@ -2581,9 +2608,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     denyPatPolicy(c);
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
-    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean}>();
-    if (body.visibility === undefined && body.listed === undefined) {
+    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean; under?: boolean; ownAccess?: boolean; underForAll?: boolean}>();
+    if ([body.visibility, body.listed, body.under, body.ownAccess, body.underForAll].every((value) => value === undefined)) {
       return c.json({error: 'visibility or listed is required'}, 400);
+    }
+    if ([body.under, body.ownAccess, body.underForAll].some((value) => value !== undefined && typeof value !== 'boolean')) {
+      return c.json({error: 'under, ownAccess and underForAll must be booleans'}, 400);
     }
     if (body.visibility !== undefined && !PAGE_VISIBILITIES.includes(body.visibility)) {
       return c.json({error: 'visibility must be a valid scope'}, 400);
@@ -2594,11 +2624,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const update: PageVisibilityUpdate = {
       ...(body.visibility !== undefined ? {visibility: body.visibility} : {}),
       ...(body.listed !== undefined ? {listed: body.listed} : {}),
+      ...(body.under !== undefined ? {under: body.under} : {}),
+      ...(body.ownAccess !== undefined ? {ownAccess: body.ownAccess} : {}),
+      ...(body.underForAll !== undefined ? {underForAll: body.underForAll} : {}),
     } as PageVisibilityUpdate;
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const ok = await activeStore.setPageVisibility(id, update);
+      const ok = await activeStore.setPageVisibility(id, update, {by: c.get('principal')});
       return ok
-        ? {status: 200, body: (await activeStore.getPageVisibility(id))!}
+        ? {status: 200, body: (await activeStore.getPageVisibility(id, c.get('principal')))!}
         : {status: 404, body: {error: 'page not found'}};
     });
     if (!response.replayed && response.status === 200) {
@@ -3188,6 +3221,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // agent tokens, whatever they send.
     const host = c.get('principal').verifiedVia === 'pat' ? await store.getDatabase(id) : null;
     if (host && !(await agentMayEditDirectly(store, host.pageId))) input.restrictIfPublic = true;
+    await requireOriginal(c, store, input);
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
       body: await activeStore.createRow(id, input, c.get('principal')),
