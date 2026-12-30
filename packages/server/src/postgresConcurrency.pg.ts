@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
-import {emptyPageSnapshot, type PageSnapshot} from '@book.dev/sdk';
+import {emptyPageSnapshot, WEB_PAGE_LIMITS, type PageSnapshot, type Principal} from '@book.dev/sdk';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {PageStore} from './store';
 import {createBarrier, runConcurrently, withQueryBarrier} from './testUtils/concurrency';
@@ -162,6 +162,21 @@ describe.skipIf(PG_URL === null)('PageStore write races on real Postgres', () =>
     expect(final?.name).toBe('renamed');
     expect(final?.properties).toEqual({tag: 'kept'});
     expect(snapshotText(final!.data)).toBe('after');
+  });
+
+  test('several web addresses at once: each counts the others', {timeout: 10_000}, async () => {
+    const setupStore = new PageStore(provisioned!.db);
+    const {id} = await setupStore.createAgentToken({
+      name: 'agent', tokenHash: 'hash', preview: '', subject: 's', issuer: 'i', scope: 'write', createdBy: '', expiresAt: null});
+    const author = {kind: 'user', subject: 's', issuer: 'i', name: 'agent', verifiedVia: 'pat'} as Principal;
+    for (let at = 1; at < WEB_PAGE_LIMITS.hour; at += 1) await setupStore.noteWebAddress(id, author, `https://example.org/${at}`, false);
+    const stores = (await provisioned!.participants(4)).map((db) => new PageStore(db));
+    const answers: Array<string | null> = [];
+    await runConcurrently(stores.map((store, at) => async () => {
+      answers.push(await store.noteWebAddress(id, author, `https://example.org/last/${at}`, false));
+    }), harnessFaults);
+    expect(answers.filter((answer) => answer === null)).toHaveLength(1);
+    expect(answers.filter((answer) => answer === 'hour')).toHaveLength(3);
   });
 });
 

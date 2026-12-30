@@ -1,4 +1,4 @@
-import {useState, type ReactNode, type Ref} from 'react';
+import {useId, useState, type ReactNode, type Ref} from 'react';
 import {ChevronDown, ChevronRight} from 'lucide-react';
 import {inputVariants} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
@@ -147,29 +147,41 @@ export function SettingsField({
  *  string) so a control can ride a small status badge alongside its text. */
 export function SettingsToggle({
   label,
+  spokenName,
   hint,
   checked,
   onCheckedChange,
   disabled,
+  dimmed = disabled,
 }: {
   label: ReactNode;
+  /** Names the switch for a screen reader where the label alone doesn't say what it does. */
+  spokenName?: string;
   hint?: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
+  /** Looks as if it were disabled: it has no effect now, but can still be changed. */
+  dimmed?: boolean;
 }) {
+  const hintId = useId();
   return (
     <label
       className={cn(
         'flex items-center justify-between gap-6 rounded-md border border-border px-3.5 py-3',
-        disabled && 'opacity-60',
+        dimmed && 'opacity-60',
       )}
     >
       <span className="flex min-w-0 flex-col">
         <span className="text-sm font-medium">{label}</span>
-        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+        {hint && <span id={hintId} className="text-xs text-muted-foreground">{hint}</span>}
       </span>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
+      <Switch
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        disabled={disabled}
+        {...(spokenName ? {'aria-label': spokenName, 'aria-describedby': hint ? hintId : undefined} : {})}
+      />
     </label>
   );
 }

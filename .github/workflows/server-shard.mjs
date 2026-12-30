@@ -56,7 +56,7 @@ const normal = {
     'auth', 'identity', 'revocation', 'defaultIssuer', 'instanceId', 'authors',
   ],
   // What lets somebody in: agent keys, sign-in through another service, invitations, AI.
-  credentials: ['aiGating', 'searchVisiblePages', 'remoteMcp', 'ableOidc', 'agentTokens', 'invitationNotice'],
+  credentials: ['aiGating', 'searchVisiblePages', 'remoteMcp', 'ableOidc', 'agentTokens', 'agentWebPages', 'invitationNotice'],
 };
 // Round 3, round 7 and lineage read LARGE through testUtils. Round 4 and
 // revisionBaseline never read it and are already covered by revisions.

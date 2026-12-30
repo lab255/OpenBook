@@ -15,6 +15,8 @@ import type {
   AgentEditsPolicy,
   AgentTokenMeta,
   AgentTokenScope,
+  AgentWebEntry,
+  AgentWebLog,
   BackupAsset,
   BackupConfig,
   BackupPageAccess,
@@ -64,7 +66,7 @@ import type {
 import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
-import {canonicalId, suggestedRow, suggestionFit} from '@book.dev/sdk';
+import {canonicalId, suggestedRow, suggestionFit, WEB_PAGE_LIMITS} from '@book.dev/sdk';
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
@@ -436,7 +438,9 @@ interface AgentTokenDbRow {
   last_used_at: Date | string | null;
   revoked_at: Date | string | null;
   remote_ok: boolean;
+  web_pages: boolean;
 }
+const AGENT_TOKEN_COLS = 'id, name, preview, subject, issuer, scope, created_by, created_at, expires_at, last_used_at, revoked_at, remote_ok, web_pages';
 
 const agentTokenMetaFromRow = (row: AgentTokenDbRow): AgentTokenMeta => ({
   id: row.id,
@@ -451,7 +455,14 @@ const agentTokenMetaFromRow = (row: AgentTokenDbRow): AgentTokenMeta => ({
   preview: row.preview,
   revoked: row.revoked_at != null,
   remote: row.remote_ok === true,
+  webPages: row.web_pages === true,
 });
+
+/** The edit-log entries of the owner's list of web addresses. */
+const WEB_ENTRY = {address: 'agent.web', redirect: 'agent.web.redirect', change: 'agent.webPages'} as const;
+const MAX_LOGGED_ADDRESS = 2000;
+/** Ends an address that was cut. No address has this character: it would be written as `%E2%80%A6`. */
+const CUT = '…';
 
 const metaFromRow = (row: PageRow): PageMeta => ({
   id: row.id,
@@ -4955,7 +4966,7 @@ export class PageStore {
     const rows = await this.db.query<AgentTokenDbRow>(
       `INSERT INTO agent_tokens (id, name, token_hash, preview, subject, issuer, scope, created_by, expires_at, remote_ok)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING id, name, preview, subject, issuer, scope, created_by, created_at, expires_at, last_used_at, revoked_at, remote_ok`,
+       RETURNING ${AGENT_TOKEN_COLS}`,
       [randomUUID(), input.name, input.tokenHash, input.preview, input.subject, input.issuer, input.scope, input.createdBy, input.expiresAt, input.remoteOk === true],
     );
     return agentTokenMetaFromRow(rows[0]);
@@ -4973,8 +4984,7 @@ export class PageStore {
    *  flagged, for provenance. The secret hash is never selected. */
   async listAgentTokens(): Promise<AgentTokenMeta[]> {
     const rows = await this.db.query<AgentTokenDbRow>(
-      `SELECT id, name, preview, subject, issuer, scope, created_by, created_at, expires_at, last_used_at, revoked_at, remote_ok
-       FROM agent_tokens ORDER BY created_at DESC`,
+      `SELECT ${AGENT_TOKEN_COLS} FROM agent_tokens ORDER BY created_at DESC`,
     );
     return rows.map(agentTokenMetaFromRow);
   }
@@ -5017,9 +5027,7 @@ export class PageStore {
   /** Fresh durable credential state for an already authenticated stream. Never cached. */
   async getStreamAgentToken(id: string): Promise<AgentTokenMeta | null> {
     const rows = await this.db.query<AgentTokenDbRow>(
-      `SELECT id, name, preview, subject, issuer, scope, created_by, created_at,
-              expires_at, last_used_at, revoked_at, remote_ok
-       FROM agent_tokens WHERE id = $1 AND revoked_at IS NULL
+      `SELECT ${AGENT_TOKEN_COLS} FROM agent_tokens WHERE id = $1 AND revoked_at IS NULL
          AND (expires_at IS NULL OR expires_at > now())`, [id],
     );
     return rows.length ? agentTokenMetaFromRow(rows[0]) : null;
@@ -5042,6 +5050,71 @@ export class PageStore {
       for (const listener of this.sharedState.agentTokenRevocations) listener(id);
     }
     return rows.length > 0;
+  }
+
+  /**
+   * Let a token that works over the internet save web pages, or stop it. The change and its
+   * entry in the log are stored together, or neither is. `null` when there is no such token,
+   * `'refused'` when it can't have this. Turning it off always works.
+   */
+  async setAgentTokenWebPages(id: string, on: boolean, author: Principal): Promise<AgentTokenMeta | 'refused' | null> {
+    return this.db.begin(async (tx) => {
+      const [row] = await tx.query<AgentTokenDbRow>(`SELECT ${AGENT_TOKEN_COLS} FROM agent_tokens WHERE id::text = $1 FOR UPDATE`, [id]);
+      if (!row || (on && row.revoked_at != null)) return null;
+      const meta = agentTokenMetaFromRow(row);
+      const expired = meta.expiresAt !== null && Date.parse(meta.expiresAt) <= Date.now();
+      if (on && (expired || !meta.remote || meta.scope !== 'write')) return 'refused';
+      if (meta.webPages === on) return meta;
+      await tx.query('UPDATE agent_tokens SET web_pages = $2 WHERE id::text = $1', [id, on]);
+      await this.logEditOn(tx, {pageId: null, author, kind: WEB_ENTRY.change, summary: `${on ? 'on' : 'off'} ${id}`});
+      return {...meta, webPages: on};
+    });
+  }
+
+  /**
+   * Log an address that an agent is about to have requested. Resolves to why it may not be, if
+   * so, and then nothing is logged. The token's row is locked: of several requests at once,
+   * each counts the others, and none starts after the switch was turned off.
+   */
+  async noteWebAddress(tokenId: string, author: Principal, address: string, redirected: boolean): Promise<'off' | 'hour' | 'day' | null> {
+    return this.db.begin(async (tx) => {
+      const [token] = await tx.query<{id: string}>(
+        `SELECT id FROM agent_tokens WHERE id::text = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+           AND scope = 'write' AND (web_pages OR NOT remote_ok) FOR UPDATE`, [tokenId]);
+      if (!token) return 'off';
+      if (!redirected) {
+        const [asked] = await tx.query<{hour: number | string; day: number | string}>(
+          `SELECT count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS hour, count(*) AS day FROM edit_log
+           WHERE kind = '${WEB_ENTRY.address}' AND assertion_kid = $1 AND created_at > now() - interval '1 day'`, [tokenId]);
+        if (Number(asked.hour) >= WEB_PAGE_LIMITS.hour) return 'hour';
+        if (Number(asked.day) >= WEB_PAGE_LIMITS.day) return 'day';
+      }
+      await this.logEditOn(tx, {
+        pageId: null, author: {...author, assertion: {...author.assertion, kid: tokenId}},
+        kind: redirected ? WEB_ENTRY.redirect : WEB_ENTRY.address, summary: address.length > MAX_LOGGED_ADDRESS ? `${address.slice(0, MAX_LOGGED_ADDRESS)}${CUT}` : address});
+      return null;
+    });
+  }
+
+  /** What agents asked for from the web, and changes to who may, newest first. `before` is the id of an entry. */
+  async listAgentWebPages({before, limit = 50}: {before?: string; limit?: number} = {}): Promise<AgentWebLog> {
+    const most = Math.max(1, Math.min(200, Math.trunc(limit)));
+    const rows = await this.db.query<{id: string; created_at: Date | string; kind: string; summary: string; author_name: string; token_id: string | null; token_name: string | null}>(
+      `SELECT e.id, e.created_at, e.kind, e.summary, e.author_name, e.token_id, t.name AS token_name
+       FROM (SELECT *, CASE WHEN kind = '${WEB_ENTRY.change}' THEN split_part(summary, ' ', 2) ELSE assertion_kid END AS token_id FROM edit_log
+             WHERE kind IN ('${WEB_ENTRY.address}', '${WEB_ENTRY.redirect}', '${WEB_ENTRY.change}')) e
+       LEFT JOIN agent_tokens t ON t.id::text = e.token_id
+       ${before ? 'WHERE (e.created_at, e.id) < (SELECT created_at, id FROM edit_log WHERE id::text = $2)' : ''}
+       ORDER BY e.created_at DESC, e.id DESC LIMIT $1`, before ? [most + 1, before] : [most + 1]);
+    const entries = rows.slice(0, most).map(({kind, summary, ...row}): AgentWebEntry => {
+      const change = kind === WEB_ENTRY.change;
+      return {
+        id: row.id, at: toIso(row.created_at), tokenId: row.token_id ?? '', tokenName: row.token_name,
+        kind: change ? (summary.startsWith('on ') ? 'on' : 'off') : kind === WEB_ENTRY.redirect ? 'redirect' : 'address',
+        address: change ? '' : summary, ...(!change && summary.endsWith(CUT) ? {cut: true} : {}), by: change ? row.author_name : '',
+      };
+    });
+    return {entries, more: rows.length > most};
   }
 
   // ── able OAuth/OIDC relying-party state (ABLE-1) ──────────────────────────

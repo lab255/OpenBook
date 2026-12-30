@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
-import type {AgentTokenMeta, DataClient, SiteVisibility} from '@book.dev/sdk';
+import type {AgentTokenMeta, AgentWebEntry, DataClient, SiteVisibility} from '@book.dev/sdk';
 import AgentTokensSettings from '../settings/AgentTokensSettings';
 import {HELP_AFTER_MS, POLL_MS, SLOW_POLL_MS, claudeCodeCommand} from '../settings/AgentTokenSetup';
 import {DataProvider} from '@/data/DataProvider';
@@ -40,7 +40,7 @@ const goOnline = (visibility: SiteVisibility | null = 'public') =>
   Object.assign(forwarding, {enabled: true, host: 'mine.example', publishedHost: 'mine.example', siteVisibility: visibility});
 
 /** The settings screen over a library whose tokens the test can change. */
-async function open({enabled = true, remote = false, desktop = true, library = '', existing = [] as AgentTokenMeta[]} = {}) {
+async function open({enabled = true, remote = false, desktop = true, library = '', existing = [] as AgentTokenMeta[], webPages = undefined as boolean | undefined, asked = [] as AgentWebEntry[] | Error} = {}) {
   const calls: string[] = [];
   const setAgentLocalTcp = vi.fn(async () => { calls.push('open port'); });
   let tokens: AgentTokenMeta[] = existing;
@@ -53,7 +53,16 @@ async function open({enabled = true, remote = false, desktop = true, library = '
       return {enabled, remote};
     }),
     revokeAgentToken: vi.fn(async () => { revoke(); return true; }),
-    listAgentTokens: vi.fn(async () => ({enabled, remote, tokens})),
+    listAgentTokens: vi.fn(async () => ({enabled, remote, webPages, tokens})),
+    setAgentTokenWebPages: vi.fn(async (id: string, on: boolean) => {
+      tokens = tokens.map((one) => (one.id === id ? {...one, webPages: on} : one));
+      return tokens.find((one) => one.id === id)!;
+    }),
+    listAgentWebPages: vi.fn(async ({before, limit = 50}: {before?: string; limit?: number} = {}) => {
+      if (asked instanceof Error) throw asked;
+      const from = before ? asked.findIndex(({id}) => id === before) + 1 : 0;
+      return {entries: asked.slice(from, from + limit), more: asked.length > from + limit};
+    }),
     createAgentToken: vi.fn(async (input: {name: string; scope: 'read' | 'write'; remote: boolean}) => {
       calls.push('create');
       const meta = {
@@ -398,5 +407,107 @@ describe('in the browser', () => {
     await click('Create token');
     expect(container.textContent).not.toContain('claude mcp add');
     expect(container.querySelector('code')?.textContent).toBe(TOKEN);
+  });
+});
+
+describe('saving web pages', () => {
+  const title = () => screen.queryByRole('heading', {name: 'Save web pages'});
+  const app = (over: Partial<AgentTokenMeta> = {}) => token({id: 'web', name: 'Claude', scope: 'write', remote: true, preview: 'obat_web…', webPages: false, ...over});
+  const switches = () => screen.queryAllByRole('switch', {name: /^Save web pages: /});
+  const entry = (at: number, over: Partial<AgentWebEntry> = {}): AgentWebEntry => ({
+    id: `e${at}`, at: '2026-01-01T00:00:00Z', kind: 'address', address: `https://example.org/${at}`, tokenId: 'web', tokenName: 'Claude', by: '', ...over});
+
+  it('has a switch, off, for each app that connects over the web and can write', async () => {
+    await open({remote: true, webPages: true, existing: [
+      app(), app({id: 'b', preview: 'obat_b…', webPages: true}), app({id: 'c', scope: 'read'}), app({id: 'd', remote: false}), app({id: 'e', revoked: true}), app({id: 'f', expiresAt: '2020-01-01T00:00:00Z'})]});
+    expect(switches().map((one) => one.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    // A name that says what it switches. The two tokens are both called Claude, so what tells them apart is read too.
+    expect(screen.getAllByRole('switch', {name: 'Save web pages: Claude'})).toEqual(switches());
+    expect(screen.getByRole('switch', {description: 'obat_b…'})).toBe(switches()[1]);
+  });
+
+  it('says what a tricked app could do with it, and how much an app may ask for', async () => {
+    const {container} = await open({remote: true, webPages: true});
+    expect(container.textContent).toContain('an app that was tricked, for example by something it read, can use this to send text from your library to any website');
+    expect(container.textContent).toContain('30 pages an hour and 100 a day');
+    expect(container.textContent).toContain('There is no token with “Remote (over the web)” and “Read & write” yet.');
+  });
+
+  it('is turned on for one app, as the server confirms it', async () => {
+    const {client} = await open({remote: true, webPages: true, existing: [app(), app({id: 'b', preview: 'obat_b…'})]});
+    client.setAgentTokenWebPages.mockRejectedValueOnce(new Error('OpenBook request failed (409): not now'));
+    fireEvent.click(switches()[0]!);
+    await settle();
+    expect(screen.getByRole('alert').textContent).toBe('not now');
+    expect(switches()[0]!.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(switches()[0]!);
+    await settle();
+    expect(client.setAgentTokenWebPages).toHaveBeenLastCalledWith('web', true);
+    expect(switches().map((one) => one.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(client.listAgentWebPages).toHaveBeenCalledTimes(2);
+  });
+
+  it('can only be turned off where the server doesn’t save web pages', async () => {
+    const {client, container} = await open({remote: true, webPages: false, existing: [app(), app({id: 'b', webPages: true})]});
+    expect(container.textContent).toContain('Saving web pages is turned off on this server. Switches that are on do nothing until it is turned on there.');
+    expect(switches().map((one) => (one as HTMLButtonElement).disabled)).toEqual([true, false]);
+    // Neither looks as if it worked.
+    for (const one of switches()) expect(one.closest('label')!.className).toContain('opacity-60');
+    fireEvent.click(switches()[1]!);
+    await settle();
+    expect(client.setAgentTokenWebPages).toHaveBeenCalledWith('b', false);
+  });
+
+  it('isn’t there with a server that doesn’t know it, or without apps over the web', async () => {
+    const old = await open({remote: true, existing: [app()]});
+    expect(title()).toBeNull();
+    expect(old.client.listAgentWebPages).not.toHaveBeenCalled();
+    cleanup();
+    await open({webPages: true});
+    expect(title()).toBeNull();
+  });
+
+  it('lists the addresses as plain text, also those of apps on this computer', async () => {
+    const {container} = await open({webPages: true, asked: [
+      entry(1, {kind: 'redirect', address: 'https://example.org/?d=a+long+text…', cut: true}), entry(2), entry(3, {kind: 'off', address: '', by: 'Ada'}), entry(4, {kind: 'on', address: '', by: 'Ada'})]});
+    const lines = [...container.querySelectorAll('li')].map((line) => [...line.children].map((part) => part.textContent));
+    expect(lines.map(([first]) => first)).toEqual(['https://example.org/?d=a+long+text…', 'https://example.org/2', 'Turned off for Claude', 'Turned on for Claude']);
+    expect(lines.map(([, second]) => second!.split(' · ').slice(0, -1))).toEqual([['Redirected here', 'Claude', 'Shortened: the address was longer'], ['Claude'], ['Ada'], ['Ada']]);
+    expect(container.querySelector('a[href*="example.org"]')).toBeNull();
+    // Nothing to switch while remote access is off.
+    expect(switches()).toEqual([]);
+  });
+
+  it('keeps the list when agents are turned off, and says so when it can’t be loaded', async () => {
+    await open({enabled: false, remote: true, webPages: true, existing: [app()], asked: [entry(1)]});
+    expect(title()).not.toBeNull();
+    expect(screen.getByText('https://example.org/1')).toBeTruthy();
+    expect(switches()).toEqual([]);
+    cleanup();
+    await open({enabled: false, webPages: true, asked: new Error('OpenBook request failed (500): no')});
+    expect(screen.getByRole('alert').textContent).toBe('The list couldn’t be loaded: no');
+  });
+
+  it('writes dates the way the language of the app does, not that of the browser', async () => {
+    localStorage.setItem('openbook.locale', 'de');
+    try {
+      const {container} = await open({webPages: true, asked: [entry(1, {at: new Date(2026, 11, 29, 20, 22, 7).toISOString()})]});
+      expect(container.textContent).toContain('29.12.2026, 20:22');
+      expect(container.textContent).not.toContain('20:22:07');
+    } finally {
+      localStorage.removeItem('openbook.locale');
+    }
+  });
+
+  it('shows more when asked', async () => {
+    const {container} = await open({webPages: true, asked: Array.from({length: 23}, (_, at) => entry(at))});
+    const shown = () => [...container.querySelectorAll('li')].filter((line) => line.textContent!.includes('example.org')).length;
+    expect(shown()).toBe(10);
+    await click('Show more');
+    expect(shown()).toBe(20);
+    await click('Show more');
+    expect(shown()).toBe(23);
+    expect(screen.queryByRole('button', {name: 'Show more'})).toBeNull();
   });
 });

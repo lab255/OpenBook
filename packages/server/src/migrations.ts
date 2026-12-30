@@ -938,6 +938,14 @@ const MIGRATIONS: Migration[] = [
     `CREATE TRIGGER database_revision BEFORE INSERT OR UPDATE OR DELETE ON databases
      FOR EACH ROW EXECUTE FUNCTION bump_database_revision()`,
   ]},
+  // 0041 to 0044 are left for a change that lands first. The number appears only here.
+  {name: '0045_agent_token_web_pages', statements: [
+    // Whether a token that works over the internet may save web pages. Off for every token
+    // there is. Older code doesn't read the column, and refuses all such tokens.
+    'ALTER TABLE agent_tokens ADD COLUMN IF NOT EXISTS web_pages BOOLEAN NOT NULL DEFAULT FALSE',
+    `CREATE INDEX IF NOT EXISTS edit_log_agent_web_idx ON edit_log (created_at DESC, id DESC)
+     WHERE kind IN ('agent.web', 'agent.web.redirect', 'agent.webPages')`,
+  ]},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

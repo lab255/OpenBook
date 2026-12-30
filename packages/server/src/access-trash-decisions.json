@@ -167,6 +167,14 @@
       "writer": 403
     }
   },
+  "PATCH /api/agent-tokens/:id": {
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
+    "status": {
+      "owner": 400,
+      "writer": 403
+    }
+  },
   "DELETE /api/agent-tokens/:id": {
     "decision": "not-behaviourally-exercised",
     "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",

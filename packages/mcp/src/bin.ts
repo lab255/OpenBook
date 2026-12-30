@@ -184,7 +184,8 @@ const NEEDS_TOKEN = 'Without a token, web pages can only be saved to a library o
 
 /**
  * The address of a web page can carry text to the site, so nothing may be requested for an
- * agent that can only read, or for one that reaches the library over the internet. The
+ * agent that can only read, or for one that reaches the library over the internet: the owner
+ * can allow that for a token, but only where the library itself requests and logs it. The
  * library is asked with a write that no route takes: refused where writing isn't allowed,
  * and otherwise not found. It says that it comes from OpenBook, as every write must that has
  * no token. A header of the answer says what the token is for. Without a token, another
@@ -199,7 +200,7 @@ async function refuseWebPage(send: FetchLike): Promise<string | null> {
   const madeFor = headers.get(AGENT_TOKEN_REACH_HEADER);
   if (madeFor === 'local') return null;
   return madeFor === 'remote'
-    ? 'Saving web pages is off for tokens that also work over the internet, and this is one. Nothing was requested. To save web pages, create a token without internet access in OpenBook (Settings → Agents & AI admin) and set it as OPENBOOK_TOKEN.'
+    ? 'This connector does not save web pages with a token that also works over the internet, and this is one. Nothing was requested. Create a token without internet access in OpenBook (Settings → Agents & AI admin) and set it as OPENBOOK_TOKEN. Or connect the app to the library\'s own MCP address, /api/mcp, and turn on Save web pages for it there.'
     : 'Saving a web page needs a token without internet access, and the library did not say whether this one has it. Nothing was requested. Update OpenBook. If it is up to date, something between here and the library, such as a proxy, removes the header ' + AGENT_TOKEN_REACH_HEADER + ' from its answers: connect to the library directly.';
 }
 

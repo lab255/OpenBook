@@ -163,8 +163,8 @@ for (const who of classes) {
 afterAll(() => {
   expect(Object.keys(observations)).toHaveLength(classes.length);
   const protectedRoutes = inventory.filter((r) => !['public', 'public-oidc', 'enumeration'].includes(r.gate));
-  expect(protectedRoutes).toHaveLength(128);
-  expect(protectedRoutes.filter((r) => r.unexercised)).toHaveLength(54);
+  expect(protectedRoutes).toHaveLength(130);
+  expect(protectedRoutes.filter((r) => r.unexercised)).toHaveLength(55);
   for (const route of protectedRoutes) {
     if (route.unexercised) {
       expect(route.unexercised.length).toBeGreaterThan(20);

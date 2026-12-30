@@ -3628,7 +3628,7 @@ export const en = {
     localMcpDisabled: 'Enable the agent API to use the connector.',
     localMcpCopy: 'Copy command',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<
-      'setupTitle' | 'setupHint' | 'tokenHidden' | 'otherApp' | 'otherAppHint' | 'addressLabel' | 'copyAddress' | 'tokenLabel' | 'copyToken' | 'waiting' | 'waitingHint' | 'waitingHintOther' | 'firstRequest' | 'firstRequestHint' | 'noRequest' | 'noRequestSession' | 'noRequestMissing' | 'noRequestExists' | 'noRequestOther' | 'remoteAddress' | 'remoteNoAddress' | 'remoteOffline' | 'remoteClosed' | 'remoteUnread' | 'connectTitle' | 'connectOff' | 'createCommand' | 'tokenIsKey' | 'commandExists' | 'tokenExists' | 'canRead' | 'canWrite' | 'commandKeepsToken' | 'otherLibrary' | 'setupRevoked' | 'setupRevokedHint',
+      'setupTitle' | 'setupHint' | 'tokenHidden' | 'otherApp' | 'otherAppHint' | 'addressLabel' | 'copyAddress' | 'tokenLabel' | 'copyToken' | 'waiting' | 'waitingHint' | 'waitingHintOther' | 'firstRequest' | 'firstRequestHint' | 'noRequest' | 'noRequestSession' | 'noRequestMissing' | 'noRequestExists' | 'noRequestOther' | 'remoteAddress' | 'remoteNoAddress' | 'remoteOffline' | 'remoteClosed' | 'remoteUnread' | 'connectTitle' | 'connectOff' | 'createCommand' | 'tokenIsKey' | 'commandExists' | 'tokenExists' | 'canRead' | 'canWrite' | 'commandKeepsToken' | 'otherLibrary' | 'setupRevoked' | 'setupRevokedHint' | 'webPagesTitle' | 'webPagesRisk' | 'webPagesLimits' | 'webPagesNone' | 'webPagesServerOff' | 'webPagesUnread' | 'webPagesList' | 'webPagesListHint' | 'webPagesEmpty' | 'webPagesRedirected' | 'webPagesCut' | 'webPagesOn' | 'webPagesOff' | 'webPagesMore',
       string> : {
       // What to do with a token just created: the finished command, the wait for the first
       // request, and help when none arrives.
@@ -3668,6 +3668,21 @@ export const en = {
       canWrite: 'It can read and change pages.',
       setupRevoked: 'The token for {name} was revoked.',
       setupRevokedHint: 'It no longer works. To connect, create a new one.',
+      // Which apps may save web pages, and the addresses that they asked for.
+      webPagesTitle: 'Save web pages',
+      webPagesRisk: 'When this is on, an app that connects over the web can ask this library to open a web address and save the page. The address can contain text, so an app that was tricked, for example by something it read, can use this to send text from your library to any website.',
+      webPagesLimits: 'Each app can ask for {hour} pages an hour and {day} a day. Tokens with “{local}” and “{write}” can save web pages without this switch.',
+      webPagesNone: 'There is no token with “{remote}” and “{write}” yet.',
+      webPagesServerOff: 'Saving web pages is turned off on this server. Switches that are on do nothing until it is turned on there.',
+      webPagesUnread: 'The list couldn’t be loaded: {error}',
+      webPagesList: 'Requested addresses',
+      webPagesListHint: 'Addresses are listed even if nothing was saved. Pictures aren’t listed.',
+      webPagesEmpty: 'No app has asked for a web page yet.',
+      webPagesRedirected: 'Redirected here',
+      webPagesCut: 'Shortened: the address was longer',
+      webPagesOn: 'Turned on for {name}',
+      webPagesOff: 'Turned off for {name}',
+      webPagesMore: 'Show more',
     }),
   },
   agentEdits: {

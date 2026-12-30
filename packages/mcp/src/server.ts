@@ -749,14 +749,27 @@ export interface OpenBookMcpOptions {
    * requests anything, so a client that can't keep the result can't make this process ask for it.
    */
   refuseWebPage?: (target: {parentId?: string; databasePageId?: string}) => Promise<string | null>;
-  /** Told each address `save_web_page` is about to request. Default: this process's log. */
-  logWebAddress?: (address: string) => void;
+  /**
+   * Told each address `save_web_page` is about to request, and whether another one redirected
+   * there. It may answer with why not. Nothing is requested when it fails. The pictures of a
+   * page are not told. Default: this process's log.
+   */
+  logWebAddress?: (address: string, redirected: boolean) => Promise<string | null>;
+  /**
+   * Why a save that is running may not go on, or null. Asked before each request, those for
+   * pictures included, and before each change to the library.
+   */
+  webPageStopped?: () => Promise<string | null>;
   /** Name lookup and connection for `save_web_page`, replaced in tests. */
   webNetwork?: WebFetchNetwork;
 }
 
 export function createOpenBookMcpServer(library: PolicyClient, options: OpenBookMcpOptions = {}): McpServer {
-  const {version = '0.1.0', refuseWebPage, webNetwork, logWebAddress = (address) => console.error(`openbook-mcp: requesting ${address}`)} = options;
+  const {version = '0.1.0', refuseWebPage, webNetwork, webPageStopped = async () => null} = options;
+  const logWebAddress = options.logWebAddress ?? (async (address) => {
+    console.error(`openbook-mcp: requesting ${address}`);
+    return null;
+  });
   const server = new McpServer({name: 'openbook', version});
 
   // Every answer made from a page saved from the web says that its words are the site's.
@@ -1167,7 +1180,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
       try {
         const refusal = await refuseWebPage?.(input);
         if (refusal) return failure(refusal);
-        return text(WEB_SOURCE_NOTE + await saveWebPage(input, {client, writePolicy: resolveWritePolicy, propose: proposeArticle, createRow: createAgentRow, logAddress: logWebAddress, network: webNetwork}));
+        return text(WEB_SOURCE_NOTE + await saveWebPage(input, {client, writePolicy: resolveWritePolicy, propose: proposeArticle, createRow: createAgentRow, logAddress: logWebAddress, stopped: webPageStopped, network: webNetwork}));
       } catch (err) {
         if (err instanceof SaveWebPageError || err instanceof WebFetchError || err instanceof ArticleError) return failure(err.message);
         return failure(`Could not save the web page: ${err instanceof Error ? err.message : String(err)}`);

@@ -126,6 +126,24 @@ await check('no cookies, credentials, referrer or anything about the user is sen
   for (const {headers} of seen) assert.deepEqual(Object.keys(headers).sort(), ['accept', 'accept-encoding', 'connection', 'host', 'user-agent']);
   assert.equal(seen[1].headers['user-agent'], 'Mozilla/5.0 (compatible; OpenBook)');
 });
+await check('it asks again right before each request, however long the lookup took', async () => {
+  let allowed = true;
+  const calls: string[] = [];
+  const slow = createWebFetch({
+    resolve: async () => { await new Promise((resolve) => setTimeout(resolve, 50)); calls.push('looked up'); allowed = !calls.includes('asked'); return ['93.184.216.34', '93.184.216.35']; },
+    // The first address of the site doesn't answer.
+    dial: (address) => { calls.push(address); return {host: '127.0.0.1', port: address.endsWith('34') ? 1 : port}; },
+  });
+  const goOn = async (): Promise<void> => { calls.push('asked'); if (!allowed) throw new WebFetchError('off'); };
+  await slow('http://site.test/a', {...options, goOn});
+  assert.deepEqual(calls, ['looked up', 'asked', '93.184.216.34', 'asked', '93.184.216.35']);
+  // Turned off during the next lookup, and between two addresses of one site.
+  await assert.rejects(slow('http://site.test/a', {...options, goOn}), /^WebFetchError: off$/);
+  assert.deepEqual(calls.slice(5), ['looked up', 'asked']);
+  calls.length = 0;
+  await assert.rejects(slow('http://site.test/a', {...options, goOn: async () => { await goOn(); allowed = false; }}), /^WebFetchError: off$/);
+  assert.deepEqual(calls, ['looked up', 'asked', '93.184.216.34', 'asked']);
+});
 await check('names and numbers of this computer or a private network are refused before connecting', async () => {
   dialled.length = 0;
   for (const host of ['inside.test', 'mixed.test', 'mapped.test', 'metadata.test', 'nothing.test', 'unknown.test', '127.0.0.1', '2130706433', '0x7f.0.0.1', '0177.0.0.1', '127.1', '169.254.169.254', '[::1]', '[::ffff:127.0.0.1]', '[fd00:ec2::254]']) {

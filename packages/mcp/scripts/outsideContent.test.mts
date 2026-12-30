@@ -123,7 +123,7 @@ async function main(): Promise<void> {
   const owner = localOwnerTestClient(server.url);
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   const webNetwork = {resolve: async () => ['93.184.216.34'], dial: () => ({host: '127.0.0.1', port})};
-  await createOpenBookMcpServer(new HttpDataClient(server.url), {webNetwork, logWebAddress: () => undefined}).connect(theirs);
+  await createOpenBookMcpServer(new HttpDataClient(server.url), {webNetwork, logWebAddress: async () => null}).connect(theirs);
   const client = new Client({name: 'outside-content-test', version: '0.0.0'});
   await client.connect(ours);
   const call = async (name: string, args: Args): Promise<{answer: string; failed: boolean}> => {

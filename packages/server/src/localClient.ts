@@ -4,6 +4,8 @@ import type {
   AgentEditsMode,
   AgentEditsPolicy,
   AgentTokenList,
+  AgentTokenMeta,
+  AgentWebLog,
   CreatedAgentToken,
   AiConfig,
   AiTranscriptionResult,
@@ -841,6 +843,16 @@ export class LocalDataClient implements DataClient {
 
   revokeAgentToken(): Promise<boolean> {
     return Promise.resolve(false);
+  }
+
+  setAgentTokenWebPages(): Promise<AgentTokenMeta> {
+    return Promise.reject(
+      new Error('Agent tokens run on the desktop app or a connected server — not in the browser.'),
+    );
+  }
+
+  listAgentWebPages(): Promise<AgentWebLog> {
+    return Promise.resolve({entries: [], more: false});
   }
 
   // ── Scheduled backups (OB-166) ───────────────────────────────────────────────
