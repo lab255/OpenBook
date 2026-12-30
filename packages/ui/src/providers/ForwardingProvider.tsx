@@ -119,6 +119,7 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
 export type ForwardingStatus = TunnelStatus | 'idle';
 
 type MayMove = (account: string) => Promise<boolean>;
+type StillSo = () => Promise<boolean>;
 
 interface ForwardingContextValue {
   /** The host can forward (desktop with keychain + IPC fetch). */
@@ -211,8 +212,9 @@ interface ForwardingContextValue {
   needsTurn?: {owner: string | null} | null;
   /** Turn forwarding on: claim the address (sign-in first if needed) + dial out.
    *  `mayMove` asks the person before the library leaves another owner for the account
-   *  named. A no turns nothing on. Without it the library stays with its owner. */
-  enable: (mayMove?: MayMove) => Promise<void>;
+   *  named. A no turns nothing on. Without it the library stays with its owner. `stillSo` says
+   *  whether what somebody agreed to still holds, right before it is turned on. */
+  enable: (mayMove?: MayMove, stillSo?: StillSo) => Promise<void>;
   /** Turn forwarding off: drop the tunnel but keep the site key (stable address). */
   disable: () => void;
   /**
@@ -911,7 +913,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   /** Asks first if that would take the library from another owner. One that can't say who
    *  owns it, or an account that isn't known yet, moves nothing. */
   const turningOnRef = useRef(false);
-  const turnOn = useCallback(async (mayMove?: MayMove): Promise<boolean> => {
+  const turnOn = useCallback(async (mayMove?: MayMove, stillSo?: StillSo): Promise<boolean> => {
     if (turningOnRef.current) return false;
     turningOnRef.current = true;
     try {
@@ -926,6 +928,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         }
         if (activeAccountIdRef.current !== id) return false; // it was asked about that one
       }
+      if (!enabledRef.current && stillSo && !(await stillSo() && activeAccountIdRef.current === id)) return false;
       clearAllPendingUnbinds();
       terminalStartErrorRef.current = false;
       shareAsActive(takes);
@@ -934,9 +937,9 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       turningOnRef.current = false;
     }
   }, [here, shareAsActive]);
-  const mayMoveRef = useRef<MayMove | undefined>(undefined);
+  const askedRef = useRef<[MayMove?, StillSo?]>([]);
 
-  const enable = useCallback(async (mayMove?: MayMove) => {
+  const enable = useCallback(async (mayMove?: MayMove, stillSo?: StillSo) => {
     const own = enabledRef.current ? findSharer(accountsRef.current) : null;
     if (own && !own.needsSignIn) {
       // On, and its account is signed in: a sign-in wouldn't help, whatever is wrong.
@@ -951,13 +954,13 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       // The intent is deliberately not persisted (unlike ENABLED_KEY) and is bounded
       // (cleared on a cancelled/failed attempt, and after a TTL) so a later, unrelated
       // sign-in in the same session can't silently perform the irreversible claim.
-      mayMoveRef.current = mayMove;
+      askedRef.current = [mayMove, stillSo];
       setSignInPending(true);
       signIn();
       return;
     }
     setSignInPending(false);
-    await turnOn(mayMove);
+    await turnOn(mayMove, stillSo);
   }, [connected, token, signIn, shareAsActive, turnOn]);
 
   // Auto-resume the interrupted first flip (P1-6): the user flipped "Forward this
@@ -973,7 +976,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     if (!signInPending || !connected || !token) return;
     setSignInPending(false);
     resumedRef.current = true; // announce it once the address is live (may be off-screen)
-    void turnOn(mayMoveRef.current).then((on) => { if (!on) resumedRef.current = false; });
+    void turnOn(...askedRef.current).then((on) => { if (!on) resumedRef.current = false; });
   }, [signInPending, connected, token, turnOn]);
 
   // The account whose signing out took the library off the web is back, so the address is

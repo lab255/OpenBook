@@ -1,4 +1,4 @@
-import {useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import type {PageSharing, PageVisibility, SharingKept} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
 import {databaseRows} from '@/lib/networkAudience';
@@ -95,6 +95,8 @@ export function SharePagesUnder({sharing, scope, include, shared, still, people,
   const {t, locale} = useTranslation();
   const [asking, setAsking] = useState<'under' | 'only' | 'end' | null>(null);
   const [all, setAll] = useState(false);
+  // A question is about what was shown when it was asked.
+  useEffect(() => setAsking(null), [sharing]);
   const {pages, rows, names, leftOut} = includedPages(sharing, scope);
   const allowed = sharing.people.allowed && sharing.visibility.allowed;
   const kept = sharing.keeps?.only;

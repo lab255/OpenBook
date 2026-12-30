@@ -2,6 +2,8 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {opensWhenOwned, type AccessSummary, type InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
 import type {TKey} from '@/i18n';
+import {isForbidden} from '@/components/settings/adminGate';
+import {showToast} from '@/components/ui/toast';
 import {databaseRows} from '@/lib/networkAudience';
 
 type Say = (key: TKey, vars?: Record<string, string | number>) => string;
@@ -30,33 +32,67 @@ export function opensAtAddress(t: Say, {guestAccess, defaultVisibility: usual, p
   ].filter((line) => line !== false);
 }
 
-export type AddressOpens = {is: 'loading'} | {is: 'failed'} | {is: 'ok'; owned: boolean; lines: string[]};
+interface Known {info: InstanceInfo; summary: AccessSummary | null}
 
-/** What turning on the web address opens, to be said before it is. While that isn't known, it
- *  must not be offered. */
-export function useAddressOpens(t: Say): AddressOpens & {again: () => void} {
+/** The same before the library has an owner, which it gets with its address. Until then no page
+ *  setting counts, so what they say opens by it. */
+function opensByOwner(t: Say, {info, summary}: Known): string[] {
+  const usual = opensWhenOwned(info);
+  return [
+    ...(usual ? [t(usual === 'visitors' ? 'sharePage.opensVisitors' : 'sharePage.opensAccounts')] : []),
+    // The line above is about the pages without a setting of their own.
+    ...(summary?.pagesBy ? opensAtAddress(t, {...summary, defaultVisibility: 'members'}) : [t('sharePage.opensSet')]),
+  ];
+}
+
+const isOwned = ({info}: Known): boolean => info.claimed ?? info.ownerSubject !== null;
+const linesOf = (t: Say, known: Known): string[] => (isOwned(known) ? opensAtAddress(t, known.summary!) : opensByOwner(t, known));
+
+export type AddressOpens = {is: 'loading'} | {is: 'failed'} | {is: 'ok'; owned: boolean; lines: string[]; changed: boolean};
+
+/**
+ * What turning on the web address opens, to be said before it is. While that isn't known, it
+ * must not be offered. `check` reads it again right before, and says whether what was shown
+ * still holds. If not, the new lines are shown first.
+ */
+export function useAddressOpens(t: Say): AddressOpens & {again: () => void; check: () => Promise<boolean>} {
   const client = useData();
-  const [read, setRead] = useState<{is: 'loading' | 'failed'} | {is: 'ok'; info: InstanceInfo; summary: AccessSummary | null}>({is: 'loading'});
+  const [read, setRead] = useState<{is: 'loading' | 'failed'} | {is: 'ok'; known: Known; changed: boolean}>({is: 'loading'});
   const turn = useRef(0);
+  const shown = useRef<string | null>(null);
+  const load = useCallback(async (): Promise<Known> => {
+    const info = await client.getInstanceInfo();
+    const own = isOwned({info, summary: null});
+    // Until the library has an owner, only this computer may read the summary.
+    const summary = await client.getAccessSummary().catch((e: unknown) => {
+      if (own || !isForbidden(e)) throw e;
+      return null;
+    });
+    if (own && !summary?.pagesBy) throw new Error('older server');
+    return {info, summary};
+  }, [client]);
   const again = useCallback(() => {
     const mine = ++turn.current;
+    shown.current = null;
     setRead({is: 'loading'});
-    void (async () => {
-      const info = await client.getInstanceInfo();
-      // Nobody may read the summary before the library has an owner, and page settings don't count yet.
-      const summary = info.claimed ?? info.ownerSubject !== null ? await client.getAccessSummary() : null;
-      if (summary && !summary.pagesBy) throw new Error('older server');
-      return {is: 'ok' as const, info, summary};
-    })().catch(() => ({is: 'failed' as const})).then((next) => {if (mine === turn.current) setRead(next);});
-  }, [client]);
+    load().then((known) => ({is: 'ok' as const, known, changed: false}), () => ({is: 'failed' as const}))
+      .then((next) => {if (mine === turn.current) setRead(next);});
+  }, [load]);
   useEffect(() => {
     again();
-    return () => {turn.current += 1;};
+    return () => {turn.current = -1;};
   }, [again]);
-  if (read.is !== 'ok') return {is: read.is, again};
-  const opens = read.summary ? null : opensWhenOwned(read.info);
-  return {
-    is: 'ok', again, owned: !!read.summary,
-    lines: read.summary ? opensAtAddress(t, read.summary) : opens ? [t(opens === 'visitors' ? 'sharePage.opensVisitors' : 'sharePage.opensAccounts')] : [],
-  };
+  const lines = read.is === 'ok' ? linesOf(t, read.known) : null;
+  useEffect(() => {if (lines) shown.current = lines.join('\n');});
+  const check = useCallback(async () => {
+    const seen = shown.current;
+    const known = await load().catch(() => null);
+    const same = known !== null && linesOf(t, known).join('\n') === seen;
+    if (turn.current === -1) {
+      // Signing in took so long that nobody sees the lines any more.
+      if (!same) showToast({message: t('sharePage.opensChanged')});
+    } else if (!same) setRead(known ? {is: 'ok', known, changed: true} : {is: 'failed'});
+    return same;
+  }, [load, t]);
+  return read.is === 'ok' ? {is: 'ok', owned: isOwned(read.known), lines: lines!, changed: read.changed, again, check} : {is: read.is, again, check};
 }

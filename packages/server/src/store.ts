@@ -1179,6 +1179,19 @@ interface MoveAccess {
  * embedded (desktop) and remote (server) modes differ only in the {@link Db}
  * backend passed in.
  */
+/** The people added to pages above one, and what of that whoever `manages` those pages may know. */
+function addedAbove(nodes: AccessNodes, id: string, library: EffectiveVisibility, manages: (id: string) => boolean) {
+  const up = nodes.get(id)?.up;
+  const above = up ? foldAccess(nodes, library)(up)!.passes.grants : [];
+  const shown = above.filter(({from}) => manages(from)).map(({from, grant}) => ({
+    subject: grant.subject ?? null, email: grant.email ?? null, level: grant.level, page: {id: from, name: nodes.get(from)!.name},
+  }));
+  const who = ({subject, email}: {subject?: string | null; email?: string | null}): string => subject ?? email!.toLowerCase();
+  const known = new Set(shown.map(who));
+  const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
+  return {above, shown, more, reachers: {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more}};
+}
+
 export class PageStore {
   constructor(
     private readonly db: Db,
@@ -6400,7 +6413,17 @@ export class PageStore {
       const stated = update.underForAll ?? update.under;
       const had = before.visibility_under;
       const ownAccess = update.ownAccess ?? before.own_access;
-      if (update.usual && visibility === 'inherit') {
+      // Nobody from above reaches a page that is only for the people added to it.
+      if (update.reach && before.own_access && visibility !== 'restricted') {
+        const library = await this.libraryVisibility(tx);
+        const within = await accessWithin(tx, [pageId], library);
+        const can = opts.by ? await this.accessCheck(tx, opts.by, within) : null;
+        const {names, more} = addedAbove(within.nodes, pageId, library, (id) => !can || can(id).canWrite).reachers;
+        if (more !== update.reach.more || [...names].sort().join('\n') !== [...update.reach.names].sort().join('\n')) {
+          throw new HTTPException(409, {message: 'who can open the pages above has changed'});
+        }
+      }
+      if (update.usual) {
         const nodes = await readAccessNodes(tx, [pageId]);
         const now = foldAccess(new Map([...nodes, [pageId, {...nodes.get(pageId)!, visibility, ownAccess}]]), await this.libraryVisibility(tx))(pageId)!.visibility;
         if (now !== update.usual) throw new HTTPException(409, {message: 'who can usually open this page has changed'});
@@ -6689,15 +6712,8 @@ export class PageStore {
     const today = perKey((id: string) => check(id));
     const can: typeof check = (id, then) => (then ? check(id, then) : today(id));
     // What anybody was added to above is for those to know who manage that page.
-    const above = page.up ? foldAccess(nodes, library)(page.up)!.passes.grants : [];
-    const shown = above.filter(({from}) => can(from).canWrite).map(({from, grant}) => ({
-      subject: grant.subject ?? null, email: grant.email ?? null, level: grant.level, page: {id: from, name: nodes.get(from)!.name},
-    }));
-    const who = ({subject, email}: {subject?: string | null; email?: string | null}): string => subject ?? email!.toLowerCase();
-    const known = new Set(shown.map(who));
+    const {above, shown, more, reachers} = addedAbove(nodes, pageId, library, (id) => can(id).canWrite);
     const after = underAfter(nodes, pageId, library, (id) => can(id).canRead);
-    const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
-    const reachers = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
     const reads = (id: string, then?: Parameters<typeof can>[1]) => can(id, then).canRead;
     const setting = settingsTried(within, pageId, library);
     const stop = stopEnds(within, pageId, library, reads, reachers, anyway, forms);

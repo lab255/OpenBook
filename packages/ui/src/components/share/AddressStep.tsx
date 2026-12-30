@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import {Loader2} from 'lucide-react';
 import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
 import {Button} from '@/components/ui/button';
@@ -14,6 +15,13 @@ export function AddressStep({onNotNow}: {onNotNow: () => void}) {
   const connected = account?.connected ?? false;
   const waits = !!waitsFor || !!needsTurn;
   const opens = useAddressOpens(t);
+  const [checking, setChecking] = useState(false);
+  const working = busy || checking || opens.is !== 'ok';
+  const turnOn = async () => {
+    setChecking(true);
+    await share(opens.check);
+    setChecking(false);
+  };
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <p className="rounded-md bg-muted px-3 py-2.5 text-sm">{t(isMacPlatform ? 'sharePage.needsAddress.mac' : 'sharePage.needsAddress.computer')}</p>
@@ -21,7 +29,8 @@ export function AddressStep({onNotNow}: {onNotNow: () => void}) {
         <>
           {opens.is === 'ok' && !opens.owned && <p className="text-sm text-muted-foreground">{t('sharePage.links')}</p>}
           {opens.is === 'ok' && opens.lines.map((line) => <p key={line} className="text-sm">{line}</p>)}
-          {opens.is === 'failed' && <p role="alert" className="text-sm text-destructive">{t('sharePage.cantCheck')}</p>}
+          {opens.is === 'ok' && opens.changed && <p role="alert" className="text-sm font-medium">{t('sharePage.opensChanged')}</p>}
+          {opens.is === 'failed' && <p role="alert" className="text-sm">{t('sharePage.cantCheck')}</p>}
           {claimRefusal === 'unverified' && (
             <p className="text-xs text-muted-foreground">
               {t('forwarding.claimRefusedUnverified')}
@@ -44,8 +53,8 @@ export function AddressStep({onNotNow}: {onNotNow: () => void}) {
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" size="sm" onClick={onNotNow}>{t('sharePage.notNow')}</Button>
         {!waits && (opens.is === 'failed' ? <Button size="sm" onClick={opens.again}>{t('access.tryAgain')}</Button> : (
-          <Button size="sm" disabled={busy || opens.is !== 'ok'} onClick={() => void share()}>
-            {(busy || opens.is !== 'ok') && <Loader2 className="h-4 w-4 animate-spin" />}
+          <Button size="sm" disabled={working} onClick={() => void turnOn()}>
+            {working && <Loader2 className="h-4 w-4 animate-spin" />}
             {t(busy ? 'forwarding.registering' : connected ? 'sharePage.turnOn' : 'sharePage.signInTurnOn')}
           </Button>
         ))}

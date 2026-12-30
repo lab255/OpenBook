@@ -33,7 +33,7 @@ async function dialog({settings = {}, grants = [], sharing = {}}: {
   const client = {
     getPage: async () => null,
     getInstanceInfo: async () => ({guestAccess: 'read', ownerSubject: 'iss#o', trustedIssuers: [], audience: null, defaultVisibility: 'members', you: guestPrincipal('Rae')}),
-    getPageVisibility: async () => now,
+    getPageVisibility: async () => structuredClone(now),
     listPageAcl: async () => people,
     getPageSharing: async () => {
       if (!sharing) throw new Error('404');
@@ -310,6 +310,28 @@ describe('sharing a page with the pages under it', () => {
     expect(screen.getByText('The pages under it are still shared with: Anyone with the link.')).toBeTruthy();
   });
 
+  it('puts it back only with what was shown', async () => {
+    const above = {visibility: 'members' as 'members' | 'public', page: {id: 'top', name: 'Handbook'}};
+    const client = await dialog({settings: {ownAccess: true, above}, sharing: {apartFrom: {names: ['ann@example.com'], more: 0}}});
+    above.visibility = 'public'; // in another window; the settings that were read are not this object
+    await act(async () => {fireEvent.click(screen.getByText('Share with them too'));});
+    expect(client.setPageVisibility).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toMatch(/^Someone changed who can open this page/);
+    await act(async () => {fireEvent.click(screen.getByText('Share with them too'));});
+    expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {ownAccess: false, usual: 'public', reach: {names: ['ann@example.com'], more: 0}});
+  });
+
+  it('asks no longer about something that was read again', async () => {
+    const keeps: PageSharing['keeps'] = {only: {separate: 1, same: true, setting: 0, atLeast: false}};
+    await dialog({settings: {visibility: 'public', under: true, underVisibility: 'public'}, sharing: {keeps}});
+    await choose(WHAT, ONLY);
+    expect(screen.getByText('Change to “This page only”?')).toBeTruthy();
+    await add('ann@example.com');
+    expect(screen.queryByText('Change to “This page only”?')).toBeNull();
+    // Nor does it go on hiding what holds.
+    expect(screen.getByText('Pages added under it later are included too.')).toBeTruthy();
+  });
+
   it('shows who reaches the page from above, and can keep it separate', async () => {
     const client = await dialog({
       settings: {above: {visibility: 'public', page: {id: 'top', name: 'Handbook'}}},
@@ -324,6 +346,6 @@ describe('sharing a page with the pages under it', () => {
     expect(list()).toBeNull();
     expect(plain(/If you share with them too, the pages under this one are included\.$/)).toBeTruthy();
     await act(async () => {fireEvent.click(screen.getByText('Share with them too'));});
-    expect(client.setPageVisibility).toHaveBeenLastCalledWith('p1', {ownAccess: false});
+    expect(client.setPageVisibility).toHaveBeenLastCalledWith('p1', {ownAccess: false, usual: 'public', reach: {names: ['ann@example.com', 'bo@example.com'], more: 2}});
   });
 });

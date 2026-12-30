@@ -1116,8 +1116,37 @@ describe('going back to the usual access', () => {
     expect((await back(id, 'members')).status).toBe(200);
   });
 
+  const join = (id: string, usual: string, names: string[], more = 0, who = 'owner') =>
+    send(who, 'PUT', `/api/pages/${id}/visibility`, {ownAccess: false, usual, reach: {names, more}});
+
+  it('puts a separate page back with the pages above only as that was shown', async () => {
+    const top = await page('Section');
+    const id = await page('Page', top);
+    await store.setPageVisibility(top, {visibility: 'members', under: true});
+    await share(top, 'ann', {under: true});
+    await store.setPageVisibility(id, {ownAccess: true});
+    const names = [subjectOf('ann')];
+    await store.setPageVisibility(top, {visibility: 'public', under: true});
+    expect((await join(id, 'members', names)).status).toBe(409);
+    await share(top, 'bo', {under: true});
+    expect((await join(id, 'public', names)).status).toBe(409);
+    expect(await readers(id)).toEqual([]);
+    // Whoever can't manage the page above is only told how many there are.
+    await share(id, 'cy', {level: 'write'});
+    expect((await join(id, 'public', [...names, subjectOf('bo')], 0, 'cy')).status).toBe(409);
+    expect((await join(id, 'public', [], 2, 'cy')).status).toBe(200);
+    expect(await readers(id)).toContain('guest');
+    await store.setPageVisibility(id, {ownAccess: true});
+    expect((await join(id, 'public', [subjectOf('bo'), ...names])).status).toBe(200);
+    await store.setPageVisibility(id, {visibility: 'restricted', ownAccess: true});
+    expect((await join(id, 'restricted', [])).status).toBe(200);
+  });
+
   it('takes only what makes sense', async () => {
     const id = await page('Page');
+    for (const reach of [{names: 'ann', more: 0}, {names: [], more: '0'}, null]) expect((await send('owner', 'PUT', `/api/pages/${id}/visibility`, {ownAccess: false, reach})).status).toBe(400);
+    expect((await send('owner', 'PUT', `/api/pages/${id}/visibility`, {ownAccess: true, reach: {names: [], more: 0}})).status).toBe(400);
+    expect((await send('owner', 'PUT', `/api/pages/${id}/visibility`, {ownAccess: true, usual: 'members'})).status).toBe(400);
     for (const usual of ['inherit', 'everyone']) expect((await back(id, usual)).status).toBe(400);
     expect((await back(id, 'members', {visibility: 'public'})).status).toBe(400);
   });

@@ -212,6 +212,24 @@ describe('ForwardingProvider — signed-out flip resume (P1-6)', () => {
     expect(h.claimSpy).not.toHaveBeenCalled();
   });
 
+  it('asks after signing in whether what was agreed to still holds', async () => {
+    const {result, rerender} = renderHook(() => useForwarding(), {wrapper});
+    const stillSo = vi.fn(async () => false);
+    await act(async () => result.current.enable(undefined, stillSo));
+    expect(stillSo).not.toHaveBeenCalled();
+    await act(async () => {
+      signIn();
+      rerender();
+    });
+    expect(stillSo).toHaveBeenCalledTimes(1);
+    expect(result.current.enabled).toBe(false);
+    expect(h.claimSpy).not.toHaveBeenCalled();
+    stillSo.mockResolvedValue(true);
+    await act(async () => result.current.enable(undefined, stillSo));
+    expect(stillSo).toHaveBeenCalledTimes(2);
+    expect(result.current.enabled).toBe(true);
+  });
+
   it('auto-completes THE attempt exactly once (single dial, one claim) and toasts', async () => {
     const {result, rerender} = renderHook(() => useForwarding(), {wrapper});
 

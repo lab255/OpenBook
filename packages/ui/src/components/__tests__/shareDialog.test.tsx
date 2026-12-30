@@ -12,7 +12,7 @@ const address = {
   supported: true, publishedHost: 'rae.book.cloud' as string | null, siteVisibility: 'published' as SiteVisibility | null, otherLibrary: null as string | null, waitsFor: null as object | null, needsTurn: null as object | null,
 };
 const at = {...address};
-const enable = vi.fn(async () => undefined);
+const enable = vi.fn<(mayMove?: unknown, stillSo?: () => Promise<boolean>) => Promise<void>>(async () => undefined);
 vi.mock('@/providers', async (orig) => {
   const actual = await orig<typeof import('@/providers')>();
   return {...actual, useForwarding: () => ({...actual.useForwarding(), ...at, enable, ...(at.needsTurn && {enabled: true, claimRefusal: 'unverified'})}) as unknown as ReturnType<typeof actual.useForwarding>};
@@ -24,6 +24,7 @@ afterEach(() => {cleanup(); localStorage.clear(); closeKitPanel({keepPane: true}
 const grant = (email: string | null, over: Partial<PageAcl> = {}): PageAcl =>
   ({pageId: 'p1', subject: null, email, issuer: 'https://account.book.pub', level: 'read', invitedBy: null, createdAt: '', ...over});
 const member = (email: string, role: Member['role'] = 'viewer') => ({subject: `iss#${email}`, email, role, status: 'active'}) as Member;
+const none = {pages: 0, rows: 0};
 const under = {pages: 0, rows: 0, names: [], leftOut: [], allowed: true};
 const stopping = (over: Partial<SharingStop> = {}): SharingStop => ({visibility: 'members', usual: true, ends: null, above: {names: [], more: 0}, under: {pages: 0, rows: 0}, stay: 0, forms: 0, ...over});
 const form = ({props = {}, fields = [{id: 'name', kind: 'text', columnId: 'name-column'}], databaseId = 'responses'}: {props?: object; fields?: object[]; databaseId?: string | null} = {}) => ({
@@ -54,6 +55,7 @@ async function dialog({settings = {}, grants = [], sharing = {}, info = {}, memb
   const client = {
     getPage: async () => page,
     getInstanceInfo: async () => ({guestAccess: 'read', ownerSubject: 'iss#o', claimed: true, trustedIssuers: [], audience: null, defaultVisibility: 'members', you: guestPrincipal('Rae'), ...info}),
+    getAccessSummary: async () => ({guestAccess: 'read', defaultVisibility: 'members', ...info, pagesBy: {usual: none, public: none, authenticated: none, members: none, restricted: none}}),
     listMembers: async () => members,
     getPageVisibility: vi.fn(async () => now),
     listPageAcl: async () => people,
@@ -166,8 +168,10 @@ describe('who can open the page', () => {
 
   it('says what holds until the library has an owner', async () => {
     await dialog({info: {ownerSubject: null, claimed: false}});
-    const notice = /^These settings take effect once this library has an owner\..*Library default now: anyone who can reach it can view\.$/;
+    const notice = /^These choices start to count once this library has an owner\. Until then, anyone who can reach the library can read every page\.$/;
     expect(await screen.findByText(notice)).toBeTruthy();
+    // No choice has a second line then: it wouldn’t be true yet.
+    expect(radios().map((one) => one.textContent)).toEqual(['Only people I add', 'Members of this libraryusual for this library', 'Anyone with the link']);
     cleanup();
     // Not even that only you can open it, and also with people added.
     for (const grants of [[], [grant('ann@example.com')]]) {
@@ -180,8 +184,8 @@ describe('who can open the page', () => {
   });
 
   it.each([
-    ['restricted', 'Only people it’s shared with can open it, and whoever manages this library.'],
-    ['members', 'Members of this library can open it, and anyone it’s shared with by name.'],
+    ['restricted', 'Only the people it’s shared with and the people who manage this library can open it.'],
+    ['members', 'Members of this library and the people added to it can open it.'],
   ] as const)('doesn’t take people it isn’t told about for nobody: %s', async (visibility, line) => {
     await dialog({canManage: false, settings: {visibility}, client: {listPageAcl: async () => {throw new Error('OpenBook request failed (403 Forbidden)');}}});
     expect(says()).toBe(line);
@@ -196,7 +200,7 @@ describe('who can open the page', () => {
       return answer();
     }}});
     expect(says()).toBe('');
-    expect(screen.getByRole('alert').textContent).toBe('Couldn’t load sharing settings for this page.');
+    expect(screen.getByRole('alert').textContent).toBe('OpenBook couldn’t load who can open this page.');
     expect(within(box()).getAllByRole('button').map((one) => one.textContent)).toEqual(['Try again', 'Close']);
     works = true;
     await press('Try again');
@@ -210,7 +214,7 @@ describe('who can open the page', () => {
     usual = 'public';
     await act(async () => {fireEvent.click(radio(/^Members/));});
     expect(client.setPageVisibility).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toBe('Something changed in the meantime, so nothing was saved. Look at it again, then choose.');
+    expect(screen.getByRole('alert').textContent).toBe('Someone changed who can open this page in the meantime, so nothing was saved. Check it, then choose again.');
     expect(radio(/^Only people/).getAttribute('aria-checked')).toBe('true');
     expect(radio(/^Anyone with the link/).textContent).toContain('usual for this library');
     await act(async () => {fireEvent.click(radio(/^Members/));});
@@ -225,7 +229,7 @@ describe('who can open the page', () => {
     client.setPageVisibility.mockRejectedValueOnce(new Error('OpenBook request failed (409 Conflict): who can usually open this page has changed'));
     await act(async () => {fireEvent.click(radio(/^Members/));});
     expect(client.setPageVisibility).toHaveBeenLastCalledWith('p1', {visibility: 'inherit', usual: 'members'});
-    expect(screen.getByRole('alert').textContent).toMatch(/^Something changed in the meantime/);
+    expect(screen.getByRole('alert').textContent).toMatch(/^Someone changed who can open this page/);
     expect(radio(/^Anyone with the link/).getAttribute('aria-checked')).toBe('true');
   });
 
@@ -430,10 +434,27 @@ describe('stopping to share', () => {
     expect(says()).toBe('Shared with 1 person, and members of this library.');
   });
 
+  it('takes a missing answer for no answer', async () => {
+    let missing = false;
+    await dialog({settings: {visibility: 'public'}, sharing: {stop: stopping({ends: 'public'})}, client: {
+      stopSharing: async () => {
+        missing = true;
+        throw new Error('500');
+      },
+      getPageSharing: async () => {
+        if (missing) throw new Error('404');
+        return {people: under, visibility: under, above: [], moreAbove: 0, stop: stopping({ends: 'public'})};
+      },
+    }});
+    await press('Stop sharing');
+    await press('Stop sharing');
+    expect(screen.getByRole('status').textContent).toBe('OpenBook couldn’t check whether sharing has stopped. Open Share again to see.');
+  });
+
   it('says that it doesn’t know when nothing can be read either', async () => {
     let down = true;
     await lost(() => (down ? Promise.reject(new Error('Failed to fetch')) : null));
-    expect(within(box()).getAllByRole('alert').map((one) => one.textContent)).toEqual(['OpenBook couldn’t check whether sharing has stopped.']);
+    expect(within(box()).getAllByRole('alert').map((one) => one.textContent)).toEqual(['OpenBook couldn’t check whether sharing has stopped. Open Share again to see.']);
     expect(says()).toBe('');
     down = false;
     await press('Try again');
@@ -441,7 +462,7 @@ describe('stopping to share', () => {
   });
 
   it.each([
-    [true, 'Sharing has stopped.'], [false, 'OpenBook couldn’t check whether sharing has stopped.'],
+    [true, 'Sharing has stopped.'], [false, 'OpenBook couldn’t check whether sharing has stopped. Open Share again to see.'],
   ])('says that you can’t open it any more (answered: %s)', async (answered, first) => {
     await lost(() => Promise.reject(new Error('OpenBook request failed (404 Not Found)')), answered);
     expect(box().textContent).toContain(`${first}You can’t open this page any more.`);
@@ -474,7 +495,6 @@ describe('a library without a web address', () => {
     expect(screen.getByText(/^Pages without a setting of their own then open without signing in/)).toBeTruthy();
   });
 
-  const none = {pages: 0, rows: 0};
   const pagesBy = {usual: {pages: 12, rows: 40}, public: {pages: 2, rows: 0}, authenticated: {pages: 1, rows: 0}, members: {pages: 5, rows: 0}, restricted: {pages: 3, rows: 0}};
   it.each([
     [{guestAccess: 'read', defaultVisibility: 'public', pagesBy}, ['Pages in this library are usually open to everyone. With a web address, anyone can open 14 pages and 40 database rows without signing in.', 'With a web address, anyone with an OpenBook account can open 1 page.']],
@@ -487,6 +507,32 @@ describe('a library without a web address', () => {
     expect(screen.queryByText(/^This links the library/)).toBeNull();
     await press('Sign in and turn on web address');
     expect(enable).toHaveBeenCalledTimes(1);
+  });
+
+  const lines = () => [...box().querySelectorAll('p')].map((one) => one.textContent!).filter((text) => /address, any|then open/.test(text));
+  it.each([
+    ['members', async () => ({guestAccess: 'write', defaultVisibility: 'members', pagesBy}), ['With a web address, anyone with the link can open the 2 pages shared by link without signing in.', 'With a web address, anyone with an OpenBook account can open 1 page.']],
+    // Before there is an owner, only this computer is told.
+    ['members', async () => {throw new Error('OpenBook request failed (403 Forbidden)');}, ['Pages set to anyone with the link, or to anyone signed in, then open for those people.']],
+    ['public', async () => ({guestAccess: 'write', defaultVisibility: 'public'}), [expect.stringMatching(/^Pages without a setting of their own then open/), 'Pages set to anyone with the link, or to anyone signed in, then open for those people.']],
+  ])('counts pages that were shared before the library had an owner: usually %s', async (defaultVisibility, getAccessSummary, said) => {
+    await dialog({info: {ownerSubject: null, claimed: false, guestAccess: 'write', defaultVisibility: defaultVisibility as 'members'}, client: {getAccessSummary}});
+    expect(lines()).toEqual(said);
+  });
+
+  it('reads it again right before, and shows first what is new', async () => {
+    let shared = 2;
+    enable.mockImplementation(async (_, stillSo) => {held = await stillSo!();});
+    let held: boolean | null = null;
+    await dialog({client: {getAccessSummary: async () => ({guestAccess: 'read', defaultVisibility: 'members', pagesBy: {...pagesBy, authenticated: none, public: {pages: shared, rows: 0}}})}});
+    shared = 3;
+    await press('Sign in and turn on web address');
+    expect(held).toBe(false);
+    expect(lines()).toEqual(['With a web address, anyone with the link can open the 3 pages shared by link without signing in.']);
+    expect(screen.getByRole('alert').textContent).toBe('What opens has changed in the meantime. Check it, then choose again.');
+    await press('Sign in and turn on web address');
+    expect(held).toBe(true);
+    enable.mockImplementation(async () => undefined);
   });
 
   it('doesn’t offer it before that is known', async () => {
@@ -531,6 +577,8 @@ describe('the rest of the dialog', () => {
   it('starts on the dialog, and leads to Settings → Access', async () => {
     await dialog();
     expect(document.activeElement).toBe(box());
+    // Without a ring around all of it.
+    expect(box().classList.contains('outline-hidden')).toBe(true);
     expect(screen.queryByRole('tooltip')).toBeNull();
     await press('See all access');
     expect(screen.getByTestId('where').textContent).toBe('true access');

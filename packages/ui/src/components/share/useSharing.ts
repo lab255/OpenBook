@@ -105,7 +105,19 @@ export function useSharing(pageId: string, canManage: boolean, address: string |
       await client.setPageVisibility(pageId, {visibility, ...(under ? {under: true} : {}), ...(visibility === 'inherit' ? {usual} : {})});
     }),
     setListed: (listed: boolean) => change(() => client.setPageVisibility(pageId, {listed})),
-    setPages: (update: {underForAll: boolean} | {ownAccess: boolean}) => change(() => client.setPageVisibility(pageId, update)),
+    setPages: (update: {underForAll: boolean} | {ownAccess: true}) => change(() => client.setPageVisibility(pageId, update)),
+    /** Puts the page back with the pages above it, if that still lets in who `shown` says. */
+    join: (shown: SharingState) => change(async () => {
+      const lets = ({info, settings, sharing}: Pick<SharingState, 'info' | 'settings' | 'sharing'>) => ({
+        usual: effectiveScope(settings.visibility, {...settings, ownAccess: false}, info.defaultVisibility ?? 'members')!,
+        reach: sharing?.apartFrom ?? {names: [], more: 0},
+      });
+      const seen = lets(shown);
+      // The server compares as well, but an older one doesn't.
+      const [info, settings, sharing] = await Promise.all([client.getInstanceInfo(), client.getPageVisibility(pageId), client.getPageSharing(pageId)]);
+      if (settings && JSON.stringify(lets({info, settings, sharing})) !== JSON.stringify(seen)) throw new Error('409');
+      await client.setPageVisibility(pageId, {ownAccess: false, ...seen});
+    }),
     addPerson: (invitee: string, level: AclLevel, under?: boolean) => change(() => client.sharePage(pageId, invitee, level, ...(under === undefined ? [] : [under]))),
     removePerson: ({subject, email}: PageAcl) => change(() => client.unsharePage(pageId, email ? {email} : {subject: subject ?? ''})),
     stop: () => change(() => client.stopSharing(pageId)),
