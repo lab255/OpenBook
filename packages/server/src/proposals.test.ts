@@ -683,12 +683,18 @@ describe('the files a proposal shows', () => {
     await send(as('owner'), 'POST', `/api/proposals/${wrong}/reject`, {});
     const shows: Array<Record<string, unknown>> = [
       {type: 'image', props: {assetId: file}}, {type: 'image', props: {src: `/api/assets/${file}`}}, {type: 'htmlArtifact', props: {assetId: file}},
+      // The library's own address, in full: where this was sent, on this computer, and on the web.
+      ...['http://localhost', 'http://127.0.0.1:4319', 'http://[::1]:4319', 'https://garden.example', 'HTTPS://Garden.example', '//garden.example'].map((at) => ({type: 'image', props: {src: `${at.replace('HTTPS', 'https')}/api/assets/${file}`}})),
       {type: 'group', children: [{type: 'image', props: {assetId: file}}]}, {type: 'image', props: {assetId: 'photo.png'}},
     ];
+    await f.store.updateInstanceConfig({audience: 'garden.example'});
     for (const block of shows) {
       const {status, body} = await send(as('write-pat'), 'POST', `/api/pages/${up}/proposals`, page({blocks: [block]} as Partial<ProposalInput>));
       expect([status, body.error], JSON.stringify(block)).toEqual([400, expect.stringMatching(/doesn't have the file .*Upload it to this page again/)]);
     }
+    // Another library has files of its own, and they are none of this one's.
+    for (const at of ['https://other.example', 'https://garden.example.other.example', 'https://garden.example:8443']) await propose(up, page({blocks: [{type: 'image', props: {src: `${at}/api/assets/${'ab'.repeat(32)}`}}]} as Partial<ProposalInput>));
+    await f.store.updateInstanceConfig({audience: undefined});
     expect((await again()).status).toBe(201);
     const made = await accepted(await propose(up, picture(file)));
     expect(await refs(file)).toEqual([[made, false]]);

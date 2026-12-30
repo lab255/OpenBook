@@ -3758,7 +3758,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   const propose = async (c: Context<AppEnv>, input: ProposalInput, app = false): Promise<ProposalReceipt> => {
     const pageId = c.req.param('id')!;
     await requireAccess(c, store, 'write', pageId);
-    const receipt = await store.proposals.propose(pageId, input, c.get('principal'), app);
+    const receipt = await store.proposals.propose(pageId, input, c.get('principal'), app, c.req.header('host') ?? new URL(c.req.url).host);
     logEdit(c, pageId, 'proposal.create');
     return receipt;
   };

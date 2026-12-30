@@ -679,7 +679,6 @@ function readRowLinks(input: unknown): ReadRowLinks {
 
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
 const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
-/** Each statement sees everything committed before it. */
 /** Throws when whoever asked for a change may no longer make it. It gets the store within the
  *  change's own transaction, when that has waited for all it waits for. */
 export type StillAllowed = (store: PageStore) => Promise<void>;
@@ -689,7 +688,13 @@ export function requireDecision(need: 'read' | 'write', {decision, exists}: {dec
   if (!exists || !decision.canRead) throw new HTTPException(404, {message: 'page not found'});
   if (need === 'write' && !decision.canWrite) throw new HTTPException(403, {message: 'you do not have write access to this page'});
 }
+/** Each statement sees everything committed before it. */
 const SEES_COMMITTED = {isolationLevel: 'read committed'} as const;
+/** A page got another place while its move waited for the page itself. Moves take their turn
+ *  before that, so this one starts again, as after a deadlock. */
+class MovedMeanwhileError extends Error {
+  readonly code = '40P01';
+}
 /** How many databases in databases are followed to find who decides about a row. */
 const MAX_HOST_DEPTH = 32;
 interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
@@ -2849,8 +2854,10 @@ export class PageStore {
       captureMode = 'force';
     }
     if (prior.length === 0) {
-      if (input.copyOf || (input.ownAccess && input.parentId)) await lockAccessTree(tx);
-      if (input.copyOf && author && !(await new PageStore(tx).decideCreateAccess(author)).canWrite) throw new HTTPException(403, {message: NO_CREATE});
+      if (input.copyOf || (input.ownAccess && input.parentId)) {
+        await lockAccessTree(tx);
+        await this.requireStillCreateTx(tx, author);
+      }
       if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     }
     const start = prior.length === 0
@@ -3195,6 +3202,7 @@ export class PageStore {
       // this move also writes or passes, the row locks order the two.
       // The plan kept from the last `select` call is read after the row locks.
       let plan: AgentMovePlanRow[] = [];
+      let turn = false;
       return this.withAgentEditLocks(async (tx) => {
         plan = await tx.query<AgentMovePlanRow>(AGENT_MOVE_PLAN, [id, parentId, orderedIds]);
         const pages = [id, ...plan.filter(row => row.written || row.crosses).map(row => row.id)];
@@ -3221,6 +3229,7 @@ export class PageStore {
           if ((row.written || row.crosses) && !await readable(row.id)) throw unreadable;
         }
         await store.requireAgentEditSet(store.db, policy);
+        if (!turn && await store.getsOtherParentTx(store.db, id, parentId)) throw new MovedMeanwhileError();
         // The human path owns the ledger, existence and cycle rules and the parent
         // write. Positions are then written only where the locked plan says they
         // change (the same no-op skip as the human path).
@@ -3237,7 +3246,8 @@ export class PageStore {
         }
         return store.getPage(id);
       }, parentId === null, async (tx) => {
-        if (await this.lockMoveAccessTx(tx, id, parentId && plainId(parentId))) await this.requireStillWriteTx(tx, id, author);
+        turn = await this.lockMoveAccessTx(tx, id, parentId);
+        await this.requireStillWriteTx(tx, id, author);
       });
     }
     [id, parentId] = [plainId(id), parentId && plainId(parentId)];
@@ -3308,17 +3318,23 @@ export class PageStore {
     return ok ? this.getPage(id) : null;
   }
 
-  /** True when the page would get another parent. Moves that can change who reads a page take turns. */
-  private async lockMoveAccessTx(tx: Db, id: string, parentId: string | null, locked = false): Promise<boolean> {
+  private async getsOtherParentTx(tx: Db, id: string, parentId: string | null): Promise<boolean> {
     const [now] = await tx.query<{parent_id: string | null}>('SELECT parent_id FROM pages WHERE id = $1', [id]);
-    if (!now || now.parent_id === parentId) return false;
-    if (!locked) await lockAccessTree(tx);
+    return !!now && now.parent_id !== (parentId && plainId(parentId));
+  }
+
+  /** Moves that can change who reads a page take turns: those that give it another parent.
+   *  True when this is one, and it is its turn. */
+  private async lockMoveAccessTx(tx: Db, id: string, parentId: string | null): Promise<boolean> {
+    if (!await this.getsOtherParentTx(tx, id, parentId)) return false;
+    await lockAccessTree(tx);
     return true;
   }
 
   /** What the move does to who can read, or null when it can't change that. */
   private async planMoveAccessTx(tx: Db, id: string, parentId: string | null, turn: boolean, author?: Principal, confirm?: string): Promise<MoveAccess | null> {
-    if (!await this.lockMoveAccessTx(tx, id, parentId, turn)) return null; // read again: the page is locked now
+    if (!await this.getsOtherParentTx(tx, id, parentId)) return null; // read again: the page is locked now
+    if (!turn) throw new MovedMeanwhileError();
     await this.requireStillWriteTx(tx, id, author);
     const library = await this.libraryVisibility(tx);
     // Most moves are between places that share nothing with the pages under them.
@@ -4481,9 +4497,12 @@ export class PageStore {
     author?: Principal,
     writtenBy = verifiedSubject(author),
   ): Promise<StoredPage> {
-    if (input.copyOf || input.restrictIfPublic) await lockAccessTree(tx);
-    const copiedTo = input.copyOf && author ? await this.hostPageTx(tx, databaseId) : null;
-    if (copiedTo) await this.requireStillWriteTx(tx, copiedTo, author);
+    // Neither is set for the answers to a form, which come from people who can't write here.
+    if (input.copyOf || input.restrictIfPublic) {
+      await lockAccessTree(tx);
+      const host = author ? await this.hostPageTx(tx, databaseId) : null;
+      if (host) await this.requireStillWriteTx(tx, host, author);
+    }
     await this.assertDatabaseHostLiveTx(tx, databaseId);
     if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     // A fresh row has no prior content, so every block is stamped "now" and
@@ -4870,6 +4889,7 @@ export class PageStore {
       database: (tx, pageId) => new PageStore(tx).getDatabaseByPage(pageId),
       managed: (tx, databaseId) => new PageStore(tx).isManagedDatabase(databaseId),
       plugins: async (tx) => new Set((await new PageStore(tx).listPlugins()).map(({manifest}) => manifest.id)),
+      address: async (tx) => (await new PageStore(tx).getInstanceConfig()).audience,
       place: (tx, up, row) => this.proposedPlace(tx, up, row),
       openable: async (tx, who, ids) => {
         const nodes = await readAccessNodes(tx, ids);
@@ -6590,9 +6610,24 @@ export class PageStore {
    */
   private async requireStillWriteTx(tx: Db, pageId: string, by?: Principal): Promise<void> {
     if (!by) return;
+    const store = await this.asOfNowTx(tx, by);
+    requireDecision('write', await store.decidePageAccess(by, pageId));
+  }
+
+  /** The same for somebody who adds a page to the library. */
+  private async requireStillCreateTx(tx: Db, by?: Principal): Promise<void> {
+    if (!by) return;
+    const store = await this.asOfNowTx(tx, by);
+    if (!(await store.decideCreateAccess(by)).canWrite) throw new HTTPException(403, {message: NO_CREATE});
+  }
+
+  /** Holds still what decides about somebody, and refuses an agent whose token has ended. */
+  private async asOfNowTx(tx: Db, by: Principal): Promise<PageStore> {
+    const store = new PageStore(tx);
     await tx.query('SELECT 1 FROM settings WHERE key = \'instance\' FOR SHARE');
     await tx.query('SELECT 1 FROM members WHERE subject = $1 ORDER BY id FOR SHARE', [by.subject]);
-    requireDecision('write', await new PageStore(tx).decidePageAccess(by, pageId));
+    if (by.verifiedVia === 'pat' && by.assertion?.kid) await store.requireAgentToken(by.assertion.kid);
+    return store;
   }
 
   /** Change how a page is shared, and refuse if that includes or opens a page under it that
@@ -7510,14 +7545,17 @@ export class PageStore {
 
   /** Under {@link withAgentEditLocks}: the token still lives and may still change the page. */
   private async assertAgentMayWrite({tokenId, principal}: {tokenId: string; principal: Principal}, pageId: string): Promise<void> {
+    await this.requireAgentToken(tokenId);
+    requireDecision('write', await this.decidePageAccess(principal, pageId));
+  }
+
+  /** Within a transaction: the token still lives, may change things, and stays so until the end. */
+  private async requireAgentToken(tokenId: string): Promise<void> {
     const live = await this.db.query(
       `SELECT 1 FROM agent_tokens WHERE id = $1 AND scope = 'write' AND revoked_at IS NULL
-         AND (expires_at IS NULL OR expires_at > now()) FOR SHARE`, [tokenId],
+         AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE`, [tokenId],
     );
     if (!live.length || !(await isAgentApiEnabled(this))) throw new HTTPException(401, {message: 'unauthorized'});
-    const {decision, exists} = await this.decidePageAccess(principal, pageId);
-    if (!exists || !decision.canRead) throw new HTTPException(404, {message: 'page not found'});
-    if (!decision.canWrite) throw new HTTPException(403, {message: 'you do not have write access to this page'});
   }
 
   private async assetStorageBytesUsing(db: Db): Promise<number> {

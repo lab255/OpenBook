@@ -6,7 +6,7 @@
  */
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {emptyPageSnapshot, guestPrincipal, type PageVisibility, type Principal, type RowInput} from '@book.dev/sdk';
-import {applyPatches, idsWithin, lockAccessTree, readAccessNodes} from './accessTree';
+import {ACCESS_TREE_LOCK, applyPatches, idsWithin, lockAccessTree, readAccessNodes} from './accessTree';
 import type {Db} from './dbCore';
 import {externalPgUrl, provisionPostgres} from './ledgerFixtureSeed';
 import {PageStore} from './store';
@@ -275,7 +275,7 @@ describe('two people at once', () => {
   });
 
   /** The same two for all that follows. A server has only so many. */
-  let pair: Promise<Db[]> | undefined;
+  let several: Promise<Db[]> | undefined;
   // Whoever held a page while waiting here could be waiting for somebody who waits for that
   // page: PostgreSQL then ends one of the two after a second, and it has to start again.
   const app: Principal = {...owner, name: 'Connector (agent)', verifiedVia: 'pat'};
@@ -308,7 +308,7 @@ describe('two people at once', () => {
   for (const [says, act] of TURNS) it.skipIf(!url)(`waits for its turn before it holds a page: ${says}`, async () => {
     await store.updateInstanceConfig({agentEdits: 'direct'});
     const tree = await shelf();
-    const [busy, late] = await (pair ??= connections(2));
+    const [busy, late] = await (several ??= connections(3));
     const [busyPid, pid] = await Promise.all([busy, late].map(async (db) => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
     let finish!: () => void;
     const finished = new Promise<void>((resolve) => {finish = resolve;});
@@ -333,7 +333,7 @@ describe('two people at once', () => {
 
   /** One of them is held at a statement while the other one starts, and has to wait for it. */
   const overlap = async (first: (one: PageStore) => Promise<unknown>, at: string, second: (one: PageStore) => Promise<unknown>) => {
-    const [early, late] = await (pair ??= connections(2));
+    const [early, late] = await (several ??= connections(3));
     const [earlyPid, latePid] = await Promise.all([early, late].map(async (db) => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
     const barrier = createBarrier(2);
     const faults: unknown[] = [];
@@ -427,4 +427,73 @@ describe('two people at once', () => {
       await f.db.query('DELETE FROM members');
     }
   });
+
+  /** What a connection was sent, and what went wrong on it. */
+  const watched = (db: Db, sent: string[], faults: unknown[], start = 'begin'): Db => ({
+    query: async (sql, params) => {
+      sent.push(params?.[0] === ACCESS_TREE_LOCK ? 'turn' : sql);
+      return db.query<never>(sql, params).catch((error: unknown) => {
+        faults.push(error);
+        throw error;
+      });
+    },
+    begin: (fn, options) => {
+      sent.push(start);
+      return db.begin((tx) => fn(watched(tx, sent, faults, 'savepoint')), options);
+    },
+    close: () => db.close(),
+  });
+
+  it.skipIf(!url)('an agent moves a page while the owner changes the settings, and neither stands in the other\'s way', async () => {
+    const tree = {Shared: await page('Shared'), Pay: await page('Pay', null, 'restricted'), Notes: await page('Notes')};
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    const [early, late, third] = await (several ??= connections(3));
+    const [earlyPid, latePid, thirdPid] = await Promise.all([early, late, third].map(async (db) => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
+    const waitsFor = async (one: number, other: number) => (await f.db.query<{blockers: number[]}>('SELECT pg_blocking_pids($1) AS blockers', [one]))[0].blockers.includes(other);
+    const barrier = createBarrier(2);
+    const [harness, faults]: unknown[][] = [[], []];
+    let paused = false;
+    // Whoever has the turn asks for the settings only after the other two wait.
+    const holding = withQueryBarrier(watched(early, [], faults), {
+      barrier, harnessFaults: harness, rendezvous: 'after-query', rendezvousTimeoutMs: 15_000, matches: (sql) => !paused && sql.includes('pg_advisory_xact_lock') && (paused = true),
+    });
+    const running: Array<Promise<unknown>> = [new PageStore(holding).setPageAcl(tree.Shared, {subject: user('ann').subject, level: 'read'}, owner)];
+    try {
+      await until(async () => barrier.arrived === 1, 'the turn to be taken');
+      running.push(new PageStore(watched(late, [], faults)).movePage(tree.Notes, tree.Pay, [tree.Notes], {...owner, verifiedVia: 'pat'}));
+      await until(() => waitsFor(latePid, earlyPid), 'the agent to wait for its turn');
+      running.push(new PageStore(watched(third, [], faults)).updateInstanceConfig({defaultVisibility: 'members'}));
+      await until(() => waitsFor(thirdPid, latePid), 'the owner to wait for the settings');
+    } finally {
+      while (barrier.arrived < barrier.parties) void barrier.arriveAndWait();
+      await Promise.allSettled(running);
+      await store.updateInstanceConfig({agentEdits: 'suggest'});
+    }
+    expect(await Promise.allSettled(running)).toMatchObject([{status: 'fulfilled'}, {status: 'fulfilled', value: {parentId: tree.Pay}}, {status: 'fulfilled'}]);
+    expect([harness, faults]).toEqual([[], []]);
+  });
+
+  for (const [who, by] of [['a person', owner], ['an agent', {...owner, verifiedVia: 'pat'} as Principal]] as const) {
+    it.skipIf(!url)(`${who} orders pages while one of them gets another place: it takes its turn, before the pages`, async () => {
+      const shared = await page('Shared', null, 'public');
+      const [one, two] = [await page('One'), await page('Two')];
+      await store.setPageVisibility(shared, {visibility: 'public', under: true}, {by: owner});
+      await store.updateInstanceConfig({agentEdits: 'direct'});
+      const sent: string[] = [];
+      const [, late] = await (several ??= connections(3));
+      const both = await overlap(
+        (other) => other.movePage(one, shared, [one], owner), 'UPDATE pages SET parent_id',
+        () => new PageStore(watched(late, sent, [])).movePage(one, null, by === owner ? [two, one] : [one], by),
+      ).finally(() => store.updateInstanceConfig({agentEdits: 'suggest'}));
+      expect(both).toMatchObject([{status: 'fulfilled'}, {status: 'fulfilled', value: {parentId: null}}]);
+      const first = (what: (sql: string) => boolean, from: number) => sent.findIndex((sql, at) => at > from && what(sql));
+      const turn = (sql: string) => sql === 'turn', held = (sql: string) => sql.startsWith('SELECT id FROM pages') && sql.includes('FOR UPDATE');
+      // It began again, and the second time in the order that every move has.
+      const last = (what: (sql: string) => boolean) => sent.length - 1 - [...sent].reverse().findIndex(what);
+      const start = sent.lastIndexOf('begin', last(held));
+      expect(sent.slice(0, start).some(held)).toBe(true);
+      expect(first(turn, start)).toBeGreaterThan(start);
+      expect(first(held, start)).toBeGreaterThan(first(turn, start));
+    });
+  }
 });
