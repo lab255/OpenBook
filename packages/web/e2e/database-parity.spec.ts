@@ -858,3 +858,30 @@ test('insert row above: positions the new row before the source', {tag: ['@datab
   await expect(page.getByRole('table').getByPlaceholder('Untitled').nth(1)).toHaveValue('');
   await expect(page.getByRole('table').getByPlaceholder('Untitled').nth(2)).toHaveValue('Second');
 });
+
+// Naming one row after another without leaving the keyboard.
+test('new rows: Enter starts the next one, and an empty one goes away', {tag: ['@database']}, async ({page}) => {
+  await newDatabase(page);
+  const newRow = page.getByRole('button', {name: 'New row'});
+  await newRow.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-row-title]:focus')).toHaveCount(1);
+  await page.keyboard.type('First');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Second one');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Third');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(newRow).toBeFocused();
+  const names = () => page.locator('[data-row-title]').evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+  await expect.poll(names).toEqual(['First', 'Second one', 'Third']);
+
+  // The button's own row, when nothing is typed.
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-row-title]')).toHaveCount(4);
+  await expect(page.locator('[data-row-title]:focus')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(newRow).toBeFocused();
+  await expect.poll(names).toEqual(['First', 'Second one', 'Third']);
+});

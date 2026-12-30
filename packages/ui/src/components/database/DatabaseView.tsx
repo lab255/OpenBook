@@ -62,6 +62,7 @@ import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
 import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
+import {isComposing} from '@/lib/composing';
 import {useFolds, usePrinting, type Folds} from '@/lib/printing';
 import {TOOLBAR, UNDER_TOOLBAR} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
@@ -136,11 +137,12 @@ interface RowTreeInfo {
 /** The title cell: indent + expand toggle (sub-items), drag handle, icon + name.
  *  Row actions (add-sub / open / menu) live in {@link DataRow}'s hover overlay so
  *  they don't steal width from the name. */
-const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React.ReactNode; tree?: RowTreeInfo}> = ({
+const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React.ReactNode; tree?: RowTreeInfo; entry: RowEntry}> = ({
   row,
   db,
   dragHandle,
   tree,
+  entry,
 }) => {
   const viewOnly = useReadOnlyHere();
   const unsaved = useUnsavedCell(row.id, TITLE_PROPERTY_ID);
@@ -169,10 +171,10 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
       aria-invalid={unsaved ? true : undefined}
       onBlur={(e) => {
         if (e.target.value !== name || (unsaved && !viewOnly)) void db.renameRow(row.id, e.target.value);
+        entry.left(row.id, e.target);
       }}
       onKeyDown={(e) => {
-        // Enter commits the title (rename happens on blur), like a form field.
-        if (e.key === 'Enter') e.currentTarget.blur();
+        if (!viewOnly && !isComposing(e.nativeEvent)) entry.onKeyDown(row.id, e);
       }}
       placeholder={t('common.untitled')}
       className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
@@ -180,6 +182,13 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
     {unsaved && <UnsavedMark />}
   </div>;
 };
+
+/** What Enter and Escape do in a row's name. A row made with "New row" is new until its name
+ *  is left: Enter then starts the next one, and an empty one goes away again. */
+interface RowEntry {
+  onKeyDown: (rowId: string, event: React.KeyboardEvent<HTMLInputElement>) => void;
+  left: (rowId: string, input: HTMLInputElement) => void;
+}
 
 /** `columns` are the displayed properties; `schema` is the full set (formula resolution). */
 interface ViewProps {
@@ -360,7 +369,7 @@ const ColumnContextMenu: React.FC<{
   );
 };
 
-const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; headings?: {names: Map<string, string>; lined: boolean}; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, headings, tree, selection, bulk}) => {
+const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; entry: RowEntry; headings?: {names: Map<string, string>; lined: boolean}; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, entry, headings, tree, selection, bulk}) => {
   // Colour rules resolve against the rollup rows/properties so a rule on a
   // cross-database rollup matches the value the cells display.
   const accent = db.activeView ? rowColor(row, db.activeView, db.rollupProperties, db.rollupRows) : undefined;
@@ -423,7 +432,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 />
               )}
               <div className="min-w-0 flex-1">
-                <TitleCell row={row} db={db} dragHandle={handle} tree={tree} />
+                <TitleCell row={row} db={db} dragHandle={handle} tree={tree} entry={entry} />
               </div>
             </div>
             {/* Row actions float over the cell's tail on hover instead of
@@ -486,8 +495,15 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
   );
 };
 
-/** Focus a (possibly not-yet-rendered) row's title input, retrying briefly. */
-export function focusRowTitle(rowId: string, attempt = 0): void {
+const rowTitle = (rowId: string): HTMLInputElement | null =>
+  document.querySelector<HTMLInputElement>(`[data-row-title="${rowId}"]`);
+
+/** The first cell after a row's name that can take focus. */
+const cellAfterTitle = (rowId: string): HTMLElement | null | undefined =>
+  rowTitle(rowId)?.closest('tr')?.querySelector<HTMLElement>('td ~ td :is(input, button, select, textarea, a[href], [tabindex="0"])');
+
+/** Focus a (possibly not-yet-rendered) row's name, or another field of it, retrying briefly. */
+function focusRow(rowId: string, find: (rowId: string) => HTMLElement | null | undefined = rowTitle, attempt = 0): void {
   // The row may land asynchronously (create → refetch), so this retries — but
   // it must never STEAL focus: if the user has since moved into another field
   // or an open popover (e.g. the dependency picker, which closes on focus
@@ -500,26 +516,113 @@ export function focusRowTitle(rowId: string, attempt = 0): void {
       active.tagName === 'TEXTAREA' ||
       active.closest('[data-radix-popper-content-wrapper]') !== null);
   if (userMovedOn) return;
-  const el = document.querySelector<HTMLInputElement>(`[data-row-title="${rowId}"]`);
+  const el = rowTitle(rowId) && (find(rowId) ?? rowTitle(rowId));
   if (el) {
     el.focus();
+    // Behind the name, where it was when Enter saved it.
+    if (el instanceof HTMLInputElement && el === rowTitle(rowId)) el.setSelectionRange(el.value.length, el.value.length);
     return;
   }
-  if (attempt < 10) setTimeout(() => focusRowTitle(rowId, attempt + 1), 50);
+  if (attempt < 10) setTimeout(() => focusRow(rowId, find, attempt + 1), 50);
 }
 
-const NewRowRow: React.FC<{colSpan: number; onClick: () => void; label?: string}> = ({colSpan, onClick, label}) => (
-  <tr className="print:hidden">
-    <td colSpan={colSpan} className="p-0">
-      <button
-        onClick={onClick}
-        className="flex w-full items-center gap-1 px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-      >
-        <Plus className="h-4 w-4" /> {label ?? t('database.empty.addRow')}
-      </button>
-    </td>
-  </tr>
-);
+const newRowButton = (from: Element): HTMLElement | null | undefined => from.closest('tbody')?.querySelector<HTMLElement>('[data-new-row]');
+
+/**
+ * "New row", and above it the next row while it is only a name on this screen (`drafting`):
+ * typing never waits for the library, and an empty one is never saved. Enter adds it and
+ * starts another. Leaving it adds it too.
+ */
+const NewRows: React.FC<{
+  colSpan: number;
+  label?: string;
+  /** Room for what a row has before its icon, so the draft's name lines up. */
+  inset: React.ReactNode;
+  drafting: boolean;
+  onDraftEnd: () => void;
+  add: (name?: string) => Promise<string | undefined>;
+  /** A row without a name yet, from the button. */
+  onAdded: (rowId: string) => void;
+}> = ({colSpan, label, inset, drafting, onDraftEnd, add, onAdded}) => {
+  const draft = useRef<HTMLInputElement>(null);
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const take = (input: HTMLInputElement): Promise<string | undefined> | undefined => {
+    const name = input.value;
+    input.value = '';
+    if (!name.trim()) return undefined;
+    // One after the other, so the rows keep the order they were typed in.
+    const added = last.current.then(() => add(name)).catch((error: unknown) => {
+      if (input.isConnected && !input.value) input.value = name;
+      throw error;
+    });
+    last.current = added.catch(() => undefined);
+    return added;
+  };
+  return (
+    <>
+      {drafting && (
+        <tr className="group h-[33px] border-b border-border/70 print:hidden">
+          <td className="sticky left-0 z-sticky border-r border-border bg-background px-2 py-0 align-middle">
+            <div className="flex items-center gap-1.5">
+              <span className="w-3.5 shrink-0" />
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                {inset}
+                <PageIcon value={null} className="shrink-0 text-sm leading-none" />
+                <input
+                  ref={draft}
+                  autoFocus
+                  enterKeyHint="next"
+                  placeholder={t('common.untitled')}
+                  aria-label={t('database.empty.addRow')}
+                  className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
+                  onBlur={(e) => {
+                    // Switching to another window leaves the cursor here.
+                    if (document.activeElement === e.target) return;
+                    void take(e.target);
+                    onDraftEnd();
+                  }}
+                  onKeyDown={(e) => {
+                    if (isComposing(e.nativeEvent)) return;
+                    const input = e.currentTarget;
+                    const named = !!input.value.trim();
+                    if (e.key === 'Escape' || (e.key === 'Enter' && !named)) {
+                      e.preventDefault();
+                      newRowButton(input)?.focus();
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void take(input);
+                    } else if (e.key === 'Tab' && !e.shiftKey && named) {
+                      e.preventDefault();
+                      void take(input)?.then((id) => id && focusRow(id, cellAfterTitle));
+                      input.blur();
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </td>
+          <td colSpan={colSpan - 1} className="border-l border-border/70" />
+        </tr>
+      )}
+      <tr className="print:hidden">
+        <td colSpan={colSpan} className="p-0">
+          <button
+            data-new-row=""
+            // Leaving the draft would move this button away before the click lands on it.
+            onMouseDown={(e) => { if (drafting) e.preventDefault(); }}
+            onClick={() => {
+              if (drafting && draft.current) void take(draft.current);
+              else void add().then((id) => id && onAdded(id));
+            }}
+            className="flex w-full items-center gap-1 px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+          >
+            <Plus className="h-4 w-4" /> {label ?? t('database.empty.addRow')}
+          </button>
+        </td>
+      </tr>
+    </>
+  );
+};
 
 /**
  * A per-group calculation row: applies the view's column summary config (the
@@ -563,6 +666,45 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   const propertyMenuRefs = useRef(new Map<string, PropertyMenuHandle | null>());
   const {t} = useTranslation();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // The group whose next row is being named, and the row "New row" has just made.
+  const [draftIn, setDraftIn] = useState<string | null>(null);
+  const newRow = useRef<{id: string; group: string} | null>(null);
+  const entry: RowEntry = {
+    left: (id, input) => {
+      if (newRow.current?.id === id && document.activeElement !== input) newRow.current = null;
+    },
+    onKeyDown: (id, event) => {
+      const input = event.currentTarget;
+      const started = newRow.current?.id === id ? newRow.current : null;
+      const named = !!input.value.trim();
+      if (event.key !== 'Enter' && (event.key !== 'Escape' || !started || named)) return;
+      event.preventDefault();
+      if (!started) {
+        // Leaving the name saves it.
+        input.blur();
+        setTimeout(() => focusRow(id));
+      } else if (named) {
+        setDraftIn(started.group);
+      } else {
+        newRowButton(input)?.focus();
+        void db.deleteRow(id);
+      }
+    },
+  };
+  const newRows = (group: string, add: (name?: string) => Promise<string | undefined>) => ({
+    colSpan,
+    add,
+    drafting: draftIn === group,
+    onDraftEnd: () => setDraftIn((now) => (now === group ? null : now)),
+    onAdded: (id: string) => {
+      newRow.current = {id, group};
+      focusRow(id);
+    },
+    inset: <>
+      {canReorder && <span className="w-3.5 shrink-0" />}
+      {anyExpandable && !groups && <span className="w-5 shrink-0" />}
+    </>,
+  });
   // True once the table is horizontally scrolled (drives the frozen-column shadow).
   const [hScrolled, setHScrolled] = useState(false);
   const tapMenus = useTapMenus();
@@ -860,8 +1002,8 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                     ? {[groupProp.id]: [group.key]}
                     : undefined;
               // In a parent-grouped table, "New" inside a group creates a sub-item.
-              const addInGroup = (): Promise<string | undefined> =>
-                groupByParent && group.key !== '__none__' ? db.addSubItem(group.key) : db.addRow(initial);
+              const addInGroup = (name?: string): Promise<string | undefined> =>
+                groupByParent && group.key !== '__none__' ? db.addSubItem(group.key, name) : db.addRow(initial, name);
               return (
                 <tbody key={group.key} className="border-b border-border">
                   <tr className="bg-muted/20">
@@ -890,16 +1032,10 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   </tr>
                   {!isCollapsed &&
                   group.rows.map((row) => (
-                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
+                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} entry={entry} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
                   ))}
                   {!isCollapsed && !viewOnly && (
-                    <NewRowRow
-                      colSpan={colSpan}
-                      label={t('database.board.add')}
-                      onClick={() =>
-                        void addInGroup().then((id) => id && focusRowTitle(id))
-                      }
-                    />
+                    <NewRows label={t('database.board.add')} {...newRows(group.key, addInGroup)} />
                   )}
                   {!isCollapsed && hasSummaries && (
                     <GroupSummaryRow db={db} tracks={tracks} rows={group.rows} summaryOf={summaryOf} />
@@ -910,13 +1046,13 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
           ) : (
             <tbody>
               {treeRows.map((node) => (
-                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} headings={headings} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
+                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} entry={entry} headings={headings} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
               ))}
               {db.visibleRows.length === 0 && (
                 <TableEmptyRow db={db} view={view} colSpan={colSpan} />
               )}
               {/* A fresh row drops the caret straight into its title. */}
-              {!viewOnly && <NewRowRow colSpan={colSpan} onClick={() => void db.addRow().then((id) => id && focusRowTitle(id))} />}
+              {!viewOnly && <NewRows {...newRows('', (name) => db.addRow(undefined, name))} />}
             </tbody>
           )}
 

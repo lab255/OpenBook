@@ -86,6 +86,7 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
   6. Below 256px, as in a column of a page, the tools scroll in their line.
 - A board's empty columns are open, each with New for people who may add. They fold only if "Collapse empty groups" is on or someone folds them. Lists, tables, galleries and timelines still fold empty groups at first.
 - "No value" is a board's last column, but comes first if it holds the only cards when the board opens. It then keeps its place until the board is opened again, so no column moves under someone's hand.
+- In a row made with "New row", Enter saves the name and starts the next row, which is only a name on the screen until it has one. Enter or Escape on an empty new row ends it and leaves nothing behind. In an older row Enter saves the name and the cursor stays.
 - While the text above a database is one line, the line sits close under the title. It keeps its height, so focus never moves the database.
 
 ### Property groups in the table
