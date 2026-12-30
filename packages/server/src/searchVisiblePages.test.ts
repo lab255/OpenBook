@@ -175,6 +175,27 @@ describe('search', () => {
       await store.setPageVisibility(own.id, 'authenticated');
     }
     await store.deletePage(await page('Gone', 'public', 'Water.'));
+    // A section that is shared with the pages under it, one of them with a table.
+    for (const visibility of ['public', 'inherit', 'restricted'] as const) {
+      const top = await page(`Section ${visibility}`, visibility);
+      const under = async (name: string, parentId: string) => (await store.upsertPage({name, parentId, data: text('Water.')})).id;
+      const chapter = await under('Chapter', top);
+      await under('In it', await under('Part', chapter));
+      const members = await under('For members', chapter);
+      await store.setPageVisibility(members, 'members');
+      await under('Under those', members);
+      const [closed, apart, hidden] = [await under('Closed', chapter), await under('Apart', chapter), await under('Not listed', chapter)];
+      await store.setPageVisibility(closed, 'restricted');
+      await under('In the closed one', closed);
+      const tableId = (await store.createDatabase({name: 'Rows', pageId: await under('Table', chapter), schema: {properties: [], views: []}})).id;
+      await store.createRow(tableId, {name: 'Follows', properties: {}});
+      await store.setPageVisibility(hidden, {listed: false});
+      if (visibility !== 'inherit') await store.setPageVisibility(top, {visibility, under: true});
+      await store.setPageAcl(top, {subject: subjectOf('stranger'), level: 'read', under: true});
+      await store.setPageAcl(top, {email: 'kim@example.com', issuer, level: 'write', under: true});
+      await store.setPageVisibility(apart, {ownAccess: true});
+      await under('In the separate one', apart);
+    }
 
     const people = [
       guestPrincipal(), person('owner'), person('owner', {verifiedVia: 'pat'}), person('admin'), person('admin', {verifiedVia: 'pat'}), person('member'),

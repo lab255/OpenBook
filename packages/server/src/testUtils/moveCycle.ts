@@ -8,16 +8,36 @@ export const reviewedMoveRef = '71670470e73f511c1fe4c27fded149bd6c400110';
 const stableCall = '      if (parentId) await this.lockStableMoveDestinationTx(tx, parentId);\n';
 export const moveRowRead = 'SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL';
 
+/** Who can read a page now depends on its place. These are all the lines the
+ * move method has for that; the move itself must still be the reviewed one. */
+const accessLines: Array<[head: string, reviewed: string]> = [
+  ['    author?: Principal,\n    confirm?: string,\n', '    author?: Principal,\n'],
+  ['    [id, parentId] = [plainId(id), parentId && plainId(parentId)];\n', ''],
+  ['    let access: MoveAccess | null = null;\n', ''],
+  ['      const turn = await this.lockMoveAccessTx(tx, id, parentId);\n', ''],
+  ['      access = await this.planMoveAccessTx(tx, id, parentId, turn, author, confirm);\n', ''],
+  ['      if (access) await this.settleMoveTx(tx, id, access);\n', ''],
+];
+const reviewedNote = / {4}\/\/ NOTE \(Collab T1, access epoch\)[\s\S]*?(?= {4}return ok \?)/;
+const bumpLine = / {4}if \(ok && access\) this\.bumpAccess\(\);.*\n/;
+
 /** The mutation is main's entire move method, checked byte-for-byte; it only
  * removes the new row lock and post-lock chain stabilization. All token gates,
  * ancestry locks and retries remain. */
 export function assertMainMoveBaseline() {
   const main = execFileSync('git', ['show', `${moveMainRef}:packages/server/src/store.ts`], {encoding: 'utf8'});
   const head = readFileSync(new URL('../store.ts', import.meta.url), 'utf8');
-  const method = (s: string) => s.slice(s.indexOf('  async movePage('), s.indexOf('  /** Non-durable relay admission'));
+  const method = (s: string) => s.slice(s.indexOf('  async movePage('), s.indexOf('\n  }\n', s.indexOf('  async movePage(')) + 5).replace(reviewedNote, '');
+  let move = method(head);
+  expect(move).toMatch(bumpLine);
+  move = move.replace(bumpLine, '');
+  for (const [line, before] of accessLines) {
+    expect(move.split(line)).toHaveLength(2);
+    move = move.replace(line, before);
+  }
   const reviewed = execFileSync('git', ['show', `${reviewedMoveRef}:packages/server/src/store.ts`], {encoding: 'utf8'});
-  expect(method(head).replace(stableCall, '')).toBe(method(reviewed));
-  expect(method(head).replace(stableCall, '').replace(`${moveRowRead} FOR UPDATE`, moveRowRead)).toBe(method(main));
+  expect(move.replace(stableCall, '')).toBe(method(reviewed));
+  expect(move.replace(stableCall, '').replace(`${moveRowRead} FOR UPDATE`, moveRowRead)).toBe(method(main));
 }
 /** Omit only the new post-source-lock stabilization reads. The method source
  * above is checked against both actual pinned versions. No other query changes. */

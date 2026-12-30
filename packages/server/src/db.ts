@@ -96,16 +96,11 @@ export class PostgresDb implements Db {
         inTransaction: true,
       })));
     }
-    return this.sql.begin(async (tx) => {
-      const transaction = new PostgresDb('', {
-        sql: tx as unknown as Sql,
-        inTransaction: true,
-      });
-      if (options?.isolationLevel === 'read committed') {
-        await transaction.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-      }
-      return fn(transaction);
-    }) as Promise<T>;
+    // Said with BEGIN itself, so that it costs no further round trip.
+    return this.sql.begin(options?.isolationLevel ? `isolation level ${options.isolationLevel}` : '', (tx) => fn(new PostgresDb('', {
+      sql: tx as unknown as Sql,
+      inTransaction: true,
+    }))) as Promise<T>;
   }
 
   async close(): Promise<void> {

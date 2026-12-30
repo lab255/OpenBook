@@ -94,6 +94,12 @@ async function main(): Promise<void> {
   check('nothing waits for review', (await seed.listSuggestions(first.id)).length === 0);
   check('scripts of the page did not run', !requests.includes('/script-ran'));
 
+  const shelf = await seed.savePage({name: 'Shelf', data: {editorjs: {blocks: []}, values: [], names: []}});
+  await owner.setPageVisibility(shelf.id, {visibility: 'members', under: true});
+  const apart = async (path: string): Promise<boolean | undefined> =>
+    (await owner.getPageVisibility((await save({url: `http://shed.test/${path}`, parentId: shelf.id})).id))?.ownAccess;
+  check('it stays out of what the parent shares with the pages under it', (await apart('apart')) === true);
+
   // ── The same address, only once ─────────────────────────────────────────────
   requests = [];
   const again = await save({url: 'http://www.shed.test/moss/#top'});
@@ -106,6 +112,7 @@ async function main(): Promise<void> {
   // ── Direct: pictures are copied ─────────────────────────────────────────────
   await owner.setInstancePolicy({agentEdits: 'direct'});
   await seed.deletePage(first.id);
+  check('in Direct a page is shared as its parent is', (await apart('along')) === false);
   const direct = await save({url: 'http://shed.test/moss'});
   const pictures = blocksOf((await seed.getPage(direct.id))?.data).filter(({type}) => type === 'image');
   check('a page in the trash does not count as saved', /^Saved/.test(direct.text), direct.text);

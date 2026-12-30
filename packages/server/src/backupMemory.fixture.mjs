@@ -41,7 +41,7 @@ const db = {
       if (index < 0) return [];
       return [{id, mime: 'application/octet-stream', size: ASSET_BYTES, bytes: Buffer.alloc(ASSET_BYTES, index)}];
     }
-    if (text.includes('SELECT id, visibility, agent_edits FROM pages')) {
+    if (text.includes('SELECT id, visibility, visibility_under, own_access, agent_edits FROM pages')) {
       return [{id: pageId, visibility: 'inherit', agent_edits: 'inherit'}];
     }
     if (text.includes('FROM page_acl')) return [];

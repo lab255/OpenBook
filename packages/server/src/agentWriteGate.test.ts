@@ -526,6 +526,19 @@ describe('a file that an agent uploads', () => {
     expect(await refused(() => store.removePageAcl(id, {subject: `${ISS}#writer`}), 'writer')).toBe(404);
     expect(await refused(() => store.deletePage(id))).toBe(409);
     expect(await store.assetStorageBytes()).toBe(before);
+
+    // The same for a share that comes from a page above, two pages up.
+    const top = await page();
+    const {id: middle} = await store.upsertPage({name: 'Middle', data: snapshot(), parentId: top});
+    const {id: under} = await store.upsertPage({name: 'Under', data: snapshot(), parentId: middle});
+    const above = (level: 'read' | 'write') => store.setPageAcl(top, {subject: `${ISS}#writer`, level, under: true});
+    const fromAbove = async (change: () => Promise<unknown>) => { await above('write'); return (await during(under, change, 'writer')).status; };
+    expect(await fromAbove(async () => undefined)).toBe(201);
+    const stored = await store.assetStorageBytes();
+    expect(await fromAbove(() => above('read'))).toBe(403);
+    expect(await fromAbove(() => store.removePageAcl(top, {subject: `${ISS}#writer`}))).toBe(404);
+    expect(await fromAbove(() => store.setPageVisibility(middle, {ownAccess: true}))).toBe(404);
+    expect(await store.assetStorageBytes()).toBe(stored);
   });
 
   it('waits when its tool asks for that, for an agent without a token', async () => {

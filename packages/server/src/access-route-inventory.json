@@ -605,6 +605,13 @@
     ]
   },
   {
+    "method": "GET",
+    "path": "/api/pages/:id/move-access",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
     "method": "DELETE",
     "path": "/api/pages/:id",
     "gate": "page-write",
@@ -756,6 +763,13 @@
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/sharing",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
   },
   {
     "method": "GET",

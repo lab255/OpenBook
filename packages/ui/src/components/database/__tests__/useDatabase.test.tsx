@@ -19,6 +19,7 @@ const {client} = vi.hoisted(() => ({
     listRows: vi.fn(),
     subscribeRows: vi.fn(),
     createRow: vi.fn(),
+    getPage: vi.fn(),
     updateDatabase: vi.fn(),
   },
 }));
@@ -78,6 +79,14 @@ async function loadDatabase(): Promise<ReturnType<typeof renderHook<ReturnType<t
   await waitFor(() => expect(hook.result.current.database?.id).toBe(database.id));
   return hook;
 }
+
+it('says which row a copy is of, so that the copy is as closed', async () => {
+  client.getPage.mockResolvedValue({id: 'row-1', name: 'Plan', properties: {}, data: {}, parentId: null});
+  client.createRow.mockResolvedValue({id: 'row-2'});
+  const {result} = await loadDatabase();
+  await act(() => result.current.duplicateRow('row-1'));
+  expect(client.createRow).toHaveBeenCalledWith(database.id, expect.objectContaining({name: 'Plan (copy)', copyOf: 'row-1'}));
+});
 
 function savedSchema(): StoredDatabase['schema'] {
   expect(client.updateDatabase).toHaveBeenCalledTimes(1);

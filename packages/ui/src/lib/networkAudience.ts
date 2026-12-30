@@ -7,7 +7,7 @@ export interface NetworkAudience {
   every: boolean;
   except: number;
   pages: number;
-  /** Rows of the databases on those pages. */
+  /** Rows of the databases that open with those pages. */
   rows: number;
 }
 
@@ -19,7 +19,7 @@ export function networkAudience({ownerSubject, guestAccess, defaultVisibility, c
   return {
     every: defaultVisibility === 'public',
     except: closedPages,
-    pages: open.length,
+    pages: open.reduce((sum, {pages = 0}) => sum + 1 + pages, 0),
     rows: open.reduce((sum, {rows}) => sum + rows, 0),
   };
 }
