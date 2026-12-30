@@ -40,7 +40,8 @@ const h = vi.hoisted(() => ({
   clientStart: vi.fn(),
   clientStop: vi.fn(),
   /** The account default; the load effect reads this once online. */
-  readVisibility: vi.fn(async () => 'restricted' as const),
+  readVisibility: vi.fn(async (): Promise<string> => 'restricted'),
+  setVisibility: vi.fn<(to: string) => Promise<unknown>>(async () => undefined),
   clientCallbacks: {} as {localFetchImpl?: (input: string, init?: RequestInit) => Promise<Response>; onStatus?: (s: string) => void; onDialError?: (error: unknown) => void; onHost?: (host: string) => void},
   showToastSpy: vi.fn(),
   setHud: vi.fn(),
@@ -111,8 +112,8 @@ vi.mock('@book.dev/sdk', () => ({
     async getSiteVisibility() {
       return h.readVisibility();
     }
-    async setSiteVisibility(v: 'public' | 'restricted') {
-      return v;
+    setSiteVisibility(v: string) {
+      return h.setVisibility(v);
     }
     stop() {
       h.clientStop();
@@ -399,9 +400,45 @@ describe('ForwardingProvider — who the address lets in', () => {
     const {result} = await online();
     await waitFor(() => expect(result.current.siteVisibilityUnread).toBe(true));
     expect(result.current.siteVisibility).toBeNull();
-    await act(async () => { await result.current.setSiteVisibility('public'); });
+    h.readVisibility.mockResolvedValue('public');
+    await act(async () => { expect(await result.current.setSiteVisibility('public')).toBe('public'); });
     expect(result.current.siteVisibilityUnread).toBe(false);
     expect(result.current.siteVisibility).toBe('public');
+  });
+
+  it('believes what the account says after a change, not that it was asked for one', async () => {
+    h.readVisibility.mockResolvedValue('published');
+    const {result} = await online();
+    await waitFor(() => expect(result.current.siteVisibility).toBe('published'));
+    // The request says it worked, and it didn't.
+    await act(async () => { expect(await result.current.setSiteVisibility('restricted')).toBe('published'); });
+    expect(result.current.siteVisibility).toBe('published');
+    // The answer got lost, and it did work.
+    h.setVisibility.mockRejectedValueOnce(new Error('away'));
+    h.readVisibility.mockResolvedValue('restricted');
+    await act(async () => { expect(await result.current.setSiteVisibility('restricted')).toBe('restricted'); });
+    expect(result.current.siteVisibility).toBe('restricted');
+    // Nobody can tell.
+    h.readVisibility.mockRejectedValue(new Error('away'));
+    await act(async () => { expect(await result.current.setSiteVisibility('published')).toBeUndefined(); });
+    expect(result.current.siteVisibilityUnread).toBe(true);
+    expect(result.current.siteVisibilityBusy).toBe(false);
+  });
+
+  it('counts only the last of several reads', async () => {
+    h.readVisibility.mockResolvedValue('published');
+    const {result} = await online();
+    await waitFor(() => expect(result.current.siteVisibility).toBe('published'));
+    let late: (to: string) => void = () => {};
+    h.readVisibility.mockReturnValueOnce(new Promise<string>((done) => {late = done;}) as never).mockResolvedValueOnce('restricted');
+    await act(async () => {
+      const first = result.current.readSiteVisibility!();
+      expect(await result.current.readSiteVisibility!()).toBe('restricted');
+      late('published');
+      expect(await first).toBeUndefined();
+    });
+    expect(result.current.siteVisibility).toBe('restricted');
+    expect(result.current.siteVisibilityUnread).toBe(false);
   });
 });
 
@@ -523,8 +560,8 @@ describe('ForwardingProvider — stalled dial diagnostics (TUN-3)', () => {
     expect(h.showToastSpy).toHaveBeenCalledTimes(1);
     const toast = h.showToastSpy.mock.calls[0][0];
     expect(toast).toMatchObject({
-      message: 'Publishing can\'t reconnect — your library isn\'t reachable online right now.',
-      actionLabel: 'Open sharing settings',
+      message: 'The web address can’t reconnect. Nobody can open your library there right now.',
+      actionLabel: 'Open Access',
       durationMs: 15_000,
     });
     expect(toast.message).not.toContain('403');
@@ -534,7 +571,7 @@ describe('ForwardingProvider — stalled dial diagnostics (TUN-3)', () => {
     const openSettings = h.setHud.mock.calls[0][0];
     const draft = {settings: {open: false, tab: 'general', section: 'stale'}};
     openSettings(draft);
-    expect(draft.settings).toEqual({open: true, tab: 'sharing', section: null});
+    expect(draft.settings).toEqual({open: true, tab: 'access', section: null});
 
     act(() => {
       h.clientCallbacks.onDialError?.(forbidden);

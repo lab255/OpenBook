@@ -85,7 +85,6 @@ describe('t', () => {
         locale.share?.listing?.hint,
         locale.share?.listing?.inheritHint,
         locale.share?.listing?.restrictedHint,
-        locale.share?.linkHints?.hidden,
       ].every((message) => typeof message === 'string' && message.length > 0)).toBe(true);
     }
   });

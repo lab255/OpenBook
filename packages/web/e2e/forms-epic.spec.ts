@@ -280,7 +280,7 @@ async function publishWithShareDialog(page: Page, instance: ClaimedInstance, pag
   await openInfoTip(
     page,
     formRow.getByRole('button', {name: 'More info'}),
-    /Signed-out visitors.*public page can submit/,
+    /Anyone who can open this shared page can send the form, without signing in/,
   );
   await page.mouse.move(0, 0, {steps: 5});
   await expect(page.getByRole('tooltip')).toHaveCount(0);

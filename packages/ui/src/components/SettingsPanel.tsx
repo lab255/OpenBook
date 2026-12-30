@@ -8,7 +8,7 @@ import {
   MixerHorizontalIcon,
   AvatarIcon,
 } from '@radix-ui/react-icons';
-import {ArchiveBoxIcon, ArrowDownCircleIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
+import {ArchiveBoxIcon, ArrowDownCircleIcon, CpuChipIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
 import {FluidHover} from '@/components/ui/fluid-hover';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
@@ -25,7 +25,6 @@ import CustomisationSettings from '@/components/settings/CustomisationSettings';
 import UpdatesSettings from '@/components/settings/UpdatesSettings';
 import LibrarySettings from '@/components/settings/LibrarySettings';
 import AccessSettings from '@/components/settings/AccessSettings';
-import SharingPublishingSettings from '@/components/settings/SharingPublishingSettings';
 import AdminSettings from '@/components/settings/AdminSettings';
 import AccountSettings from '@/components/settings/AccountSettings';
 import AgentTokensSettings from '@/components/settings/AgentTokensSettings';
@@ -37,8 +36,8 @@ import {PERSON_AVATAR} from '@/components/ui/menu-app-classes';
 import {useLibraryRights, useSettingsTabWorks} from '@/lib/rights';
 import {useHud, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
-import {DEFAULT_SETTINGS_TAB, SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, SETTINGS_TABS, type SettingsMode, type SettingsTab} from '@/lib/hud';
-import {filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
+import {DEFAULT_SETTINGS_TAB, SETTINGS_SECTIONS, SETTINGS_TABS, type SettingsMode, type SettingsTab} from '@/lib/hud';
+import {ACCESS_SECTIONS, filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
 
 const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{className?: string}>}> = {
   general: {labelKey: 'settings.tab.general', icon: WrenchIcon},
@@ -49,7 +48,6 @@ const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{classN
   updates: {labelKey: 'settings.tab.updates', icon: ArrowDownCircleIcon},
   signin: {labelKey: 'settings.tab.signin', icon: AvatarIcon},
   access: {labelKey: 'settings.tab.access', icon: UsersIcon},
-  sharing: {labelKey: 'settings.tab.sharing', icon: GlobeAltIcon},
   extensions: {labelKey: 'settings.tab.extensions', icon: PuzzlePieceIcon},
   ai: {labelKey: 'settings.tab.ai', icon: CpuChipIcon},
   admin: {labelKey: 'settings.tab.admin', icon: ArchiveBoxIcon},
@@ -74,7 +72,6 @@ const PANELS: Record<SettingsTab, ComponentType> = {
   updates: UpdatesSettings,
   signin: AccountSettings,
   access: AccessSettings,
-  sharing: SharingPublishingSettings,
   extensions: ExtensionsSettings,
   admin: AdminSettings,
   agents: AgentTokensSettings,
@@ -121,11 +118,11 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
   // Generic in-tab landing (SET2-3): a search result (or any deep-link) sets the
   // transient `hud.settings.section` anchor; once the target tab's panel has
   // mounted, scroll that section into view and move focus to it, then clear the
-  // one-shot — the same machinery the People roster uses (MembersSettings), which
-  // still owns its own anchor, so we skip it here to avoid double-handling.
+  // one-shot. Access has to read who can open the library first, so it lands on its
+  // own sections itself.
   const section = hud.settings.section;
   useEffect(() => {
-    if (!section || section === SETTINGS_SECTION_PEOPLE) return;
+    if (!section || ACCESS_SECTIONS.includes(section)) return;
     let raf = 0;
     let tries = 0;
     const land = () => {

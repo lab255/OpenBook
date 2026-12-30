@@ -128,27 +128,57 @@ export type VisitorOutcome =
   /** The library has the choice, but its web address didn't say that it follows. Read it again. */
   | 'addressClosed';
 
+export interface VisitorChange {
+  /** Both as they are at this moment, not as they were shown. */
+  read(): Promise<VisitorSetting>;
+  save(policy: VisitorPolicy): Promise<Pick<InstanceConfig, 'guestAccess' | 'defaultVisibility'>>;
+}
+
+const policyOf = (library: VisitorLibrary): VisitorPolicy => ({guestAccess: library.guestAccess, defaultVisibility: usualOf(library)});
+
+/** Saves what a choice that was made while `seen` was shown comes to now. `make` says null if it can't be made. */
+async function change(seen: VisitorSetting, {read, save}: VisitorChange, make: (now: VisitorSetting) => VisitorPlan | null): Promise<{is: VisitorOutcome; plan?: VisitorPlan}> {
+  const now = await read();
+  if (!same(now, seen)) return {is: 'changed'};
+  const plan = make(now);
+  if (!plan) return {is: 'notOffered'};
+  if (plan.policy) {
+    const saved = await save(plan.policy);
+    if (saved.guestAccess !== plan.policy.guestAccess || saved.defaultVisibility !== plan.policy.defaultVisibility) return {is: 'changed'};
+  }
+  return {is: 'done', plan};
+}
+
 /**
  * Makes a choice that somebody agreed to while `seen` was shown. The library comes first and
  * its address after it, so that in between nobody has more than before and after.
  * What `read` and `save` throw is passed on; the address is then as it was. An address that
  * can't be reached is `addressClosed`, because the library has changed by then.
  */
-export async function chooseVisitorAccess(choice: VisitorChoice, seen: VisitorSetting, by: {
-  /** Both as they are at this moment, not as they were shown. */
-  read(): Promise<VisitorSetting>;
-  save(policy: VisitorPolicy): Promise<Pick<InstanceConfig, 'guestAccess' | 'defaultVisibility'>>;
+export async function chooseVisitorAccess(choice: VisitorChoice, seen: VisitorSetting, by: VisitorChange & {
   /** Lets people through who aren't signed in, and says whether the address does so now. */
   openAddress(): Promise<boolean>;
 }): Promise<VisitorOutcome> {
-  const now = await by.read();
-  if (!same(now, seen)) return 'changed';
-  const plan = visitorPlan(choice, now);
-  if (!plan) return 'notOffered';
-  if (plan.policy) {
-    const saved = await by.save(plan.policy);
-    if (saved.guestAccess !== plan.policy.guestAccess || saved.defaultVisibility !== plan.policy.defaultVisibility) return 'changed';
-  }
-  if (!plan.opensAddress) return 'done';
+  const {is, plan} = await change(seen, by, (now) => visitorPlan(choice, now));
+  if (!plan?.opensAddress) return is;
   return await by.openAddress().catch(() => false) ? 'done' : 'addressClosed';
 }
+
+/** Ends that visitors may comment, or change pages where nobody owns the library. What they can
+ *  open stays as it is, and so does a closed address. */
+export const endVisitorWrites = async (seen: VisitorSetting, by: VisitorChange): Promise<VisitorOutcome> =>
+  (await change(seen, by, ({library}) => ({policy: library.guestAccess === 'write' ? {...policyOf(library), guestAccess: 'read'} : null, opensAddress: false}))).is;
+
+/** Lets people through at a closed web address who aren't signed in. The library stays as it is. */
+export async function openVisitorAddress(seen: VisitorSetting, by: Pick<VisitorChange, 'read'> & {openAddress(): Promise<boolean>}): Promise<VisitorOutcome> {
+  const now = await by.read();
+  if (!same(now, seen)) return 'changed';
+  if (!isAddressClosed(now.address)) return 'notOffered';
+  return await by.openAddress().catch(() => false) ? 'done' : 'addressClosed';
+}
+
+/** Who opens pages without a setting of their own, apart from visitors. While those open every
+ *  page, there is nothing to choose. */
+export const chooseUsualAccess = async (usual: 'members' | 'restricted', seen: VisitorSetting, by: VisitorChange): Promise<VisitorOutcome> =>
+  (await change(seen, by, ({library}) => (!owned(library) || visitorsInLibrary(library).access === 'every' ? null
+    : {policy: usualOf(library) === usual ? null : {...policyOf(library), defaultVisibility: usual}, opensAddress: false}))).is;

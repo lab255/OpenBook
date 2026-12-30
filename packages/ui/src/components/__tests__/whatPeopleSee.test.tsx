@@ -219,8 +219,8 @@ describe('each kind of person is offered what they can do', () => {
     });
     expect(tabs).toMatchInlineSnapshot(`
       {
-        "admin": "General · Appearance · Shortcuts · Profile · Account · Access · Sharing & publishing · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
-        "owner": "General · Appearance · Shortcuts · Profile · Account · Access · Sharing & publishing · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
+        "admin": "General · Appearance · Shortcuts · Profile · Account · Access · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
+        "owner": "General · Appearance · Shortcuts · Profile · Account · Access · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
         "reader": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
         "reader who edits this page": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
         "stranger": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",

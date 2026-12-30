@@ -107,7 +107,7 @@ Download the [latest release](https://github.com/lab255/OpenBook/releases/latest
 
 ## Sharing and sync
 
-OpenBook works offline with no account, and edits are written to its local database first. For sync or collaboration, self-host the server or publish a library to **book.cloud**; book.cloud requires a free account.
+OpenBook works offline with no account, and edits are written to its local database first. For sync or collaboration, self-host the server or put a library on **book.cloud**; book.cloud requires a free account.
 
 ## For developers
 

@@ -37,6 +37,8 @@ export interface PersonRow {
   library: 'comment' | 'manage' | null;
   /** Pages shared with them by name, on top of {@link library}. */
   pages: PageEntry[];
+  /** Their entries among the members, whatever became of those. */
+  members: Member[];
 }
 
 export interface AudienceRow {
@@ -128,6 +130,7 @@ function personRows(summary: AccessSummary): PersonRow[] {
         // An invitation counts as soon as they sign in, so a higher one is already theirs to take.
         library: highest([...active, ...invited]),
         pages,
+        members,
       };
     });
   return [...rows.filter(hasAccess), ...rows.filter((r) => !hasAccess(r))];

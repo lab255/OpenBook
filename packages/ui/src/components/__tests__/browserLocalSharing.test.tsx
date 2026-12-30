@@ -3,18 +3,13 @@ import {render, screen, cleanup, fireEvent} from '@testing-library/react';
 import type {DataClient} from '@book.dev/sdk';
 import {guestPrincipal} from '@book.dev/sdk';
 import ShareDialog from '../ShareDialog';
-import {PeopleSection} from '../settings/MembersSettings';
-import SharingPublishingSettings from '../settings/SharingPublishingSettings';
+import AccessSettings from '../settings/AccessSettings';
 import {DataProvider} from '@/data/DataProvider';
 import {ConfirmProvider, I18nProvider, PlatformCapabilitiesProvider, type PlatformCapabilities} from '@/providers';
 
-// `ForwardingSection` calls `useAccount()` unconditionally (before its
-// `!supported` early-return), and the real AccountProvider drags in the whole
-// preferences/workspace stack — stub just that hook, keep everything else real.
-vi.mock('@/providers', async (importOriginal) => {
-  const mod = await importOriginal<typeof import('@/providers')>();
-  return {...mod, useAccount: () => ({connected: false, remintIdentity: async () => {}, identityHere: {remint: async () => null}})};
-});
+vi.mock('@/providers', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/providers')>(), useNavigation: () => ({selectPage: () => undefined}),
+}));
 
 // P0-4 (sharing audit 2026-07-03): the standalone web app's workspace is an
 // in-browser PGlite store — nothing outside the browser can reach it, yet the
@@ -43,12 +38,12 @@ const client: Partial<DataClient> = {
   getAccessSummary: async () => { throw new Error('not here'); },
 };
 
-const wrap = (ui: React.ReactElement, platform: PlatformCapabilities = {}) =>
+const wrap = (ui: React.ReactElement, platform: PlatformCapabilities = {}, data = client) =>
   render(
     <I18nProvider>
       <PlatformCapabilitiesProvider value={platform}>
         <ConfirmProvider>
-          <DataProvider client={client as DataClient}>{ui}</DataProvider>
+          <DataProvider client={data as DataClient}>{ui}</DataProvider>
         </ConfirmProvider>
       </PlatformCapabilitiesProvider>
     </I18nProvider>,
@@ -81,39 +76,33 @@ describe('ShareDialog on a browser-local workspace', () => {
   });
 });
 
-describe('Sharing & publishing settings on a browser-local workspace', () => {
-  it('replaces the publish promise with a desktop-app pointer', async () => {
-    wrap(<SharingPublishingSettings />, {browserLocalLibrary: true});
+describe('Settings → Access for a library in the browser', () => {
+  const access: Partial<DataClient> = {
+    ...client,
+    getAccessSummary: async () => ({
+      ownerSubject: null, guestAccess: 'write', defaultVisibility: 'members', trustedIssuers: [], emailAuthority: null, membersFollowLibrary: false,
+      members: [], pageGrants: [], openPages: [], closedPages: 0, forms: [], agents: {enabled: false, remote: false, edits: 'suggest', directPages: [], tokens: []},
+    }),
+  };
 
-    expect(await screen.findByText('Publish to the web')).toBeTruthy();
-    expect(screen.getByText(/isn’t hosted anywhere/)).toBeTruthy();
-    // The intro no longer promises "publish it to the web".
-    expect(screen.queryByText(/publish it to the web/)).toBeNull();
-    // The guest gate (real: it persists with the data) still renders.
-    expect(await screen.findByText('Guests & access')).toBeTruthy();
+  it('says that nobody else can open it, and offers nothing that would open it', async () => {
+    wrap(<AccessSettings />, {browserLocalLibrary: true}, access);
+    expect(await screen.findByText('Only in this browser')).toBeTruthy();
+    expect(screen.queryByText('People who aren’t signed in can open')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 
-  it('keeps the standard intro (and no pointer) without the flag', async () => {
-    wrap(<SharingPublishingSettings />);
-
-    expect(await screen.findByText(/publish it to the web/)).toBeTruthy();
-    expect(screen.queryByText('Publish to the web')).toBeNull();
-  });
-});
-
-describe('People section (roster) on a browser-local workspace', () => {
-  it('discloses that invited people cannot reach the workspace yet', async () => {
-    wrap(<PeopleSection />, {browserLocalLibrary: true});
-
-    expect(await screen.findByText(/people you add here can’t open it yet/)).toBeTruthy();
-    // Still functional: the invite form renders for a manager.
-    expect(await screen.findByLabelText('Invite a member')).toBeTruthy();
+  it('says that people added to it can’t open it yet', async () => {
+    wrap(<AccessSettings />, {browserLocalLibrary: true}, access);
+    fireEvent.click(await screen.findByRole('button', {name: 'Add a member'}));
+    expect(screen.getByText(/people you add here can’t open it yet/)).toBeTruthy();
+    expect(screen.getByRole('textbox', {name: 'Add a member'})).toBeTruthy();
   });
 
-  it('shows no disclosure without the flag', async () => {
-    wrap(<PeopleSection />);
-
-    expect(await screen.findByLabelText('Invite a member')).toBeTruthy();
+  it('doesn’t say so for a library that others reach', async () => {
+    wrap(<AccessSettings />, {}, access);
+    fireEvent.click(await screen.findByRole('button', {name: 'Add a member'}));
     expect(screen.queryByText(/people you add here can’t open it yet/)).toBeNull();
+    expect(screen.getByText('People who aren’t signed in can open', {selector: '[aria-hidden]'})).toBeTruthy();
   });
 });

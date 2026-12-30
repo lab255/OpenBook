@@ -618,8 +618,8 @@ describe('the rest of the dialog', () => {
     });
 
     it.each([
-      [{settings: {visibility: 'restricted' as const}}, /signed-out visitors cannot reach it until this page is public/i, 0],
-      [{settings: {visibility: 'public' as const}, info: {guestAccess: 'off' as const}}, /signed-out visitors cannot reach the form/, 1],
+      [{settings: {visibility: 'restricted' as const}}, /people who aren’t signed in can’t reach it until this page is shared by link/, 0],
+      [{settings: {visibility: 'public' as const}, info: {guestAccess: 'off' as const}}, /it is closed to people who aren’t signed in/, 1],
     ])('says why people who aren’t signed in don’t get to it: %o', async (world, text, blocked) => {
       await dialog({...world, page: form()});
       expect(within(line() as HTMLElement).queryAllByText('Blocked')).toHaveLength(blocked);

@@ -6,8 +6,9 @@ import {useAddressOpens} from '@/lib/addressOpens';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {useForwarding, useOptionalAccount, useTranslation} from '@/providers';
 
-/** The one step before a page of this computer's library can be shared. */
-export function AddressStep({onNotNow}: {onNotNow: () => void}) {
+/** The one step before a page of this computer's library can be shared, or it can be opened
+ *  from elsewhere (`settings`). */
+export function AddressStep({onNotNow, settings = false}: {onNotNow: () => void; settings?: boolean}) {
   const {t} = useTranslation();
   const {busy, claimRefusal, signInPending, waitsFor, needsTurn, error} = useForwarding();
   const share = useShareLibrary();
@@ -24,8 +25,8 @@ export function AddressStep({onNotNow}: {onNotNow: () => void}) {
   };
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <p className="rounded-md bg-muted px-3 py-2.5 text-sm">{t(isMacPlatform ? 'sharePage.needsAddress.mac' : 'sharePage.needsAddress.computer')}</p>
-      {waits ? <AddressWaits /> : (
+      {!settings && <p className="rounded-md bg-muted px-3 py-2.5 text-sm">{t(isMacPlatform ? 'sharePage.needsAddress.mac' : 'sharePage.needsAddress.computer')}</p>}
+      {waits ? <AddressWaits canSwitch={settings} /> : (
         <>
           {opens.is === 'ok' && !opens.owned && <p className="text-sm text-muted-foreground">{t('sharePage.links')}</p>}
           {opens.is === 'ok' && opens.lines.map((line) => <p key={line} className="text-sm">{line}</p>)}

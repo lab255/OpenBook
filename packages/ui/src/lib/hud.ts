@@ -1,7 +1,7 @@
 /** The settings sidebar: four sections, each with its sub-screens, in order
  *  (SET2-6). Preferences = how the app behaves and looks; Account = who you are
  *  (identity first); Library = this library's policy + capabilities (Access
- *  leads: it shows who can open the library, and links to where that is set);
+ *  leads: who can open the library, and all that decides about it);
  *  Advanced = mixed-scope plumbing/admin/support that's rarely touched (the scope
  *  chips carry the truth for these). Exports carry this list too, but no settings,
  *  so new tabs stay out of theirs. */
@@ -16,8 +16,8 @@ export const SETTINGS_SECTIONS = [
   {
     id: 'library',
     tabs: __OB_SAFE_EXPORT_VIEWER__
-      ? ['sharing', 'ai', 'extensions', 'admin'] as const
-      : ['access', 'sharing', 'ai', 'extensions', 'admin'] as const,
+      ? ['sharing', 'ai', 'extensions', 'admin'] as never
+      : ['access', 'ai', 'extensions', 'admin'] as const,
   },
   {id: 'advanced', tabs: ['libraries', 'agents', 'diagnostics']},
 ] as const;
@@ -43,8 +43,7 @@ export const isSettingsTab = (value: unknown): value is SettingsTab =>
 
 /** Sub-screens that were renamed/merged when the flat tabs became grouped
  *  sections, plus the retired "coming soon" stubs (signup/support/integrations)
- *  mapped to their nearest real screen. `members` folded into the Sharing tab
- *  (SHR-5) — its roster is now the People section there. `connection` folded into
+ *  mapped to their nearest real screen. `members` and `sharing` are parts of Access. `connection` folded into
  *  the Libraries screen (SET2-1) — the per-library rows are the one place to set
  *  a server + token; `server`/`connection` both resolve there now. */
 const LEGACY_TAB_MAP: Record<string, SettingsTab> = {
@@ -54,19 +53,19 @@ const LEGACY_TAB_MAP: Record<string, SettingsTab> = {
   signup: 'signin',
   support: 'profile',
   integrations: 'extensions',
-  members: 'sharing',
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {members: 'sharing' as never} : {members: 'access', sharing: 'access'}),
 };
 
 /**
  * In-tab scroll anchors carried transiently in `hud.settings.section`, so a
  * deep-link can land on a specific group *within* a merged tab. Doubles as the
  * DOM id of that group's container. Currently just the People roster, reached
- * from ShareDialog's "manage members" link and the legacy `?settings=members`.
+ * from the legacy `?settings=members`.
  */
 export const SETTINGS_SECTION_PEOPLE = 'settings-people';
 
 /** Legacy tab params that should also scroll to a group inside the merged tab
- *  they resolve to (e.g. `members` → the Sharing tab's People section). */
+ *  they resolve to (e.g. `members` → the People in Access). */
 export const SETTINGS_ALIAS_SECTIONS: Record<string, string> = {
   members: SETTINGS_SECTION_PEOPLE,
 };

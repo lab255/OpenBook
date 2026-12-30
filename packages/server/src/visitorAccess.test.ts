@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
-  authorize, chooseVisitorAccess, isAddressClosed, opensWhenOwned, visitorAccess, visitorChoices, visitorPlan,
+  authorize, chooseUsualAccess, chooseVisitorAccess, endVisitorWrites, isAddressClosed, openVisitorAddress, opensWhenOwned, visitorAccess, visitorChoices, visitorPlan,
   type AclLevel, type AddressGate, type EffectiveVisibility, type InstanceInfo, type PageVisibility, type Principal,
   type SiteVisibility, type VisitorAccess, type VisitorChoice, type VisitorLibrary, type VisitorPolicy, type VisitorSetting,
 } from '@book.dev/sdk';
@@ -286,5 +286,56 @@ describe('the server', () => {
     await put({defaultVisibility: 'restricted'});
     await put({defaultVisibility: 'public'});
     expect(await info('guest')).not.toHaveProperty('usualBefore');
+  });
+});
+
+describe('the smaller changes beside it', () => {
+  const ALL: VisitorSetting[] = GUESTS.flatMap((guestAccess) => USUAL.flatMap((defaultVisibility) => [true, false].flatMap((claimed) => GATES.map((address) => (
+    {library: {guestAccess, defaultVisibility, claimed, ownerSubject: claimed ? 'o' : null, usualBefore: null}, address})))));
+  /** Makes a change to one setting, and says what then holds. */
+  const after = async (now: VisitorSetting, make: (by: {read: () => Promise<VisitorSetting>; save: (policy: VisitorPolicy) => Promise<VisitorPolicy>}) => Promise<string>) => {
+    let library = now.library;
+    const is = await make({read: async () => now, save: async (policy) => {library = {...library, ...policy}; return policy;}});
+    return {is, then: {library, address: now.address}};
+  };
+
+  it('ends that visitors write, and gives nobody more, whatever holds', async () => {
+    for (const now of ALL) {
+      const {is, then} = await after(now, (by) => endVisitorWrites(now, by));
+      expect(is).toBe('done');
+      expect(then.library).toEqual({...now.library, guestAccess: now.library.guestAccess === 'write' ? 'read' : now.library.guestAccess});
+      expect(wider(then, now)).toEqual([]);
+    }
+  });
+
+  it('changes the usual access only where visitors don’t open every page, and lets in nobody but members', async () => {
+    for (const now of ALL) for (const usual of ['members', 'restricted'] as const) {
+      const {is, then} = await after(now, (by) => chooseUsualAccess(usual, now, by));
+      const every = !now.library.claimed || (now.library.defaultVisibility === 'public' && now.library.guestAccess !== 'off');
+      expect(is).toBe(every ? 'notOffered' : 'done');
+      expect(then.library).toEqual(every ? now.library : {...now.library, defaultVisibility: usual});
+      const gained = wider(then, now).filter((one) => !(usual === 'members' && now.library.defaultVisibility === 'restricted' && one.startsWith('viewer, inherit')));
+      expect(gained).toEqual([]);
+    }
+  });
+
+  it('opens an address only while it is closed, and never the library', async () => {
+    for (const now of ALL) {
+      let opened = 0;
+      const is = await openVisitorAddress(now, {read: async () => now, openAddress: async () => {opened++; return true;}});
+      expect([is, opened]).toEqual(isAddressClosed(now.address) ? ['done', 1] : ['notOffered', 0]);
+    }
+  });
+
+  it('does nothing once something else holds than what was shown', async () => {
+    const seen: VisitorSetting = {library: {guestAccess: 'write', defaultVisibility: 'members', claimed: true, ownerSubject: 'o', usualBefore: null}, address: 'restricted'};
+    const now: VisitorSetting = {...seen, library: {...seen.library, defaultVisibility: 'public'}};
+    const never = () => {throw new Error('must not happen');};
+    const by = {read: async () => now, save: never, openAddress: never};
+    expect(await endVisitorWrites(seen, by)).toBe('changed');
+    expect(await chooseUsualAccess('restricted', seen, by)).toBe('changed');
+    expect(await openVisitorAddress(seen, by)).toBe('changed');
+    expect(await openVisitorAddress(seen, {read: async () => seen, openAddress: async () => false})).toBe('addressClosed');
+    expect(await openVisitorAddress(seen, {read: async () => seen, openAddress: () => Promise.reject(new Error('away'))})).toBe('addressClosed');
   });
 });

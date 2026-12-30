@@ -87,9 +87,9 @@ const TABS: Record<SettingsTab, 'anybody' | 'person' | 'signed in' | 'library' |
   // assistant answers nobody without a sign-in.
   ai: 'signed in',
   // Extensions run only for those who can change the library.
-  extensions: 'library', access: 'library', admin: 'library', agents: 'library',
+  extensions: 'library', admin: 'library', agents: 'library',
   // In the desktop app this is also about the computer's own web address and network.
-  sharing: 'computer',
+  access: 'computer',
   // Only an app that updates itself.
   updates: 'updates',
 };

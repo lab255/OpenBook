@@ -64,7 +64,7 @@ describe('DocumentArea initial library load', () => {
     mount(client);
 
     expect(await screen.findByRole('heading', {name: 'Can\'t reach this library'})).toBeTruthy();
-    expect(screen.getByText('The device that publishes this library may be offline or unreachable.')).toBeTruthy();
+    expect(screen.getByText('The computer that keeps this library may be offline or out of reach.')).toBeTruthy();
     expect(screen.getByText('Team Library · library-team.book.cloud')).toBeTruthy();
   });
 
@@ -83,7 +83,7 @@ describe('DocumentArea initial library load', () => {
     ]);
     mount(client);
 
-    expect(await screen.findByText('The device that publishes this library is offline right now.')).toBeTruthy();
+    expect(await screen.findByText('The computer that keeps this library is offline right now.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'Retry'}));
 
     await waitFor(() => expect(listPages).toHaveBeenCalledTimes(2));

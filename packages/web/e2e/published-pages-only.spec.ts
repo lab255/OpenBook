@@ -7,21 +7,18 @@ import type {BrowserContext, Page} from '@playwright/test';
 // bare specifier resolves to "No exports main defined". This module is
 // Web-Crypto-only with one relative import, so pulling it in directly is cheap.
 import {LOCAL_OWNER_HEADER, mintIdentityKeypair, signIdentity} from '../../sdk/src/identity';
-import {test, expect, chooseValue, WORKER_DATA_DIR_PREFIX} from './fixtures';
+import {test, expect, WORKER_DATA_DIR_PREFIX} from './fixtures';
 
 /**
- * "Only published pages" — the fourth Default-access state (PUB-1).
+ * "Only pages shared by link", in Settings → Access (PUB-1).
  *
- * Per-page publishing has always worked at the API/authorize level, but the
- * settings control could not NAME the config pair it runs in:
- * `(defaultVisibility:'members', guestAccess:'read')` — exactly what
- * `claimOwnership` bootstraps a freshly-claimed instance to. Detection keyed on
- * `guestAccess` alone, so that pair rendered as the false "Anyone can view".
+ * That is `(defaultVisibility:'members', guestAccess:'read')`, which
+ * `claimOwnership` bootstraps a freshly-claimed instance to.
  *
  * This spec pins the whole loop against a REAL claimed server: the claimed state
- * displays honestly, one published page is reachable anonymously while its
- * sibling is not, and a round-trip through Private and back leaves the per-page
- * publish intact.
+ * displays honestly, one shared page is reachable anonymously while its
+ * sibling is not, and a round-trip through "Nothing" and back leaves the page's
+ * own setting intact.
  *
  * ## Why this file spawns its OWN data server
  *
@@ -182,14 +179,13 @@ async function contextFor(
   return context;
 }
 
-/** Open Settings → Sharing & publishing and return the Default-access picker. */
-async function openDefaultAccess(page: Page) {
+/** Open Settings → Access and return the question about people who aren't signed in. */
+async function openVisitors(page: Page) {
   await page.getByRole('button', {name: 'Settings'}).first().click();
-  await page.getByRole('button', {name: 'Sharing & publishing'}).click();
-  await expect(page.getByRole('heading', {name: 'Guests & access'})).toBeVisible();
-  const picker = page.getByRole('combobox', {name: 'Default access'});
-  await expect(picker).toBeVisible();
-  return picker;
+  await page.getByRole('button', {name: 'Access', exact: true}).click();
+  const question = page.getByRole('radiogroup', {name: 'People who aren’t signed in can open'});
+  await expect(question).toBeVisible();
+  return question;
 }
 
 /** Read the instance policy as the owner. */
@@ -226,7 +222,7 @@ test.describe('PUB-1: published-pages-only default access', () => {
   test.afterAll(() => instance?.stop());
 
   test(
-    'a claimed library shows "Only published pages", serves exactly the published page to visitors, and survives a Private round-trip',
+    'a claimed library shows "Only pages shared by link", serves exactly the published page to visitors, and survives "Nothing" and back',
     {tag: ['@sharing']},
     async ({browser}) => {
       const ownerContext = await contextFor(browser, instance, 'owner');
@@ -236,16 +232,13 @@ test.describe('PUB-1: published-pages-only default access', () => {
       // ── 1. The claimed instance renders its TRUE state ──────────────────────
       // Before PUB-1 this same `(members, read)` config displayed "Anyone can
       // view" — a claim that was simply false.
-      const picker = await openDefaultAccess(ownerPage);
-      await expect(picker).toHaveAttribute('data-value', 'published');
-      await expect(picker).toHaveText(/Only published pages/);
-      await expect(
-        ownerPage.getByText(/Visitors can open only the pages you explicitly publish/),
-      ).toBeVisible();
-      // The instance IS claimed, so per-page publishing really is in force — the
-      // unclaimed disclosure must NOT appear (it would be a false alarm here, and
-      // its absence is what makes it meaningful when it does show).
-      await expect(ownerPage.getByText(/Until this library is claimed/)).toHaveCount(0);
+      const question = await openVisitors(ownerPage);
+      const shared = question.getByRole('radio', {name: /^Only pages shared by link/});
+      const nothing = question.getByRole('radio', {name: /^Nothing/});
+      await expect(shared).toBeChecked();
+      await expect(question.getByText('No page is shared by link yet.')).toBeVisible();
+      // It has an owner, so the sentence for a library without one must not appear.
+      await expect(ownerPage.getByText(/Until this library has an owner/)).toHaveCount(0);
 
       // ── 2. Publish exactly ONE page ─────────────────────────────────────────
       const published = await fetch(`${instance.url}/api/pages/${publishedId}/visibility`, {
@@ -280,17 +273,27 @@ test.describe('PUB-1: published-pages-only default access', () => {
       const anonList = await (await anonContext.request.get(`${instance.url}/api/pages`)).json();
       expect((anonList as {name: string}[]).map((p) => p.name)).toEqual([PUBLISHED]);
 
-      // ── 4. Switch to Private — the guest gate is a hard floor ────────────────
-      await chooseValue(ownerPage, picker, 'private');
-      await expect(picker).toHaveAttribute('data-value', 'private');
+      // ── 4. Switch to "Nothing" — the guest gate is a hard floor ──────────────
+      // What it ends is said first, with what holds now: one page was shared since.
+      await ownerPage.keyboard.press('Escape');
+      await expect(question).toBeHidden();
+      await openVisitors(ownerPage);
+      await expect(question.getByText('1 page now. They can read them and send forms on them.')).toBeVisible();
+      await nothing.click();
+      await expect(ownerPage.getByText('People who aren’t signed in can no longer open the 1 page shared by link.')).toBeVisible();
+      expect((await policy(instance)).guestAccess).toBe('read');
+      await ownerPage.getByRole('button', {name: 'Close library'}).click();
+      await expect(nothing).toBeChecked();
       await expect.poll(async () => (await policy(instance)).guestAccess).toBe('off');
       // Even the PUBLISHED page stops serving signed-out visitors: `guestAccess:
       // 'off'` denies before per-page visibility is ever consulted.
       expect((await anonGet(publishedId)).status()).toBe(401);
 
       // ── 5. …and back. The per-page publish is still intact ───────────────────
-      await chooseValue(ownerPage, picker, 'published');
-      await expect(picker).toHaveAttribute('data-value', 'published');
+      await shared.click();
+      await expect(ownerPage.getByText('Anyone with the link can open the 1 page shared by link.')).toBeVisible();
+      await ownerPage.getByRole('button', {name: 'Change access'}).click();
+      await expect(shared).toBeChecked();
       await expect.poll(async () => (await policy(instance)).guestAccess).toBe('read');
       // The round-trip must not have widened the default to `public` — that is the
       // silent whole-library exposure the old three-state control could cause.

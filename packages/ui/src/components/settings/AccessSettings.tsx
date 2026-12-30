@@ -1,28 +1,35 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {ChevronRight, FileInput, Globe, Laptop, Library, Link2, Loader2, LogIn, Mail, UserCheck, UserRound, Wifi} from 'lucide-react';
-import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type InstanceInfo, type ServerInfo} from '@book.dev/sdk';
+import {ChevronRight, FileInput, Globe, Laptop, Library, Link2, Loader2, LogIn, Mail, UserCheck, UserPlus, UserRound, X} from 'lucide-react';
+import {DEFAULT_ACCOUNT_URL, isAddressClosed, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type MemberRole, type ServerInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
-import {useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
+import {useConfirm, useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
+import {HereOnly} from '@/components/AddressWaits';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
 import {accountPerson} from '@/components/account/accountPerson';
+import {IconButton} from '@/components/ui/icon-button';
 import {SettingsScreen} from '@/components/settings/primitives';
-import {isForbidden, isSignedOut} from '@/components/settings/adminGate';
+import {AddMember, RoleSelect} from '@/components/settings/access/AddMember';
+import {CopyButton} from '@/components/settings/access/CopyButton';
+import {Network} from '@/components/settings/access/Network';
+import {Visitors} from '@/components/settings/access/Visitors';
+import {WebAddress} from '@/components/settings/access/WebAddress';
+import {cleanError, isForbidden, isSignedOut} from '@/components/settings/adminGate';
 import {accessRows, hasAccess, pagesLevel, worksOverWeb, type AccessLevel, type AudienceRow, type PageEntry, type PersonRow} from '@/lib/accessRows';
+import {useAddressGate} from '@/lib/addressGate';
 import {databaseRows, isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_PEOPLE, type SettingsTab} from '@/lib/hud';
-import {copyText} from '@/lib/pageActions';
-import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
+import {ACCESS_SECTIONS} from '@/lib/settingsIndex';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {STATUS_DOT_CLASS} from '@/lib/statusStyles';
 import {cn} from '@/lib/utils';
 import type {TKey} from '@/i18n';
 
 /**
- * Settings → Access: everyone and everything that can open this library. It only
- * reads; "Manage" leads to the screens that change things. Who holds a grant comes
- * from the library (`GET /api/access`), whether they can reach it from this app.
+ * Settings → Access: everyone and everything that can open this library, and the only
+ * place where that is decided for the library itself. Who holds a grant comes from the
+ * library (`GET /api/access`), whether they can reach it from this app.
  *
  * Every sentence here has to hold for what was read. What couldn't be read is said
  * to be unknown, never taken for "off", and "only" needs every way in to be known.
@@ -53,18 +60,29 @@ interface PageList {
   pages: PageEntry[];
 }
 
-function Group({title, onManage, children}: {title: string; onManage?: () => void; children: ReactNode}) {
+function Group({title, onManage, id, action, above, children}: {
+  title: string;
+  onManage?: () => void;
+  id?: string;
+  /** Beside the title. */
+  action?: ReactNode;
+  /** Between the title and the rows. */
+  above?: ReactNode;
+  children: ReactNode;
+}) {
   const {t} = useTranslation();
   return (
-    <section aria-label={title} className="flex flex-col gap-2">
+    <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className="flex flex-col gap-2 outline-hidden">
       <div className="flex min-h-control-sm items-center justify-between gap-3">
         <h4 className="text-sm font-semibold">{title}</h4>
+        {action}
         {onManage && (
           <Button variant="outline" size="sm" aria-label={t('access.manageGroup', {group: title})} onClick={onManage}>
             {t('access.manage')}
           </Button>
         )}
       </div>
+      {above}
       <ul className="divide-y divide-border rounded-lg border border-border">{children}</ul>
     </section>
   );
@@ -72,36 +90,23 @@ function Group({title, onManage, children}: {title: string; onManage?: () => voi
 
 const ICON = 'flex h-7 w-7 shrink-0 items-center justify-center';
 
-function CopyButton({text}: {text: string}) {
-  const {t} = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    if (!(await copyText(text))) return;
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-  return <Button variant="outline" size="sm" className="text-foreground" onClick={() => void copy()}>{t(copied ? 'access.copied' : 'access.copy')}</Button>;
-}
-
-function Row({icon, name, detail, action, inline, dim}: {
+function Row({icon, name, detail, action, dim}: {
   icon?: ReactNode;
   name: ReactNode;
   detail?: string;
   action?: ReactNode;
-  /** Keep the action beside the text in a narrow window: it is short. */
-  inline?: boolean;
   /** What the row shows doesn't work at the moment. */
   dim?: boolean;
 }) {
   return (
-    <li className={cn('flex min-h-14 items-center gap-x-3 gap-y-1 px-3.5 py-2.5', !inline && 'max-sm:flex-wrap')}>
+    <li className={cn('flex min-h-14 items-center gap-x-3 gap-y-1 px-3.5 py-2.5 max-sm:flex-wrap')}>
       <span className={cn(ICON, dim && 'opacity-50')} aria-hidden="true">{icon}</span>
       <div className="min-w-0 flex-1 max-sm:basis-[60%]">
         <p className={cn('text-sm font-medium wrap-anywhere', dim && 'text-muted-foreground')}>{name}</p>
         {detail && <p className="text-xs text-muted-foreground wrap-anywhere">{detail}</p>}
       </div>
       {action && (
-        <div className={cn('flex shrink-0 items-center justify-end text-xs text-muted-foreground', !inline && 'max-sm:w-full max-sm:justify-start max-sm:pl-10')}>
+        <div className={'flex shrink-0 items-center justify-end text-xs text-muted-foreground max-sm:w-full max-sm:justify-start max-sm:pl-10'}>
           {action}
         </div>
       )}
@@ -152,16 +157,35 @@ const unownedSummary = ({guestAccess, trustedIssuers}: InstanceInfo): AccessSumm
   agents: {enabled: false, remote: false, edits: 'suggest', directPages: [], tokens: []},
 });
 
+interface Facts {
+  /** The library that was read. Another one can have been opened since. */
+  client: DataClient;
+  summary: AccessSummary;
+  /** `partial`: only what anyone may read about a library without an owner. `roster`: its server
+   *  is older and names nobody but its members. */
+  is: 'whole' | 'partial' | 'roster';
+  info: InstanceInfo;
+}
+
 export default function AccessSettings() {
   const client = useData();
+  const confirm = useConfirm();
   const {t, locale} = useTranslation();
-  const {setHud} = useHud();
+  const {hud: {settings: {section}}, setHud} = useHud();
   const {selectPage} = useNavigation();
   const {serverControls, browserLocalLibrary} = usePlatformCapabilities();
   const account = useOptionalAccount();
-  const {supported: hasWebAddress, enabled: webOn, status, host, errorClass, siteVisibility, retryPending, ownedByOther, waitsFor, needsTurn} = useForwarding();
+  const {supported: hasWebAddress, enabled: webOn, status, host, publishedHost, errorClass, siteVisibility, retryPending, ownedByOther, waitsFor, needsTurn, otherLibrary} = useForwarding();
+  const web = useAddressGate();
 
-  const [facts, setFacts] = useState<{summary: AccessSummary; partial: boolean; info: InstanceInfo; network: ServerInfo | null} | null>(null);
+  const [read, setFacts] = useState<Facts | null>(null);
+  const facts = read?.client === client ? read : null;
+  /** Null if it can't be read. */
+  const [network, setNetwork] = useState<ServerInfo | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState<string | null>(null);
+  const [changing, setChanging] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const [failure, setFailure] = useState<'signedOut' | 'forbidden' | 'outdated' | 'failed' | null>(null);
   const [allPeople, setAllPeople] = useState(false);
   const [allApps, setAllApps] = useState(false);
@@ -170,11 +194,23 @@ export default function AccessSettings() {
   const reads = useRef(0);
   const lastRead = useRef(0);
 
+  const readGate = useRef(web.read);
+  readGate.current = web.read;
+
   const load = useCallback(async () => {
-    const read = ++reads.current;
-    const [summary, info, network] = await Promise.allSettled([client.getAccessSummary(), client.getInstanceInfo(), serverControls?.info()]);
-    if (read !== reads.current) return;
+    const turn = ++reads.current;
+    const [summary, info, network] = await Promise.allSettled([client.getAccessSummary(), client.getInstanceInfo(), serverControls?.info(), readGate.current()]);
+    const old = summary.status === 'rejected' && info.status === 'fulfilled' && /\(404\b/.test(String(summary.reason));
+    const members = old ? await client.listMembers().catch(() => null) : null;
+    if (turn !== reads.current) return;
     lastRead.current = Date.now();
+    setNetwork(network.status === 'fulfilled' ? network.value ?? null : null);
+    if (members && info.status === 'fulfilled') {
+      const {ownerSubject, defaultVisibility} = info.value;
+      setFacts({client, info: info.value, is: 'roster', summary: {...unownedSummary(info.value), ownerSubject, defaultVisibility: defaultVisibility ?? 'members', members}});
+      setFailure(null);
+      return;
+    }
     // Nobody may read the summary over a server until someone owns the library. That everyone can
     // get in is the most important thing to know then, and the library says so to anyone.
     const unowned = info.status === 'fulfilled' && info.value.claimed === false;
@@ -184,10 +220,10 @@ export default function AccessSettings() {
       return;
     }
     setFacts({
+      client,
       summary: summary.status === 'fulfilled' ? summary.value : unownedSummary(info.value),
-      partial: summary.status === 'rejected',
+      is: summary.status === 'fulfilled' ? 'whole' : 'partial',
       info: info.value,
-      network: network.status === 'fulfilled' ? network.value ?? null : null,
     });
     setFailure(null);
   }, [client, serverControls]);
@@ -208,14 +244,48 @@ export default function AccessSettings() {
     };
   }, [load]);
 
-  const manage = (tab: SettingsTab, section: string | null = null) => () => setHud((draft) => {
+  // A link or a search result can lead to one part. That is there once it is known who can open the library.
+  const settled = facts !== null || failure !== null;
+  useEffect(() => {
+    if (!section || !settled || !ACCESS_SECTIONS.includes(section)) return;
+    const part = document.getElementById(section);
+    if (part) {
+      const still = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      part.scrollIntoView?.({behavior: still ? 'auto' : 'smooth', block: 'start'});
+      part.tabIndex = -1;
+      part.focus({preventScroll: true});
+    }
+    setHud((draft) => {
+      draft.settings.section = null;
+      return draft;
+    });
+  }, [section, settled, setHud]);
+
+  const manage = (tab: SettingsTab) => () => setHud((draft) => {
     draft.settings.tab = tab;
-    draft.settings.section = section;
+    draft.settings.section = null;
     return draft;
   });
 
-  const screen = (children: ReactNode) => (
-    <SettingsScreen title={t('access.title')} description={t('access.description')}>{children}</SettingsScreen>
+  const here = Boolean(serverControls) && isThisComputersLibrary(client) && !otherLibrary;
+  const whole = facts?.is === 'whole' && !failure ? facts.summary : null;
+  // What is about this computer works whatever library is open, and whatever became of reading that.
+  const computer = (hasWebAddress || (serverControls?.publish && network?.managed !== false)) && (
+    <div key="computer" className="flex flex-col gap-2">
+      <HereOnly />
+      <div className="divide-y divide-border rounded-lg border border-border">
+        <WebAddress info={here && !failure ? facts?.info ?? null : null} summary={whole} web={web} again={load} />
+        <Network info={network} summary={here ? whole : null} loading={!settled} closed={webOn && isAddressClosed(web.gate)} onChange={setNetwork} again={load} />
+      </div>
+    </div>
+  );
+
+  const screen = (above: ReactNode, below?: ReactNode, belongsTo?: string | null) => (
+    <SettingsScreen title={t('access.title')} description={belongsTo ? t('visitors.belongs', {owner: belongsTo}) : t('access.description')}>
+      {above}
+      {computer}
+      {below}
+    </SettingsScreen>
   );
   // Rows that were read stay while a later read fails, but never as if they were current.
   if (failure) {
@@ -232,7 +302,7 @@ export default function AccessSettings() {
     return screen(<Loader2 role="status" aria-label={t('access.loading')} className="h-4 w-4 animate-spin text-muted-foreground" />);
   }
 
-  const {summary, partial, info, network} = facts;
+  const {summary, is, info} = facts;
   const count = (n: number, one: TKey, many: TKey) => t(n === 1 ? one : many, {n});
   const countPages = (n: number) => count(n, 'access.onePage', 'access.pages');
   const comma = locale === 'ja' || locale === 'zh' ? '、' : ', ';
@@ -240,7 +310,6 @@ export default function AccessSettings() {
   const device = t(isMacPlatform ? 'access.mac' : 'access.computer');
 
   // ── Where the library is, and who is looking at it ────────────────────────
-  const here = Boolean(serverControls) && isThisComputersLibrary(client);
   const accounts = account?.accounts ?? [];
   const using = accounts.find((a) => a.id === account?.activeAccountId);
   const isYou = summary.ownerSubject !== null && info.you.subject === summary.ownerSubject;
@@ -263,8 +332,7 @@ export default function AccessSettings() {
   const {agents} = summary;
   const apps = agents.enabled ? agents.tokens : [];
   const online = webOn && status === 'online';
-  // Unread counts as open: better to name someone who can't get in than to leave someone out.
-  const signInOnly = siteVisibility !== null && siteVisibility !== 'public' && siteVisibility !== 'published';
+  const signInOnly = siteVisibility !== 'public' && siteVisibility !== 'published';
 
   /** You, then everyone in the rows below, widest first. Over a web address, only who that lets in. */
   const openTo = (overWeb: boolean): string => {
@@ -307,7 +375,8 @@ export default function AccessSettings() {
       };
     }
     const awake = t('access.onlineHint', {device});
-    if (online) return {dot: STATUS_DOT_CLASS.ok, title: t('access.online', {who: openTo(true)}), hint: hints(awake, lanHint)};
+    // Whom it lets in is only named once that is known.
+    if (online) return {dot: STATUS_DOT_CLASS.ok, title: web.gate === 'unread' ? t('access.onlineUnread') : t('access.online', {who: openTo(true)}), hint: hints(awake, lanHint)};
     if (webOn && (status === 'connecting' || (status === 'idle' && (account?.connected || account?.status === 'connecting')))) {
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.connecting'), hint: hints(awake, lanHint)};
     }
@@ -331,6 +400,37 @@ export default function AccessSettings() {
     };
   })();
 
+  // ── Members ───────────────────────────────────────────────────────────────
+  /** Somebody can have several entries. All of them have to follow, or the highest still counts. */
+  const change = async (one: () => Promise<unknown>) => {
+    setChanging(true);
+    setRefused(null);
+    setAdded(null);
+    const problem = await one().then(() => null, (e: unknown) => cleanError(e, t('visitors.failed')));
+    await load();
+    setChanging(false);
+    setRefused(problem);
+  };
+  const setRole = (person: PersonRow, role: MemberRole) => change(async () => {
+    for (const member of person.members) if (member.role !== role && member.status !== 'suspended') await client.updateMember(member.id, {role});
+  });
+  const remove = async (person: PersonRow, name: string) => {
+    const sure = await confirm({
+      title: t('members.removeTitle', {name}),
+      description: hints(t('visitors.removeBody'), person.pages.some((p) => !p.invalid) && t('visitors.removePages')),
+      confirmText: t('members.removeConfirm'),
+      destructive: true,
+    });
+    if (!sure) return;
+    await change(async () => {
+      for (const member of person.members) await client.removeMember(member.id);
+    });
+    // Their row is gone.
+    document.getElementById(SETTINGS_SECTION_PEOPLE)?.focus({preventScroll: true});
+  };
+  /** Where people open this library. */
+  const address = here ? publishedHost && `https://${publishedHost}` : browserLocalLibrary ? null : client.connectionBaseUrl || (serverControls ? null : window.location.origin);
+
   // ── Rows ──────────────────────────────────────────────────────────────────
   const show = (next: PageList) => (from: HTMLElement) => {
     opener.current = from;
@@ -350,7 +450,11 @@ export default function AccessSettings() {
     const editable = pages.filter((p) => p.level === 'edit' && !p.invalid).length;
     const level = person.library ?? (usable ? pagesLevel(pages) : null);
     // Even a suspended person can open what is open to everyone.
-    const label = level ? t(LEVEL[level]) : t(audiences.length > 0 ? 'access.onlyOpen' : 'access.nothing');
+    const label = level ? t(LEVEL[level]) : t(audiences.length > 0 || is !== 'whole' ? 'access.onlyOpen' : 'access.nothing');
+    // Their entries among the members can be changed here, but nobody can lock themselves out.
+    const self = person.members.some(({subject, email}) => (subject !== null && subject === info.you.subject) || (!!email && email === info.you.email?.toLowerCase()));
+    const mayChange = person.members.length > 0 && !self;
+    const role = mayChange && !person.suspended && person.library !== null;
     const nothing = (person.suspended || person.invalid) && !hasAccess(person);
     return (
       <Row
@@ -359,6 +463,7 @@ export default function AccessSettings() {
         name={nameless ? <span title={person.subject ?? undefined}>{name}</span> : name}
         dim={nothing}
         detail={dots(
+          self && t('access.youLabel'),
           person.library && t(person.library === 'manage' ? 'access.wholeLibrary' : 'access.memberPages'),
           person.suspended && t(nothing ? 'access.suspended' : 'access.suspendedMember'),
           pages.length > 0 && (person.suspended ? count(pages.length, 'access.stillOnePage', 'access.stillPages')
@@ -368,9 +473,26 @@ export default function AccessSettings() {
           inTrash(pages),
           person.invalid ? t('access.inviteInvalid') : person.waiting && t('access.waiting'),
         )}
-        action={pages.length > 0
-          ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={label} onClick={show({title: name, pages})} />
-          : <Level>{label}</Level>}
+        action={(
+          <span className="flex flex-wrap items-center gap-x-1 gap-y-1">
+            {pages.length > 0
+              ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={role ? t('access.showPages') : label} onClick={show({title: name, pages})} />
+              : !role && <Level>{label}</Level>}
+            {role && (
+              <RoleSelect
+                name={t('members.changeRole', {name})}
+                value={person.library === 'manage' ? 'admin' : 'viewer'}
+                disabled={changing}
+                onChange={(next) => void setRole(person, next)}
+              />
+            )}
+            {mayChange && (
+              <IconButton size="sm" aria-label={t('members.remove', {name})} title={t('members.remove', {name})} disabled={changing} onClick={() => void remove(person, name)}>
+                <X className="h-4 w-4" />
+              </IconButton>
+            )}
+          </span>
+        )}
       />
     );
   };
@@ -422,7 +544,6 @@ export default function AccessSettings() {
   const shownApps = folded(agents.tokens, allApps);
   const writes = agents.tokens.some((token) => token.scope === 'write');
   const directPages: PageEntry[] = agents.directPages.map((page) => ({key: page.id, page}));
-  const address = host ? `https://${host}` : null;
   const openListed = (id: string) => {
     setList(null);
     setHud((draft) => {
@@ -434,15 +555,52 @@ export default function AccessSettings() {
 
   return screen(
     <>
-      <div role="status" className="flex items-start gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
+      {is === 'roster' ? <p role="status" className="text-sm text-muted-foreground">{t('access.outdated')}</p> : <div role="status" className="flex items-start gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
         {strip.dot && <span aria-hidden="true" className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', strip.dot)} />}
         <div className="min-w-0">
           <p className="text-sm font-medium wrap-anywhere">{strip.title}</p>
           <p className="text-xs text-muted-foreground wrap-anywhere">{strip.hint}</p>
         </div>
-      </div>
-
-      <Group title={t('access.peopleTitle')} onManage={manage('sharing', SETTINGS_SECTION_PEOPLE)}>
+      </div>}
+      {/* Nobody gets as far as a library that is kept in this browser. */}
+      {!browserLocalLibrary && <Visitors key={client.connectionBaseUrl} info={info} summary={whole} web={web} host={host} network={lan} again={load} />}
+    </>,
+    <>
+      <Group
+        id={SETTINGS_SECTION_PEOPLE}
+        title={t('access.peopleTitle')}
+        action={is !== 'partial' && !adding && (
+          <Button variant="outline" size="sm" onClick={() => {setAdded(null); setAdding(true);}}><UserPlus className="h-4 w-4" />{t('visitors.addMember')}</Button>
+        )}
+        above={(
+          <>
+            {adding && (
+              <AddMember
+                onCancel={() => setAdding(false)}
+                onAdded={(who) => {
+                  setAdding(false);
+                  setAdded(who);
+                  setRefused(null);
+                  void load();
+                }}
+              />
+            )}
+            {browserLocalLibrary && (adding || added || people.length > 0) && <p className="text-xs text-muted-foreground">{t('members.browserLocalNotice')}</p>}
+            <div role="status">
+              {added && !browserLocalLibrary && (
+                <div className="flex flex-col items-start gap-2 rounded-md bg-muted px-3 py-2.5 text-sm">
+                  <p className="w-full break-words">
+                    <strong className="font-medium">{t('sharePage.noEmail')}</strong>{locale === 'ja' || locale === 'zh' ? '' : ' '}
+                    {t(address ? 'visitors.memberSend' : 'visitors.memberSendLater', {who: added})}
+                  </p>
+                  {address && <CopyButton text={address} />}
+                </div>
+              )}
+            </div>
+            {refused && <p role="alert" className="text-sm">{t('members.actionError', {error: refused})}</p>}
+          </>
+        )}
+      >
         {summary.ownerSubject === null ? (
           <Row icon={<Glyph><Laptop /></Glyph>} name={here ? t('access.youHere', {device}) : t('access.youLabel')}
             detail={t(here || browserLocalLibrary ? 'access.noAccount' : 'access.noOwner')} />
@@ -456,7 +614,7 @@ export default function AccessSettings() {
         )}
         {shownPeople.map(personRow)}
         {shownPeople.length < people.length && <ShowAll count={people.length} onClick={() => setAllPeople(true)} />}
-        {audiences.map(audienceRow)}
+        {is !== 'roster' && audiences.map(audienceRow)}
         {otherSignIns !== '' && (
           <Row icon={<Glyph><LogIn /></Glyph>} name={t(ownSignIn ? 'access.otherSignIns' : 'access.onlySignIns', {list: otherSignIns})} />
         )}
@@ -468,7 +626,7 @@ export default function AccessSettings() {
         )}
       </Group>
 
-      {partial ? <p className="text-xs text-muted-foreground">{t('access.restElsewhere')}</p> : <Group title={t('access.appsTitle')} onManage={browserLocalLibrary ? undefined : manage('agents')}>
+      {is === 'roster' ? null : is === 'partial' ? <p className="text-xs text-muted-foreground">{t('access.restElsewhere')}</p> : <Group title={t('access.appsTitle')} onManage={browserLocalLibrary ? undefined : manage('agents')}>
         {agents.tokens.length === 0 && <Row name={t('access.noApps')} />}
         {!agents.enabled && agents.tokens.length > 0 && <Row name={t('access.appsOff')} detail={t('access.appsOffHint')} />}
         {shownApps.map(appRow)}
@@ -487,34 +645,6 @@ export default function AccessSettings() {
           />
         )}
       </Group>}
-
-      {hasWebAddress && here && (
-        <Group title={t('access.webTitle')} onManage={manage('sharing')}>
-          <Row
-            inline
-            icon={<Glyph><Globe /></Glyph>}
-            name={webOn ? host ?? t('access.connecting') : t('access.off')}
-            detail={t(!webOn ? 'access.webOff' : online ? (signInOnly ? 'access.webSignIn' : 'access.webOn') : status === 'connecting' ? 'access.connecting' : 'access.offline')}
-            action={webOn && address && <CopyButton text={address} />}
-          />
-        </Group>
-      )}
-
-      {lan && serverControls?.publish && (
-        <Group title={t('access.lanTitle')} onManage={manage('sharing', SETTINGS_SECTION_NETWORK)}>
-          <Row
-            inline
-            icon={<Glyph><Wifi /></Glyph>}
-            name={(lan === 'on' && network?.lanAddress) || t('access.lanDevices')}
-            detail={lan === 'on'
-              ? lanText('access.lanOpen', 'access.lanNone')
-              : t(lan === 'unknown' ? 'access.lanUnknown' : 'access.off')}
-            action={lan === 'unknown' ? (
-              <Button variant="outline" size="sm" className="text-foreground" onClick={() => void load()}>{t('access.tryAgain')}</Button>
-            ) : lan === 'on' && network?.lanAddress && <CopyButton text={network.lanAddress} />}
-          />
-        </Group>
-      )}
 
       <Dialog open={list !== null} onOpenChange={(open) => { if (!open) setList(null); }}>
         <DialogContent
@@ -564,6 +694,7 @@ export default function AccessSettings() {
         </DialogContent>
       </Dialog>
     </>,
+    elsewhere ? null : ownerName,
   );
 }
 

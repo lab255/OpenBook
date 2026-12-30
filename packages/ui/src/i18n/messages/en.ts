@@ -366,8 +366,8 @@ export const en = {
     loadError: {
       title: 'Can\'t reach this library',
       localUnreachable: 'This library\'s local service isn\'t responding.',
-      unreachable: 'The device that publishes this library may be offline or unreachable.',
-      siteOffline: 'The device that publishes this library is offline right now.',
+      unreachable: __OB_SAFE_EXPORT_VIEWER__ ? 'The device that publishes this library may be offline or unreachable.' : 'The computer that keeps this library may be offline or out of reach.',
+      siteOffline: __OB_SAFE_EXPORT_VIEWER__ ? 'The device that publishes this library is offline right now.' : 'The computer that keeps this library is offline right now.',
       retry: 'Retry',
     },
   },
@@ -397,7 +397,7 @@ export const en = {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {updates: string} : {updates: 'Updates'}),
       signin: __OB_SAFE_EXPORT_VIEWER__ ? 'Account & sync' : 'Account',
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: string} : {access: 'Access'}),
-      sharing: 'Sharing & publishing',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {sharing: 'Sharing & publishing'} : {}),
       extensions: 'Extensions',
 
       ai: 'AI',
@@ -684,8 +684,8 @@ export const en = {
     unfavorite: 'Remove from favorites',
     rename: 'Rename',
     copyLink: 'Copy link',
-    copyLinkLocalOnly: 'This link only works on this device. Publish this library to get a link you can share.',
-    copyLinkPublish: 'Publish',
+    copyLinkLocalOnly: __OB_SAFE_EXPORT_VIEWER__ ? 'This link only works on this device. Publish this library to get a link you can share.' : 'This link only works on this device. Turn on the web address to get a link you can share.',
+    copyLinkPublish: __OB_SAFE_EXPORT_VIEWER__ ? 'Publish' : 'Open Access',
     // Desktop-only: an `openbook://page/<id>` link that opens the page in the app.
     copyInternalLink: 'Copy internal link',
     internalLinkCopied: 'Internal link copied',
@@ -753,30 +753,28 @@ export const en = {
   },
   share: {
     open: 'Share',
-    unsupportedHint: 'Sharing isn’t available on this server.',
-    title: 'Share this page',
-    description: 'Choose who can access this page, and invite people to view or edit it.',
-    loadError: 'Couldn’t load sharing settings for this page.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {unsupportedHint: 'Sharing isn’t available on this server.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {title: 'Share this page'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {description: 'Choose who can access this page, and invite people to view or edit it.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {loadError: 'Couldn’t load sharing settings for this page.'} : {}),
     unclaimedNotice: __OB_SAFE_EXPORT_VIEWER__ ? 'Settings apply once you claim this library — until then anyone who can reach it can edit.' : 'These settings take effect once this library has an owner. Until then, what people can do depends on the library’s default.',
-    browserLocalNotice: 'Only this browser can reach this library — publish from the desktop app to share.',
-    enforcementCaveat:
-      'People you invite may not be able to open this page at its published link yet — that’s still rolling out. Direct access is already limited as set here.',
-    siteRestrictedNotice:
-      'This page is set to anyone-with-the-link, but your address doesn’t serve pages to signed-out visitors yet — turn on published pages so they can open it.',
-    makeSitePublished: 'Serve published pages',
+    browserLocalNotice: __OB_SAFE_EXPORT_VIEWER__ ? 'Only this browser can reach this library — publish from the desktop app to share.' : 'Only this browser can reach this library. To share it, use the OpenBook desktop app.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {enforcementCaveat:
+      'People you invite may not be able to open this page at its published link yet — that’s still rolling out. Direct access is already limited as set here.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {siteRestrictedNotice:
+      'This page is set to anyone-with-the-link, but your address doesn’t serve pages to signed-out visitors yet — turn on published pages so they can open it.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {makeSitePublished: 'Serve published pages'} : {}),
     // The address scope is library-global — shown here per-page, but it governs
     // every published page, so say so plainly to avoid a per-page misread.
-    siteGlobalHint: 'Applies to your whole library, not just this page.',
-    siteScopeLibraryTag: '· whole library',
-    // Publish to the web (GATE-6): the primary "make this page reachable at your
-    // address" affordance and the live indicator once it is.
-    publishState: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {siteGlobalHint: 'Applies to your whole library, not just this page.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {siteScopeLibraryTag: '· whole library'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {publishState: {
       liveAt: 'Published at',
       notPublished: 'Not published',
       guestOff: 'Published, but signed-out visitors can\'t open it.',
       live: 'Published',
       action: 'Publish page',
-    },
+    }} : {}),
     listing: {
       label: 'Hide from navigation and search',
       hint: 'Keep this page out of navigation and search. People with access can still open its link.',
@@ -785,26 +783,26 @@ export const en = {
     },
     forms: {
       accepts: 'This page accepts public submissions',
-      status: 'Ready',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {status: 'Ready'} : {}),
       blocked: 'Blocked',
       settings: 'Form settings',
       notReady: 'This form isn\'t ready — bind a database to accept responses',
       reachability: {
         liveAt: 'Signed-out visitors can submit at {host}.',
-        live: 'Signed-out visitors who can open this public page can submit.',
-        pageLimited: 'The form is enabled, but signed-out visitors cannot reach it until this page is public.',
-        addressLimited: 'The page is public, but this address does not serve it to signed-out visitors.',
-        unpublished: 'The page is public, but this library does not have a public address yet.',
-        browserLocal: 'Only this browser can reach the form; publish from the desktop app to accept submissions from others.',
+        live: __OB_SAFE_EXPORT_VIEWER__ ? 'Signed-out visitors who can open this public page can submit.' : 'Anyone who can open this shared page can send the form, without signing in.',
+        pageLimited: __OB_SAFE_EXPORT_VIEWER__ ? 'The form is enabled, but signed-out visitors cannot reach it until this page is public.' : 'The form is on, but people who aren’t signed in can’t reach it until this page is shared by link.',
+        addressLimited: __OB_SAFE_EXPORT_VIEWER__ ? 'The page is public, but this address does not serve it to signed-out visitors.' : 'The page is shared by link, but at the web address everyone has to sign in.',
+        unpublished: __OB_SAFE_EXPORT_VIEWER__ ? 'The page is public, but this library does not have a public address yet.' : 'The page is shared by link, but this library has no web address yet.',
+        browserLocal: __OB_SAFE_EXPORT_VIEWER__ ? 'Only this browser can reach the form; publish from the desktop app to accept submissions from others.' : 'Only this browser can reach the form. To collect answers from others, use the OpenBook desktop app.',
         checking: 'Checking whether signed-out visitors can reach the form…',
-        guestBlocked: 'A public address is configured, but signed-out visitors cannot reach the form.',
+        guestBlocked: __OB_SAFE_EXPORT_VIEWER__ ? 'A public address is configured, but signed-out visitors cannot reach the form.' : 'This library has a web address, but it is closed to people who aren’t signed in.',
       },
-      guestOffCaveat: 'Guest access is off, so signed-out visitors get a "page not found" (404) error even at this public address.',
-      manageGuestAccess: 'Manage guest access',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {guestOffCaveat: 'Guest access is off, so signed-out visitors get a "page not found" (404) error even at this public address.'} : {}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {manageGuestAccess: 'Manage guest access'} : {}),
     },
-    scopeLabel: 'Who can access',
-    scopeAdvancedShort: 'More options',
-    scope: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {scopeLabel: 'Who can access'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {scopeAdvancedShort: 'More options'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {scope: {
       inherit: 'Library default',
       inheritHint: 'Follows the library’s default access setting.',
       public: 'Anyone with the link',
@@ -815,64 +813,63 @@ export const en = {
       membersHint: 'Limits viewing to members of this library.',
       restricted: 'Only people invited',
       restrictedHint: 'Limits access to you and the people you invite below.',
-    },
-    addLabel: 'Invite people',
-    invitePlaceholder: 'Invite by email',
+    }} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {addLabel: 'Invite people'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {invitePlaceholder: 'Invite by email'} : {}),
     levelLabel: 'Access level',
     levelRead: 'Can view',
     levelWrite: 'Can edit',
     peopleLabel: 'People with access',
-    loadingPeople: 'Loading people…',
-    noPeople: 'No one invited yet.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {loadingPeople: 'Loading people…'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {noPeople: 'No one invited yet.'} : {}),
     remove: 'Remove {name}',
     // Delivery help (P0-2): the instance invite writes an access row but sends
     // no email, so the owner has to hand over the link and explain the sign-in.
-    deliver: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {deliver: {
       short: 'Invitees aren’t notified — send them the link.',
       hint: 'Invitees aren’t notified automatically. Send them this page’s link — each opens it by signing in with the email you invited them as.',
       copy: 'Copy link to send',
-    },
+    }} : {}),
     // Inline publish (SHR-3): shown to a manager on an unpublished desktop instead
     // of a dead local-only link, driving the same publish the Settings toggle does.
-    publish: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {publish: {
       hint: 'This link only works on this device.',
-    },
+    }} : {}),
     linkHints: {
-      inherit: 'People with library access can open this link.',
-      public: 'Anyone with the link can open this page.',
-      authenticated: 'Anyone signed in who opens this link can view this page.',
-      members: 'Only library members who open this link can view this page.',
-      restricted: 'Only the people you invite can open this link.',
-      hidden: 'This page stays hidden from navigation and search; people with access can still use this link.',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {inherit: 'People with library access can open this link.'} : {}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {public: 'Anyone with the link can open this page.'} : {}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {authenticated: 'Anyone signed in who opens this link can view this page.'} : {}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {members: 'Only library members who open this link can view this page.'} : {}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {restricted: 'Only the people you invite can open this link.'} : {}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {hidden: 'This page stays hidden from navigation and search; people with access can still use this link.'} : {}),
       localOnly: 'This link only works on this device.',
-      browserLocal:
-        'This link only works in this browser — for anyone else it opens their own library, not this page. Publishing happens from the desktop app.',
-      publishedAt: 'Links use your published address, {host}.',
+      browserLocal: __OB_SAFE_EXPORT_VIEWER__ ? 'This link only works in this browser — for anyone else it opens their own library, not this page. Publishing happens from the desktop app.' : 'This link only works in this browser. For anyone else it opens their own library, not this page. To share, use the OpenBook desktop app.',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {publishedAt: 'Links use your published address, {host}.'} : {}),
     },
     copyLink: 'Copy link',
     copied: 'Copied',
-    readOnlyDescription: 'Who can access this page. Ask a library admin to change these settings.',
-    effective: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {readOnlyDescription: 'Who can access this page. Ask a library admin to change these settings.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {effective: {
       write: 'Library default now: anyone who can reach it can edit.',
       read: 'Library default now: anyone who can reach it can view.',
       off: 'Library default now: only invited people.',
-    },
+    }} : {}),
     // The effective default once the instance is claimed (SHR-6) — what `inherit`
     // resolves to via the root `defaultVisibility`, not the guest gate above.
-    effectiveDefault: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {effectiveDefault: {
       public: 'Right now the library default makes pages set to Library default visible to anyone with the link.',
       authenticated: 'Right now the library default limits pages set to Library default to anyone signed in.',
       members: 'Right now the library default limits pages set to Library default to library members.',
       restricted: 'Right now the library default limits pages set to Library default to you and people invited to them.',
-    },
-    effectiveDefaultShort: {
+    }} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {effectiveDefaultShort: {
       public: 'anyone with the link',
       authenticated: 'anyone signed in',
       members: 'library members',
       restricted: 'invited people',
-    },
-    manageLibrary: 'Library sharing settings',
-    manageMembers: 'Manage members',
+    }} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {manageLibrary: 'Library sharing settings'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {manageMembers: 'Manage members'} : {}),
     error: {
       network: 'Couldn’t reach the server. Check your connection and try again.',
       forbidden: 'You don’t have permission to change sharing for this page.',
@@ -945,7 +942,7 @@ export const en = {
     // Editing is absent from the standalone viewer; keep this editor-only copy out.
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveTrashed: string} : {saveTrashed: 'Page or containing page is in trash — latest changes are not saved'}),
     // GATE-6 titlebar indicator: this page is live at the published site address.
-    publishedAt: 'Published — anyone with the link can open this at {host}',
+    publishedAt: __OB_SAFE_EXPORT_VIEWER__ ? 'Published — anyone with the link can open this at {host}' : 'Shared: anyone with the link can open this at {host}',
     actions: 'Page actions',
     delete: 'Move to trash',
     titleLabel: 'Page title',
@@ -1200,8 +1197,7 @@ export const en = {
       'Enter another OpenBook server’s address. This device connects to it and reloads onto that library.',
     connectButton: 'Connect',
     urlUnsafe: 'Enter an http:// or https:// server URL.',
-    mixedContentBlocked:
-      'This app is served over https, so it can’t reach a plain http:// address. Use the server’s https:// forwarding address instead.',
+    mixedContentBlocked: __OB_SAFE_EXPORT_VIEWER__ ? 'This app is served over https, so it can’t reach a plain http:// address. Use the server’s https:// forwarding address instead.' : 'This app is served over https, so it can’t reach a plain http:// address. Use the library’s https:// web address instead.',
     fromAccount: 'From your account',
     onThisDevice: 'On this device',
     connectFromAccount: 'Connect',
@@ -1884,7 +1880,7 @@ export const en = {
     keep: 'Move without sharing',
     move: 'Move',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkView: {bar: string; notSaved: string; mark: string; unsaved: string; noPages: string; form: string; comment: string; everyPage: string; everyPageButOne: string; everyPageBut: string; oneRow: string; rows: string; withRows: string; willOpen: string; opens: string; because: string; becauseEdit: string; nothing: string; linkPages: string; webSignsIn: string}} : {networkView: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkView: {bar: string; notSaved: string; mark: string; unsaved: string; noPages: string; form: string; comment: string; everyPage: string; everyPageButOne: string; everyPageBut: string; oneRow: string; rows: string; withRows: string; willOpen: string; opens: string; viewOnly: string; nothing: string; linkPages: string; webSignsIn: string}} : {networkView: {
     bar: 'View only on this network. To edit or comment, ask the owner for the web address.',
     notSaved: 'Not saved. On this network the library can only be viewed.',
     mark: 'Not saved',
@@ -1900,8 +1896,7 @@ export const en = {
     withRows: '{pages} and {rows}',
     willOpen: 'Anyone on this network will be able to view {pages}, without signing in.',
     opens: 'Anyone on this network can view {pages}, without signing in.',
-    because: 'Default access is “{level}”.',
-    becauseEdit: 'Default access is “{level}”, but on this network they can only view.',
+    viewOnly: 'On this network they can only view.',
     nothing: 'Nothing opens yet: no page is open to anyone with the link.',
     linkPages: 'the pages that anyone with the link can open',
     webSignsIn: 'Your web address asks people to sign in. This network doesn’t.',
@@ -3400,17 +3395,15 @@ export const en = {
       dismiss: 'Dismiss',
     },
   },
-  sharingScreen: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {sharingScreen: {
     title: 'Sharing & publishing',
-    description: __OB_SAFE_EXPORT_VIEWER__ ? 'Who can reach this library: publish it to the web, set the default access level for guests, or give it local network access.' : 'Who can reach this library: publish it to the web, set the default access level for guests, or open it to this network.',
-    // The standalone web app (in-browser library): no publish control exists
-    // here, so the intro must not promise one (P0-4).
+    description: 'Who can reach this library: publish it to the web, set the default access level for guests, or give it local network access.',
     webDescription:
       'Who can reach this library. It lives only in this browser — publishing to the web or your local network happens from the OpenBook desktop app.',
     webPublishTitle: 'Publish to the web',
     webPublishBody:
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
-  },
+  }} : {}),
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {awake: string; awakeHint: string; waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
       awake: 'Keep this Mac awake while plugged in',
@@ -3440,50 +3433,47 @@ export const en = {
       moveBody: 'It belongs to another account now. After the move it belongs to {account} only.',
       move: 'Move',
     }),
-    title: 'Publish to the web',
-    description: 'Claim a private ✦.book.cloud address that opens this library in any browser — nothing to host, nothing to expose on your network.',
-    toggle: 'Publish this library',
-    signInHint: 'Sign in to your account first to claim an address.',
-    signInPending: 'Finish signing in — publishing will turn on automatically.',
-    resumedToast: 'Publishing is on — your address is {host}.',
-    stalledToast: 'Publishing can\'t reconnect — your library isn\'t reachable online right now.',
-    stalledAction: 'Open sharing settings',
-    offlineToast: 'Publishing went offline.',
-    offlineToastDetail: 'Publishing went offline: {error}',
-    signIn: 'Sign in',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {title: 'Publish to the web'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {description: 'Claim a private ✦.book.cloud address that opens this library in any browser — nothing to host, nothing to expose on your network.'} : {}),
+    toggle: __OB_SAFE_EXPORT_VIEWER__ ? 'Publish this library' : 'Web address',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {signInHint: 'Sign in to your account first to claim an address.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {signInPending: 'Finish signing in — publishing will turn on automatically.'} : {}),
+    resumedToast: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing is on — your address is {host}.' : 'The web address is on: {host}',
+    stalledToast: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing can\'t reconnect — your library isn\'t reachable online right now.' : 'The web address can’t reconnect. Nobody can open your library there right now.',
+    stalledAction: __OB_SAFE_EXPORT_VIEWER__ ? 'Open sharing settings' : 'Open Access',
+    offlineToast: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing went offline.' : 'The web address went offline.',
+    offlineToastDetail: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing went offline: {error}' : 'The web address went offline: {error}',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {signIn: 'Sign in'} : {}),
     registering: 'Connecting…',
-    address: 'Your address',
-    addressHint: 'Opens this library in any browser while it’s online.',
-    copy: 'Copy',
-    copied: 'Copied',
-    failed: 'Couldn\'t connect to the publishing service. Try signing out and back in, or check Diagnostics.',
-    reconnectFailed: 'Couldn\'t reconnect to the publishing service. Try signing out and back in, or check Diagnostics.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {address: 'Your address'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {addressHint: 'Opens this library in any browser while it’s online.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {copy: 'Copy'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {copied: 'Copied'} : {}),
+    failed: __OB_SAFE_EXPORT_VIEWER__ ? 'Couldn\'t connect to the publishing service. Try signing out and back in, or check Diagnostics.' : 'Couldn’t connect the web address. Try signing out and back in, or check Diagnostics.',
+    reconnectFailed: __OB_SAFE_EXPORT_VIEWER__ ? 'Couldn\'t reconnect to the publishing service. Try signing out and back in, or check Diagnostics.' : 'Couldn’t reconnect the web address. Try signing out and back in, or check Diagnostics.',
     ipcFailed: 'The local service isn\'t running.',
     ipcHint: 'Check the local-service banner, or use Restart in Diagnostics.',
-    authFailed: 'Couldn\'t authenticate with the publishing service. Try signing out and back in.',
-    networkFailed: 'The publishing service is temporarily unreachable. Publishing will retry automatically.',
-    partialUnscoped:
-      'Publishing is on, but your account did not issue a site-scoped owner token, so strict audience isolation stays off (a token minted for a different site is still rejected, and the tunnel works normally).',
-    ensureRescope:
-      'Publishing resumed, but this session could not scope your owner token to the site yet. Your existing access is unchanged; sign in again if a request is refused.',
-    bindFailed: 'Publishing is on, but securing the site audience didn’t finish: {error}',
-    unbindHeld: 'Publishing is off. Detaching its audience is pending local-service recovery.',
-    claimWarning:
-      'The first time you turn this on, this library is claimed to your account and made private — only you and people you invite can open it. This can’t be undone.',
-    claimRefusedUnverified: 'To publish, your account identity needs to be verified first.',
-    claimRefusedIssuanceDisabled:
-      'To publish, a verified identity is required — but the account server has identity issuance disabled, so it can’t be verified from here.',
+    authFailed: __OB_SAFE_EXPORT_VIEWER__ ? 'Couldn\'t authenticate with the publishing service. Try signing out and back in.' : 'Couldn’t confirm your account for the web address. Try signing out and back in.',
+    networkFailed: __OB_SAFE_EXPORT_VIEWER__ ? 'The publishing service is temporarily unreachable. Publishing will retry automatically.' : 'The web address can’t be reached right now. OpenBook keeps trying.',
+    partialUnscoped: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing is on, but your account did not issue a site-scoped owner token, so strict audience isolation stays off (a token minted for a different site is still rejected, and the tunnel works normally).' : 'The web address is on, but your account did not issue a site-scoped owner token, so strict audience isolation stays off (a token minted for a different site is still rejected, and the tunnel works normally).',
+    ensureRescope: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing resumed, but this session could not scope your owner token to the site yet. Your existing access is unchanged; sign in again if a request is refused.' : 'The web address is on again, but this session could not scope your owner token to the site yet. Your existing access is unchanged; sign in again if a request is refused.',
+    bindFailed: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing is on, but securing the site audience didn’t finish: {error}' : 'The web address is on, but securing the site audience didn’t finish: {error}',
+    unbindHeld: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing is off. Detaching its audience is pending local-service recovery.' : 'The web address is off. Detaching its audience is pending local-service recovery.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {claimWarning:
+      'The first time you turn this on, this library is claimed to your account and made private — only you and people you invite can open it. This can’t be undone.'} : {}),
+    claimRefusedUnverified: __OB_SAFE_EXPORT_VIEWER__ ? 'To publish, your account identity needs to be verified first.' : 'For a web address, your account identity needs to be verified first.',
+    claimRefusedIssuanceDisabled: __OB_SAFE_EXPORT_VIEWER__ ? 'To publish, a verified identity is required — but the account server has identity issuance disabled, so it can’t be verified from here.' : 'A web address needs a verified identity, but the account server has identity issuance disabled, so it can’t be verified from here.',
     refreshIdentity: 'Refresh identity',
-    claimFailed: 'Couldn’t claim this library for your account, so it wasn’t published. Try again.',
+    claimFailed: __OB_SAFE_EXPORT_VIEWER__ ? 'Couldn’t claim this library for your account, so it wasn’t published. Try again.' : 'Couldn’t link this library to your account, so the web address stays off. Try again.',
     status: {
-      live: 'Live',
+      live: __OB_SAFE_EXPORT_VIEWER__ ? 'Live' : 'On',
       connecting: 'Connecting',
       stalled: 'Connection stalled',
       offline: 'Offline',
     },
     // Address-level audience scope (SHR-8): the published *.book.cloud address is
     // Private by default; only a Public address opens for people who aren’t signed in.
-    visibility: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {visibility: {
       label: 'Who can open this address',
       public: 'Public',
       private: 'Private',
@@ -3493,38 +3483,20 @@ export const en = {
       authenticated: 'Anyone signed in',
       members: 'Members',
       publicHint: 'Anyone with the link can open every page in this library, even when not signed in.',
-      publishedHint: __OB_SAFE_EXPORT_VIEWER__
-        ? 'Anyone with the link can open the pages you publish. Everything else stays private.'
-        : 'Anyone with the link can open the pages you publish. Other pages open only for people with access.',
+      publishedHint: 'Anyone with the link can open the pages you publish. Everything else stays private.',
       privateHint: 'Only library members and guests can open this library — the address stays closed to signed-out visitors.',
       // Honest, read-only rows for the two in-between account scopes this desktop
       // control doesn’t set (but the account/edge honor distinctly) — never mislabel
       // them as “Private”, which would under-state who can already read.
       authenticatedHint: 'Anyone signed in can see this library.',
       membersHint: 'Only library members can see this library.',
-      // The one caveat the productized publish flow can’t paper over: an open
-      // address still can’t serve a signed-out visitor while the guest gate is off.
-      //
-      // TWO variants, because the fix depends on what the owner was going for. Both
-      // name the exact controls to touch, so they must stay in sync with
-      // `sharing.title` ("Guests & access"), `sharing.defaultAccess` ("Default
-      // access") and the option they point at — `sharing.accessPublished` /
-      // `sharing.accessView` respectively. Never say "Sharing settings": one consumer
-      // (`SiteVisibilityControl`) already lives on that screen, so it would be a
-      // pointer to nowhere.
-      //
-      // `guestOffCaveat` — published intent (the Share dialog, and a `published`-scope
-      // address): the minimum fix is per-page publishing, NOT whole-library viewing.
       guestOffCaveat:
         'Guest access is off, so published pages still won’t open for signed-out visitors. Under Guests & access, set Default access to “Only published pages”.',
-      // `guestOffCaveatPublic` — a `public`-scope address: the owner asked for the
-      // WHOLE library to be readable, so pointing at per-page publishing would
-      // under-deliver on that intent.
       guestOffCaveatPublic:
         'Guest access is off, so this library still won’t open for signed-out visitors. Under Guests & access, set Default access to “Anyone can view”.',
       manageOnWeb: 'Manage on the web',
       error: 'Couldn’t update address access. Try again.',
-    },
+    }} : {}),
   },
   sidecar: {
     bannerTitle: 'OpenBook’s local service is unavailable',
@@ -3547,7 +3519,7 @@ export const en = {
   },
   diagnostics: {
     title: 'Diagnostics',
-    description: 'Check how this library sees you — identity, ownership, and publishing — and repair the common lockouts.',
+    description: __OB_SAFE_EXPORT_VIEWER__ ? 'Check how this library sees you — identity, ownership, and publishing — and repair the common lockouts.' : 'Check how this library sees you: identity, ownership and web address. Repair the common lockouts.',
     checking: 'Checking…',
     rerun: 'Re-run checks',
     probeFailed: 'Couldn’t read the library’s multi-user state: {error}',
@@ -3564,7 +3536,7 @@ export const en = {
     refreshIdentity: 'Refresh identity',
     refreshing: 'Refreshing…',
     ownership: 'Ownership',
-    ownershipHint: 'A published library is pinned to one owner identity; every owner-level action checks it.',
+    ownershipHint: __OB_SAFE_EXPORT_VIEWER__ ? 'A published library is pinned to one owner identity; every owner-level action checks it.' : 'A library with a web address is linked to one owner identity; every owner-level action checks it.',
     claim: 'Library claim',
     unclaimed: 'Not claimed yet',
     claimedTo: 'Claimed',
@@ -3586,15 +3558,15 @@ export const en = {
     repairConfirmBody: 'Ownership will be re-pointed to your current verified identity ({subject}). The previous owner identity loses owner access.',
     repaired: 'Ownership repaired — you are the owner again.',
     repairFailed: 'The repair didn’t land. Make sure you’re on the library’s own device and signed in, then try again.',
-    publishing: 'Publishing',
-    publishingHint: 'The forwarding tunnel and the audience your identity tokens are scoped to.',
-    forwardingRow: 'Web forwarding',
+    publishing: __OB_SAFE_EXPORT_VIEWER__ ? 'Publishing' : 'Web address',
+    publishingHint: __OB_SAFE_EXPORT_VIEWER__ ? 'The forwarding tunnel and the audience your identity tokens are scoped to.' : 'The connection to the web address, and the audience your identity tokens are scoped to.',
+    forwardingRow: __OB_SAFE_EXPORT_VIEWER__ ? 'Web forwarding' : 'Connection',
     forwardingOff: 'Off',
     audience: 'Library audience',
     audienceNone: 'Not bound',
     audienceStrict: '{host} (strict)',
     localAudience: 'Token audience on this device',
-    audienceMismatch: 'The library audience doesn’t match the forwarded address — turn forwarding off and on again to re-bind it.',
+    audienceMismatch: __OB_SAFE_EXPORT_VIEWER__ ? 'The library audience doesn’t match the forwarded address — turn forwarding off and on again to re-bind it.' : 'The library audience doesn’t match the web address. Turn the web address off and on again to re-bind it.',
     report: 'Report',
     reportHint: 'A snapshot of the checks above, for a bug report or a support thread.',
     copyReport: 'Copy diagnostics',
@@ -3608,10 +3580,9 @@ export const en = {
     usingRemote: 'Currently using the remote server',
     remoteUrl: 'Remote server URL',
     remoteUrlPlaceholder: 'https://my-server.example:4319',
-    mixedContentWarning:
-      'This is a secure (https) site, so it can’t reach a plain http:// address on your local network — the browser blocks it. Use the device’s https ✦.book.cloud forwarding address instead (turn on Forwarding in the OpenBook app on that device), or open OpenBook directly on the same machine.',
+    mixedContentWarning: __OB_SAFE_EXPORT_VIEWER__ ? 'This is a secure (https) site, so it can’t reach a plain http:// address on your local network — the browser blocks it. Use the device’s https ✦.book.cloud forwarding address instead (turn on Forwarding in the OpenBook app on that device), or open OpenBook directly on the same machine.' : 'This is a secure (https) site, so it can’t reach a plain http:// address on your local network: the browser blocks it. Use the library’s https:// web address instead (turn it on in the OpenBook app on that device), or open OpenBook directly on the same machine.',
     remoteTokenPlaceholder: 'Only if the server requires one',
-    remoteTokenHint: 'A published or shared server requires its access token; leave blank for an open server.',
+    remoteTokenHint: __OB_SAFE_EXPORT_VIEWER__ ? 'A published or shared server requires its access token; leave blank for an open server.' : 'A shared server requires its access token; leave blank for an open server.',
     connect: 'Connect',
     useLocal: 'Use this app',
     localServer: 'Local server',
@@ -3628,19 +3599,17 @@ export const en = {
     publishDescription: __OB_SAFE_EXPORT_VIEWER__
       ? 'Spin up a shareable server so other devices on your network can open this library.'
       : 'Let other devices on this network view this library in a browser.',
-    publishToggle: __OB_SAFE_EXPORT_VIEWER__
-      ? 'Turn on local network access'
-      : 'Open to this network',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {publishToggle: 'Turn on local network access'} : {}),
     publishWarning: __OB_SAFE_EXPORT_VIEWER__
       ? 'No login required: anyone on your network who can reach the address below gets in at your library’s Default access level (set above) — at Write, that means they can read and edit everything. Only turn this on for networks you trust.'
       : 'Only turn this on for networks you trust.',
-    lanAddress: 'Network address',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {lanAddress: 'Network address'} : {}),
     openInBrowserHint: __OB_SAFE_EXPORT_VIEWER__
       ? 'Open this address in any browser on your network to use OpenBook there — no install needed. It opens with the library’s guest access (see Default access above). Signing in to an account over a plain LAN address isn’t supported yet.'
       : 'They can only view. To sign in, comment, edit, send a form or connect an app from another device, use the web address. Apps on this computer keep working.',
     accessToken: 'Access token',
-    copy: 'Copy',
-    copied: 'Copied',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {copy: 'Copy'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {copied: 'Copied'} : {}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {notPublished: 'Not shared — this device only.'} : {}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkNeedsOwner: string; networkCheckFailed: string} : {
       networkNeedsOwner: 'This network stays off until this library has an owner. Turning on “{toggle}” above gives it one. This links the library to your OpenBook account. It stays linked when you turn the address off.',
@@ -3652,7 +3621,7 @@ export const en = {
     changeFolder: 'Change…',
     reveal: 'Reveal in Finder',
   },
-  sharing: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {sharing: {
     title: 'Guests & access',
     description: 'Control what people who haven’t signed in can do on this shared library. Your own access is never affected.',
     youUser: 'You’re acting as {name}.',
@@ -3661,93 +3630,64 @@ export const en = {
     defaultAccess: 'Default access',
     defaultAccessHint: 'What people who reach this library without signing in can do, and the default visibility for new pages. Your own access is never affected.',
     accessPrivate: 'Private (members only)',
-    // PUB-1: the state a freshly-claimed library already sits in — the guest gate
-    // is open to reading, but only pages the owner explicitly publishes resolve to
-    // `public`, so visitors open nothing else. Word-for-word the published
-    // address's `forwarding.visibility.publishedOption` (minus its "(Recommended)"):
-    // both controls can appear on the same screen, so an inverted word order would
-    // read as a DIFFERENT concept. Keep the two in lockstep.
     accessPublished: 'Only published pages',
     accessView: 'Anyone can view',
     accessEdit: 'Anyone can edit',
-    // A library with an owner lets visitors comment at most, never edit.
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {accessComment: string; commentsToo: string; stopComments: string; commentsStopped: string} : {
-      accessComment: 'Anyone can view and comment',
-      commentsToo: 'Visitors can comment on published pages without signing in.',
-      stopComments: 'Turn off comments without sign-in',
-      commentsStopped: 'Commenting now needs a sign-in.',
-    }),
-    // One honest line per state, shown beneath the picker for whichever is selected.
-    // Visitor-first and strictly parallel ("Visitors can …") so the four read as one
-    // scale. `defaultAccessHint` above already establishes "without signing in", so
-    // these never repeat it. "Other pages open only for people with access." is the verbatim echo of
-    // `forwarding.visibility.publishedHint` — keep it identical in every locale.
     accessPrivateHint: 'Visitors can’t open anything — this library is members-only.',
-    accessPublishedHint: __OB_SAFE_EXPORT_VIEWER__
-      ? 'Visitors can open only the pages you explicitly publish. Everything else stays private.'
-      : 'Visitors can open only the pages you explicitly publish. Other pages open only for people with access.',
+    accessPublishedHint: 'Visitors can open only the pages you explicitly publish. Everything else stays private.',
     accessViewHint: 'Visitors can read every page in this library, but can’t change anything.',
     accessEditHint: 'Visitors can read and change every page in this library.',
-    // Claimed libraries never let a guest write, whatever the guest gate says
-    // (authorize: post-claim `canWrite` ignores `guestAccess`), so the line above
-    // would over-claim. Same frame, corrected second clause.
     accessEditHintClaimed: 'Visitors can read every page in this library. Only members can change pages.',
-    // An UNCLAIMED library judges everyone by the guest gate alone (authorize rule
-    // 0), so per-page publishing isn’t in force yet — say so plainly.
     accessUnclaimedCaveat: 'Until this library is claimed, anyone who can reach it can view every page.',
-    // `defaultVisibility:'authenticated'` reads as “only published pages” for a
-    // signed-out visitor, but not for a signed-in stranger.
     accessAuthenticatedCaveat: 'Anyone signed in can also read unpublished pages.',
     ownerLocked: 'Only the library owner can change this.',
     saveError: 'Couldn’t update access — {error}',
-  },
+  }} : {}),
   members: {
-    // The roster is now the "Members" section of the merged Sharing tab (SHR-5).
-    title: 'Members',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {title: 'Members'} : {}),
     description: 'People with a role on this library. Invite by email, change who can manage, and remove access.',
-    browserLocalNotice:
-      'This library lives only in this browser — no one else can reach it, so people you add here can’t open it yet. To share, publish a library from the OpenBook desktop app.',
-    youUser: 'You’re signed in as {name}.',
-    youGuest: 'You’re browsing as a guest.',
-    loading: 'Loading members…',
-    empty: 'No members yet. Invite someone above to get started.',
-    loadError: 'Couldn’t load members — {error}',
-    retry: 'Try again',
-    unavailable: 'This library’s server doesn’t support members yet.',
-    lockedTitle: 'Members are managed by admins',
-    locked: 'Ask a library admin to invite you or change a role.',
-    lockedRoleOwner: 'You can’t change the owner’s role',
-    lockedRoleSelf: 'You can’t change your own role here',
-    lockedRemoveOwner: 'You can’t remove the owner',
-    lockedRemoveSelf: 'You can’t remove yourself',
-    inviteLabel: 'Invite a member',
-    inviteHint: 'Enter an email address. An email invite is claimed when that person first signs in.',
-    invitePlaceholder: 'name@example.com',
+    browserLocalNotice: __OB_SAFE_EXPORT_VIEWER__ ? 'This library lives only in this browser — no one else can reach it, so people you add here can’t open it yet. To share, publish a library from the OpenBook desktop app.' : 'This library lives only in this browser, so people you add here can’t open it yet. To share a library, use the OpenBook desktop app.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {youUser: 'You’re signed in as {name}.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {youGuest: 'You’re browsing as a guest.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {loading: 'Loading members…'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {empty: 'No members yet. Invite someone above to get started.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {loadError: 'Couldn’t load members — {error}'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {retry: 'Try again'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {unavailable: 'This library’s server doesn’t support members yet.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {lockedTitle: 'Members are managed by admins'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {locked: 'Ask a library admin to invite you or change a role.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {lockedRoleOwner: 'You can’t change the owner’s role'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {lockedRoleSelf: 'You can’t change your own role here'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {lockedRemoveOwner: 'You can’t remove the owner'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {lockedRemoveSelf: 'You can’t remove yourself'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {inviteLabel: 'Invite a member'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {inviteHint: 'Enter an email address. An email invite is claimed when that person first signs in.'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {invitePlaceholder: 'name@example.com'} : {}),
     inviteRole: 'Role for the invite',
-    invite: 'Invite',
-    inviteError: 'Couldn’t invite — {error}',
-    listLabel: 'Current members',
-    roleAdmin: 'Admin',
-    roleViewer: 'Viewer',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {invite: 'Invite'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {inviteError: 'Couldn’t invite — {error}'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {listLabel: 'Current members'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {roleAdmin: 'Admin'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {roleViewer: 'Viewer'} : {}),
     changeRole: 'Change role for {name}',
-    statusActive: 'Active',
-    statusInvited: 'Invited',
-    statusSuspended: 'Suspended',
-    you: 'You',
-    owner: 'Owner',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {statusActive: 'Active'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {statusInvited: 'Invited'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {statusSuspended: 'Suspended'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {you: 'You'} : {}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {owner: 'Owner'} : {}),
     remove: 'Remove {name}',
     removeTitle: 'Remove {name}?',
-    removeBody: 'They’ll lose their role on this library. An email invite can be re-sent later.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {removeBody: 'They’ll lose their role on this library. An email invite can be re-sent later.'} : {}),
     removeConfirm: 'Remove',
     actionError: 'Couldn’t update member — {error}',
     // Delivery help (P0-2): inviting a member notifies no one. When the
     // library is published, give the owner the link to hand over and the
     // sign-in they must explain.
-    deliver: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {deliver: {
       hint: 'Invites aren’t emailed. Send people this library link — each opens it by signing in with the email you invited them as.',
       copy: 'Copy library link',
       copied: 'Copied',
-    },
+    }} : {}),
   },
   provenance: {
     edited: 'Edited',
@@ -3762,7 +3702,94 @@ export const en = {
     description: 'Back up, restore, and export your library data.',
   },
   // Settings → Access. {device} is `mac` or `computer`.
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: Record<'title' | 'description' | 'mac' | 'computer' | 'manage' | 'manageGroup' | 'showAll' | 'off' | 'copy' | 'copied' | 'done' | 'tryAgain' | 'failed' | 'adminOnly' | 'signedOut' | 'outdated' | 'fromShare' | 'loading' | 'private' | 'privateNone' | 'privateOneApp' | 'privateApps' | 'online' | 'onlineHint' | 'connecting' | 'offline' | 'offlineNoInternet' | 'offlineRetry' | 'offlineSignIn' | 'browser' | 'browserHint' | 'openTo' | 'belongsTo' | 'belongsToHint' | 'belongsToOther' | 'addressWith' | 'addressWithOther' | 'you' | 'onePerson' | 'people' | 'everyone' | 'everyoneSignedIn' | 'oneForm' | 'forms' | 'oneApp' | 'apps' | 'peopleTitle' | 'youHere' | 'youLabel' | 'noAccount' | 'anyoneReaching' | 'owner' | 'wholeLibrary' | 'onePage' | 'pages' | 'canEditOnePage' | 'canEditPages' | 'canView' | 'canEdit' | 'canManage' | 'waiting' | 'anyoneLink' | 'canAnswer' | 'formLink' | 'formPage' | 'formClosed' | 'inTrash' | 'appsTitle' | 'appsOff' | 'appsOffHint' | 'readOnly' | 'readWrite' | 'alsoWeb' | 'lastUsed' | 'justNow' | 'neverUsed' | 'editsWaitHint' | 'editsDirect' | 'directPages' | 'showPages' | 'webTitle' | 'webOff' | 'lanTitle' | 'lanDevices' | 'offlineStopped' | 'stillHere' | 'lanUnknownHint' | 'webIsOff' | 'webIsOffTitle' | 'elsewhereHint' | 'restElsewhere' | 'allReachingEdit' | 'allReachingView' | 'allSignedInEdit' | 'oneLink' | 'links' | 'noOwner' | 'commentSignedIn' | 'someInTrash' | 'someClosed' | 'suspended' | 'suspendedMember' | 'stillOnePage' | 'stillPages' | 'nothing' | 'onlyOpen' | 'anyoneSignedIn' | 'through' | 'anyoneFormLink' | 'anyoneFormPage' | 'linkedLibrary' | 'linkedLibraryHint' | 'webLater' | 'noApps' | 'editsWait' | 'editsDirectHint' | 'webOn' | 'webSignIn' | 'lanUnknown' | 'canComment' | 'memberPages' | 'defaultPages' | 'withAccount' | 'otherSignIns' | 'onlySignIns' | 'emailVia' | 'memberNoEmail' | 'personNoEmail' | 'inviteInvalid' | 'privateShared' | 'lanToo' | 'lanTitlePages' | 'lanTitleNone' | 'lanNone' | 'lanOpen', string>} : {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {visitors: Record<'question' | 'nothing' | 'shared' | 'every' | 'nothingHint' | 'nothingAccounts' | 'nothingUnowned' | 'noLinks' | 'canRead' | 'now' | 'everyHint' | 'comment' | 'commentHint' | 'edit' | 'nothingAtAddress' | 'signInAt' | 'networkEvery' | 'networkShared' | 'accounts' | 'accountsHint' | 'checking' | 'unread' | 'elsewhere' | 'ownerOnly' | 'usual' | 'usualHint' | 'openTitle' | 'openAddress' | 'closeTitle' | 'closeLibrary' | 'linkAny' | 'linkOne' | 'linkMany' | 'followAny' | 'followOne' | 'followMany' | 'signedInAny' | 'signedInOne' | 'signedInMany' | 'thosePages' | 'everyAll' | 'everySome' | 'everyAny' | 'linkOpen' | 'addedOne' | 'addedMany' | 'addedAny' | 'membersReach' | 'appsReach' | 'accountsOpen' | 'allOpen' | 'allChange' | 'allLose' | 'lose' | 'loseToo' | 'loseComments' | 'accountsLose' | 'accountsLoseToo' | 'membersLose' | 'everybodyLoses' | 'membersOpen' | 'back' | 'saved' | 'changed' | 'notOffered' | 'stillClosed' | 'stillOpen' | 'gateUnknown' | 'failed' | 'signIn' | 'signInHint' | 'appsStopOne' | 'appsStopMany' | 'turnOn' | 'belongs' | 'addMember' | 'memberHint' | 'memberSend' | 'memberSendLater' | 'addFailed' | 'removeBody' | 'removePages' | 'needsKnown', string> & {openHere: {mac: string; computer: string}; addressIs: {mac: string; computer: string}}} : {visitors: {
+    question: 'People who aren’t signed in can open',
+    nothing: 'Nothing',
+    shared: 'Only pages shared by link',
+    every: 'Every page',
+    nothingHint: 'Members and people you added to a page can still sign in and open their pages.',
+    nothingAccounts: 'So can anyone with an OpenBook account, for {pages}.',
+    nothingUnowned: 'Until this library has an owner, anyone signed in can open and change every page.',
+    noLinks: 'No page is shared by link yet.',
+    canRead: 'They can read them and send forms on them.',
+    now: '{pages} now.',
+    everyHint: 'Except pages with a stricter setting of their own.',
+    comment: 'They can also comment',
+    commentHint: 'That includes suggesting changes.',
+    edit: 'They can also change pages',
+    nothingAtAddress: 'Nothing at the web address',
+    signInAt: 'Everyone signs in at {host}.',
+    networkEvery: 'On this network, people who aren’t signed in can open every page.',
+    networkShared: 'On this network, people who aren’t signed in can open the pages shared by link.',
+    accounts: 'Nothing, but anyone with an OpenBook account opens every page',
+    accountsHint: 'This comes from an older setting. Choose “Nothing” to close the pages to everyone but members.',
+    checking: 'Checking who the web address lets in…',
+    unread: 'OpenBook couldn’t check who the web address lets in. Until then, nothing can be opened here.',
+    elsewhere: 'Its web address can ask everyone to sign in. That is set on the computer that keeps this library.',
+    ownerOnly: 'Only the library’s owner can change this.',
+    usual: 'New pages are open to',
+    usualHint: 'Also pages without a setting of their own.',
+    openTitle: 'Let people reach {host} without signing in?',
+    openAddress: 'Open web address',
+    closeTitle: 'Close this library to people who aren’t signed in?',
+    closeLibrary: 'Close library',
+    linkAny: 'the pages shared by link',
+    linkOne: 'the 1 page shared by link',
+    linkMany: 'the {pages} shared by link',
+    followAny: 'the pages that follow the library',
+    followOne: 'the 1 page that follows the library',
+    followMany: 'the {pages} that follow the library',
+    signedInAny: 'the pages set to “Anyone signed in”',
+    signedInOne: 'the 1 page set to “Anyone signed in”',
+    signedInMany: 'the {pages} set to “Anyone signed in”',
+    thosePages: 'those pages',
+    everyAll: 'Anyone can open all {pages}.',
+    everySome: 'Anyone can open {pages} without signing in.',
+    everyAny: 'Anyone can open every page without a stricter setting of its own, without signing in.',
+    linkOpen: 'Anyone with the link can open {pages}.',
+    addedOne: 'The 1 person you added to a page can open it at this address.',
+    addedMany: 'The {n} people you added to pages can open them at this address.',
+    addedAny: 'People you added to pages can open them at this address.',
+    membersReach: 'Members of this library can open their pages at this address.',
+    appsReach: 'Connected apps can use this address.',
+    accountsOpen: 'Anyone with an OpenBook account can open {pages}.',
+    allOpen: 'Anyone who can reach this library can open every page, without signing in.',
+    allChange: 'Anyone who can reach this library can open and change every page, without signing in.',
+    allLose: 'People who aren’t signed in can no longer open any page.',
+    lose: 'People who aren’t signed in can no longer open {pages}.',
+    loseToo: 'They can no longer open {pages}.',
+    loseComments: 'They can no longer comment.',
+    accountsLose: 'People with an OpenBook account who aren’t members can no longer open {pages}. Members and people you added keep them.',
+    accountsLoseToo: 'People with an OpenBook account who aren’t members can no longer open {pages} either. Members and people you added keep them.',
+    membersLose: 'Members can no longer open {pages}. Admins and people you added keep them.',
+    everybodyLoses: 'Only admins and people you added can still open {pages}.',
+    membersOpen: 'Members of this library can open {pages}.',
+    back: 'The pages keep their own settings, so you can bring this back by choosing again.',
+    saved: 'Saved.',
+    changed: 'Something changed in the meantime. Check what holds now, then choose again.',
+    notOffered: 'This can’t be chosen any more. What holds now is shown here.',
+    stillClosed: 'The web address still asks everyone to sign in. Try again.',
+    stillOpen: 'The web address still lets people in without signing in. Try again.',
+    gateUnknown: 'OpenBook couldn’t check who the web address lets in now.',
+    failed: 'OpenBook couldn’t save this. Check what holds now, then try again.',
+    signIn: 'Everyone signs in at the web address',
+    signInHint: 'Nobody reaches this library at {host} without signing in. Connected apps can’t use this address then.',
+    appsStopOne: '1 connected app will stop working at this address.',
+    appsStopMany: '{n} connected apps will stop working at this address.',
+    turnOn: 'Turn on',
+    belongs: 'This library belongs to {owner}.',
+    addMember: 'Add a member',
+    memberHint: 'Members can open every page that is open to members. Admins manage the library.',
+    memberSend: 'Send {who} the library’s address. They sign in there with that email address.',
+    memberSendLater: 'Once the web address is on, send it to {who}. They sign in there with that email address.',
+    addFailed: 'OpenBook couldn’t add them: {error}',
+    removeBody: 'They can no longer open the pages that are open to members.',
+    removePages: 'Pages you shared with them stay shared.',
+    needsKnown: 'OpenBook couldn’t check who can open this library, so this network can’t be turned on now.',
+    openHere: {mac: 'To turn this on, open the library on this Mac first.', computer: 'To turn this on, open the library on this computer first.'},
+    addressIs: {mac: 'Open this library from other devices, and share pages. It works while this Mac is on.', computer: 'Open this library from other devices, and share pages. It works while this computer is on.'},
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: Record<'title' | 'onlineUnread' | 'description' | 'mac' | 'computer' | 'manage' | 'manageGroup' | 'showAll' | 'off' | 'copy' | 'copied' | 'done' | 'tryAgain' | 'failed' | 'adminOnly' | 'signedOut' | 'outdated' | 'fromShare' | 'loading' | 'private' | 'privateNone' | 'privateOneApp' | 'privateApps' | 'online' | 'onlineHint' | 'connecting' | 'offline' | 'offlineNoInternet' | 'offlineRetry' | 'offlineSignIn' | 'browser' | 'browserHint' | 'openTo' | 'belongsTo' | 'belongsToHint' | 'belongsToOther' | 'addressWith' | 'addressWithOther' | 'you' | 'onePerson' | 'people' | 'everyone' | 'everyoneSignedIn' | 'oneForm' | 'forms' | 'oneApp' | 'apps' | 'peopleTitle' | 'youHere' | 'youLabel' | 'noAccount' | 'anyoneReaching' | 'owner' | 'wholeLibrary' | 'onePage' | 'pages' | 'canEditOnePage' | 'canEditPages' | 'canView' | 'canEdit' | 'canManage' | 'waiting' | 'anyoneLink' | 'canAnswer' | 'formLink' | 'formPage' | 'formClosed' | 'inTrash' | 'appsTitle' | 'appsOff' | 'appsOffHint' | 'readOnly' | 'readWrite' | 'alsoWeb' | 'lastUsed' | 'justNow' | 'neverUsed' | 'editsWaitHint' | 'editsDirect' | 'directPages' | 'showPages' | 'webTitle' | 'webOff' | 'lanTitle' | 'lanDevices' | 'offlineStopped' | 'stillHere' | 'lanUnknownHint' | 'webIsOff' | 'webIsOffTitle' | 'elsewhereHint' | 'restElsewhere' | 'allReachingEdit' | 'allReachingView' | 'allSignedInEdit' | 'oneLink' | 'links' | 'noOwner' | 'commentSignedIn' | 'someInTrash' | 'someClosed' | 'suspended' | 'suspendedMember' | 'stillOnePage' | 'stillPages' | 'nothing' | 'onlyOpen' | 'anyoneSignedIn' | 'through' | 'anyoneFormLink' | 'anyoneFormPage' | 'linkedLibrary' | 'linkedLibraryHint' | 'webLater' | 'noApps' | 'editsWait' | 'editsDirectHint' | 'webOn' | 'webSignIn' | 'lanUnknown' | 'canComment' | 'memberPages' | 'defaultPages' | 'withAccount' | 'otherSignIns' | 'onlySignIns' | 'emailVia' | 'memberNoEmail' | 'personNoEmail' | 'inviteInvalid' | 'privateShared' | 'lanToo' | 'lanTitlePages' | 'lanTitleNone' | 'lanNone' | 'lanOpen', string>} : {
     access: {
       title: 'Access',
       description: 'Who and what can open this library.',
@@ -3771,7 +3798,6 @@ export const en = {
       manage: 'Manage',
       manageGroup: 'Manage: {group}',
       showAll: 'Show all {n}',
-      off: 'Off',
       copy: 'Copy',
       copied: 'Copied',
       done: 'Done',
@@ -3787,6 +3813,7 @@ export const en = {
       privateOneApp: 'You and 1 app can open this library.',
       privateApps: 'You and {n} apps can open this library.',
       online: 'On the web: {who}',
+      onlineUnread: 'The web address is on',
       onlineHint: 'Works while OpenBook is open and this {device} is awake.',
       connecting: 'Connecting…',
       offline: 'Web address offline',
@@ -3847,8 +3874,7 @@ export const en = {
       webTitle: 'Web address',
       webOff: 'Open this library from your other devices, and share it.',
       lanTitle: 'This network',
-      lanDevices: 'Other devices on this network',
-      offlineStopped: 'It isn’t reconnecting by itself. Choose Manage next to “Web address”.',
+      offlineStopped: 'It isn’t reconnecting by itself. See “Web address” below.',
       stillHere: 'The library still opens on this {device}.',
       lanUnknownHint: 'Couldn’t check whether other devices on this network can connect.',
       webIsOff: 'The web address is off.',
@@ -3880,11 +3906,7 @@ export const en = {
       noApps: 'No agents or apps have access.',
       editsWait: 'Changes to existing pages wait for review',
       editsDirectHint: 'Read & write apps change pages without review, except pages set to wait for it.',
-      webOn: 'For everyone with access above, and apps allowed over the web. The owner can open everything.',
-      webSignIn: 'Only after signing in, with the access shown above. The owner can open everything.',
-      lanUnknown: 'Couldn’t check whether they can connect.',
       privateShared: 'Others can open what you shared once the web address is on. This network shows only the pages that anyone with the link can open.',
-      lanOpen: 'View only: {pages}',
       lanToo: 'Anyone on this network can view {pages}.',
       lanTitlePages: 'Anyone on this network can view {pages}',
       lanTitleNone: 'Open to this network, but no page opens there',
@@ -3991,9 +4013,9 @@ export const en = {
       noRequestOther: 'Check the address and the token in the app, then restart it.',
       remoteAddress: 'Address for remote apps',
       remoteNoAddress: 'Remote apps need your library’s web address, and it’s off. Turn on “{toggle}” under “{tab}” first.',
-      remoteClosed: 'Remote apps can’t use this address while “{setting}” is set to “{value}”. You can change that under “{tab}”.',
+      remoteClosed: 'Remote apps can’t use this address while “{setting}” is on. You can change that under “{tab}”.',
       remoteOffline: 'Your library’s web address is offline right now, so remote apps can’t reach it. You can check it under “{tab}”.',
-      remoteUnread: 'OpenBook couldn’t check who can open this address. Remote apps can use it only if “{setting}” under “{tab}” lets everyone in.',
+      remoteUnread: 'OpenBook couldn’t check who this address lets in. Remote apps can use it only while “{setting}” under “{tab}” is off.',
       commandKeepsToken: 'The command contains the token. Claude Code keeps it in its settings, and Terminal may keep it in its history.',
       otherLibrary: 'This token works only for the library you have open, at {address}. OpenBook gives finished commands only for the library on this computer.',
       connectTitle: 'Connect Claude Code or another app',

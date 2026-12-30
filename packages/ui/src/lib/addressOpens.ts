@@ -7,13 +7,13 @@ import {showToast} from '@/components/ui/toast';
 import {databaseRows} from '@/lib/networkAudience';
 
 type Say = (key: TKey, vars?: Record<string, string | number>) => string;
-interface Pages {pages: number; rows: number}
+export interface Pages {pages: number; rows: number}
 
 const some = ({pages, rows}: Pages): boolean => pages + rows > 0;
 const both = (...all: Pages[]): Pages => all.reduce((a, b) => ({pages: a.pages + b.pages, rows: a.rows + b.rows}), {pages: 0, rows: 0});
 
 /** "14 pages and 40 database rows": to go into a sentence. */
-function count(t: Say, {pages, rows}: Pages): string {
+export function countPages(t: Say, {pages, rows}: Pages): string {
   const text = t(pages === 1 ? 'access.onePage' : 'access.pages', {n: pages});
   return rows === 0 ? text : pages === 0 ? databaseRows(t, rows) : t('networkView.withRows', {pages: text, rows: databaseRows(t, rows)});
 }
@@ -27,8 +27,8 @@ export function opensAtAddress(t: Say, {guestAccess, defaultVisibility: usual, p
   // With visitors turned away, what is open to them still opens for everybody with an account.
   const accounts = both(pagesBy.authenticated, usual === 'authenticated' ? pagesBy.usual : both(), ...(visitors ? [] : [usual === 'public' ? every : link]));
   return [
-    visitors && (usual === 'public' ? some(every) && t('sharePage.opensEvery', {pages: count(t, every)}) : some(link) && t('sharePage.opensLinks', {pages: count(t, link)})),
-    some(accounts) && t('sharePage.opensAccountPages', {pages: count(t, accounts)}),
+    visitors && (usual === 'public' ? some(every) && t('sharePage.opensEvery', {pages: countPages(t, every)}) : some(link) && t('sharePage.opensLinks', {pages: countPages(t, link)})),
+    some(accounts) && t('sharePage.opensAccountPages', {pages: countPages(t, accounts)}),
   ].filter((line) => line !== false);
 }
 

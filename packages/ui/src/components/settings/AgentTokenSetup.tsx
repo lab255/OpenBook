@@ -1,9 +1,8 @@
 import {useEffect, useRef, useState, type ReactNode, type Ref} from 'react';
 import {Check, ChevronDown, ChevronRight, Copy, Loader2} from 'lucide-react';
-import type {AgentTokenMeta, CreatedAgentToken, SiteVisibility} from '@book.dev/sdk';
+import {isAddressClosed, type AgentTokenMeta, type CreatedAgentToken} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useForwarding, useTranslation} from '@/providers';
-import type {TKey} from '@/i18n';
 import {Button} from '@/components/ui/button';
 import {copyText} from '@/lib/pageActions';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
@@ -37,24 +36,16 @@ export function useRemoteEndpoint(): string | null {
   return publishedHost ? `https://${publishedHost}/api/mcp` : null;
 }
 
-/** Scopes at which an address turns away callers that aren't signed in, apps included. */
-const CLOSED_SCOPE: Partial<Record<SiteVisibility, TKey>> = {
-  restricted: 'forwarding.visibility.private',
-  authenticated: 'forwarding.visibility.authenticated',
-  members: 'forwarding.visibility.members',
-};
-
 /** Why remote apps can't get in, if they can't: the address is off, offline or closed. */
 function RemoteNotice() {
   const {t} = useTranslation();
   const {enabled, publishedHost, siteVisibility, siteVisibilityUnread} = useForwarding();
-  const tab = t('settings.tab.sharing');
-  const setting = t('forwarding.visibility.label');
-  const closed = siteVisibility ? CLOSED_SCOPE[siteVisibility] : undefined;
+  const tab = t('settings.tab.access');
+  const setting = t('visitors.signIn');
   let notice: string | null = null;
   if (!enabled) notice = t('agents.remoteNoAddress', {toggle: t('forwarding.toggle'), tab});
   else if (!publishedHost) notice = t('agents.remoteOffline', {tab});
-  else if (closed) notice = t('agents.remoteClosed', {setting, value: t(closed), tab});
+  else if (isAddressClosed(siteVisibility)) notice = t('agents.remoteClosed', {setting, tab});
   else if (siteVisibilityUnread) notice = t('agents.remoteUnread', {setting, tab});
   return notice && <p className="text-xs text-muted-foreground">{notice}</p>;
 }

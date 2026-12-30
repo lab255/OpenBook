@@ -157,11 +157,15 @@ interface ForwardingContextValue {
   siteVisibilityBusy: boolean;
   /**
    * Set the published site's audience scope via the existing account route
-   * (`PATCH /api/sites/:id`, owner-only + whitelist-validated server-side). A no-op
-   * when not published. The desktop only ever runs this on the owner's own device
-   * under their device bearer token, so it can't widen anyone else's exposure.
+   * (`PATCH /api/sites/:id`, owner-only + whitelist-validated server-side). The desktop
+   * only ever runs this on the owner's own device under their device bearer token, so it
+   * can't widen anyone else's exposure. The answer is what the account says afterwards,
+   * whatever became of the request, or `undefined` if that can't be read.
    */
-  setSiteVisibility: (v: SiteVisibility) => Promise<void>;
+  setSiteVisibility: (v: SiteVisibility) => Promise<SiteVisibility | undefined>;
+  /** Read the audience scope again. `undefined` if it can't be, or without an address; it is
+   *  then {@link siteVisibilityUnread}. Optional for the same reason as that. */
+  readSiteVisibility?: () => Promise<SiteVisibility | undefined>;
   busy: boolean;
   error: string | null;
   errorClass: ForwardingErrorClass | null;
@@ -852,42 +856,38 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // for anyone not signed in. Reading the true scope here lets the Share dialog /
   // Sharing tab say so honestly (and offer the one-flip fix) instead of implying
   // "anyone with the link" works. Cleared the moment we're not published.
-  useEffect(() => {
+  const visReads = useRef(0);
+  const readSiteVisibility = useCallback(async () => {
     const client = clientRef.current;
+    const read = ++visReads.current;
+    const now = await client?.getSiteVisibility().catch(() => undefined);
+    // Only the last answer counts, and only for the address it is about.
+    if (read !== visReads.current || client !== clientRef.current) return undefined;
+    if (now) setSiteVis(now);
+    setSiteVisUnread(!!client && !now); // the last value may no longer hold
+    return now;
+  }, []);
+  useEffect(() => {
+    visReads.current += 1;
+    setSiteVis(null);
     setSiteVisUnread(false);
-    if (!publishedHost || !client) {
-      setSiteVis(null);
-      return;
-    }
-    let live = true;
-    client
-      .getSiteVisibility()
-      .then((v) => live && setSiteVis(v))
-      .catch(() => live && setSiteVisUnread(true)); // the control stays unshown; no false claim
-    return () => {
-      live = false;
-    };
-  }, [publishedHost]);
+    if (publishedHost) void readSiteVisibility();
+  }, [publishedHost, readSiteVisibility]);
 
   // Flip the published site's audience scope through the EXISTING owner-only account
   // route. This never changes an access DEFAULT and only ever runs on the owner's own
   // device (their device bearer token), so it can't widen anyone else's exposure — the
   // account still whitelist-validates + enforces ownership server-side.
   const setSiteVisibility = useCallback(async (v: SiteVisibility) => {
-    const client = clientRef.current;
-    if (!client) return;
     setSiteVisBusy(true);
     try {
-      setSiteVis(await client.setSiteVisibility(v));
-      setSiteVisUnread(false);
-    } catch {
-      // Leave the shown value as the last-known server truth (never optimistic) and
-      // tell the owner it didn't stick, so the UI can't imply a change that didn't land.
-      showToast({message: t('forwarding.visibility.error')});
+      // The answer can get lost after the change was made, so it is what is read then that counts.
+      await clientRef.current?.setSiteVisibility(v).catch(() => undefined);
+      return await readSiteVisibility();
     } finally {
       setSiteVisBusy(false);
     }
-  }, []);
+  }, [readSiteVisibility]);
 
   /** Turned on by a person: the address is that of the account in use. One that is on
    *  already keeps its account, and is only tried again. */
@@ -970,7 +970,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // sets `enabled`, and the single resume-on-launch effect above opens the one
   // ForwardingClient (so `disable()` can always stop it — a client started here
   // would be orphaned and stay published after an off flip). The claim warning is
-  // shown before the flip even when signed out (see SharingPublishingSettings), so
+  // shown before the flip even when signed out (see Settings → Access), so
   // the irreversible claim this may perform was consented to by that flip.
   useEffect(() => {
     if (!signInPending || !connected || !token) return;
@@ -1040,7 +1040,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         onAction: () =>
           setHud((draft) => {
             draft.settings.open = true;
-            draft.settings.tab = 'sharing';
+            draft.settings.tab = 'access';
             draft.settings.section = null;
             return draft;
           }),
@@ -1146,12 +1146,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const value = useMemo<ForwardingContextValue>(
     () => ({
       supported, enabled, status, host, publishedHost, otherLibrary,
-      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     }),
     [
       supported, enabled, status, host, publishedHost, otherLibrary,
-      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     ],
   );

@@ -68,10 +68,10 @@ for (const width of [1280, 390]) {
     await openSection('Backups & data');
     await expect(page.getByText('Backup & restore',{exact:true})).toBeVisible();
     await capture('settings-backups');
-    await openSection('Sharing & publishing');
-    await page.getByRole('heading',{name:'Invite a member',exact:true}).scrollIntoViewIfNeeded();
-    await capture('settings-members-invite');
-    await page.getByRole('heading',{name:'Current members',exact:true}).scrollIntoViewIfNeeded();
+    await openSection('Access');
+    await expect(page.getByRole('radiogroup',{name:'People who aren’t signed in can open'})).toBeVisible();
+    await capture('settings-access');
+    await page.getByRole('region',{name:'People',exact:true}).scrollIntoViewIfNeeded();
     await capture('settings-members-roster');
     await openSection('Profile');
     await page.locator('#ob-profile-avatar').click();

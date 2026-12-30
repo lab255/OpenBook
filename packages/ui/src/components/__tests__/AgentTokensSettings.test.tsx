@@ -359,7 +359,7 @@ describe('connecting an app over the web', () => {
     goOnline(null);
     forwarding.siteVisibilityUnread = true;
     const {container} = await open({remote: true});
-    expect(container.textContent).toContain('OpenBook couldn’t check who can open this address.');
+    expect(container.textContent).toContain('OpenBook couldn’t check who this address lets in.');
   });
 
   it.each<SiteVisibility>(['restricted', 'authenticated', 'members'])('says when the address turns apps away (%s)', async (visibility) => {
