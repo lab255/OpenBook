@@ -19,7 +19,7 @@ const MAKES: Record<ProposalKind, TKey> = {page: 'review.makePage', row: 'review
 /** What a card names without showing it: one of them, and several. */
 const PARTS: Record<ProposalPart, [TKey, TKey]> = {
   text: ['review.moreText', 'review.moreText'], formula: ['review.formula', 'review.formulas'], embed: ['review.embed', 'review.embeds'], image: ['review.image', 'review.images'],
-  table: ['review.tableOne', 'review.tables'], link: ['review.link', 'review.links'], other: ['review.other', 'review.others'],
+  table: ['review.tableOne', 'review.tables'], link: ['review.link', 'review.links'], other: ['review.other', 'review.others'], file: ['review.file', 'review.files'],
 };
 const SMALL_LINK = 'ob-hit ob-hit-line inline-flex items-center gap-1 self-start text-[11px] transition-colors';
 /** The line of properties ends at the edge of the card, long before this many. */
@@ -52,8 +52,10 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
   const {kind, status, sender, shown, made, comments = []} = proposal;
   const [showThread, setShowThread] = useState(comments.length > 0);
   const Chevron = showThread ? ChevronDown : ChevronRight;
-  const nameless = isBlank(sender.name);
   const visitor = visitorName(sender) !== undefined;
+  const nameless = isBlank(sender.name) || (visitor && !visitorName(sender));
+  /** Something that nobody signed in for, and that gave no name. */
+  const strangeApp = sender.app && visitor && nameless;
   const Sender = visitor ? CircleDashed : sender.app ? Bot : nameless ? HelpCircle : User;
   const named = (name: string, longest?: number) => shownName(isBlank(name) ? t('common.untitled') : name, longest);
 
@@ -86,16 +88,17 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
     what: new Intl.ListFormat(locale, {type: 'conjunction'}).format(also.map(({part, count}) => t(PARTS[part][count === 1 ? 0 : 1], {count}))),
   });
   /** What happens, for whom, and what doesn't. */
-  const consequences = ({shown: about}: StoredProposal): ReactNode => about && (
+  const consequences = ({shown: about, canAccept}: StoredProposal): ReactNode => about && (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
       <p className="break-words">{t(MAKES[kind], {page: named(kind === 'row' && about.database ? about.database : page)})}</p>
       <p>{t(about.opensTo === 'members' ? 'review.members' : 'review.invited')}</p>
       {about.sharedAround && <p>{t(about.opensTo === 'members' ? (kind === 'row' ? 'review.rowSharedOpen' : 'review.sharedOpen') : kind === 'row' ? 'review.rowShared' : 'review.shared')}</p>}
       <p>{t('review.deletes')}</p>
       {!about.fits && <p className="text-destructive">{t('review.unfit')}</p>}
+      {!canAccept && <p data-proposal-needs className="text-foreground">{t('review.needsAdmin')}</p>}
     </div>
   );
-  const accept = (about: StoredProposal) => (
+  const accept = (about: StoredProposal) => about.canAccept && (
     <Button size="sm" data-proposal-accept disabled={busy || !about.shown?.fits} onClick={() => void decide(onAccept, about, 'review.again')}>
       <Check className="size-3.5" />
       {t('review.accept')}
@@ -113,8 +116,8 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
       {/* Once decided, all but the way to the new page steps back. */}
       <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1', status !== 'open' && 'opacity-70')}>
         <Sender className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 break-words text-xs font-medium" dir="auto">{visitor ? bareName(t, sender) : nameless ? t(sender.app ? 'review.someApp' : 'review.someone') : visibleText(sender.name)}</span>
-        {needsMark(sender) && <AuthorMark>{t('review.visitorMark')}</AuthorMark>}
+        <span className="min-w-0 break-words text-xs font-medium" dir="auto">{visitor && !strangeApp ? bareName(t, sender) : nameless ? t(sender.app ? 'review.someApp' : 'review.someone') : visibleText(sender.name)}</span>
+        {(needsMark(sender) || strangeApp) && <AuthorMark>{t('review.visitorMark')}</AuthorMark>}
         <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{t(KIND[kind])}</span>
         {sender.removed && <span className="text-[11px] text-muted-foreground">{t('review.appRemoved')}</span>}
         <span className="flex-1" />

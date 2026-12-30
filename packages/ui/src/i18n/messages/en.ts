@@ -167,6 +167,9 @@ export const en = {
     links: string;
     other: string;
     others: string;
+    file: string;
+    files: string;
+    needsAdmin: string;
     someone: string;
     deletes: string;
     all: string;
@@ -288,6 +291,9 @@ export const en = {
       links: '{count} links',
       other: 'another block',
       others: '{count} other blocks',
+      file: 'a file',
+      files: '{count} files',
+      needsAdmin: 'Only the owner and admins can accept this, because it adds a page to the library.',
       someone: 'Unknown sender',
       deletes: 'Rejecting deletes the proposed content.',
       all: 'Show everything',

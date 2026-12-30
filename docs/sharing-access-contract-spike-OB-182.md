@@ -211,7 +211,9 @@ What the tests cover:
   is in the trash. Whoever only reaches it through a general setting from above does not.
 - **Search** ranks the pages that somebody could find in the lists, by the same rules.
 - **Proposals.** A page, row or database that an app proposes isn't in the
-  library until a person who can edit the page it waits on accepts it. It then opens
+  library until a person accepts it who may make it: for a row, whoever can edit the page
+  it waits on; for a page or a database, somebody of them who may also add pages to the
+  library. It then opens
   to nobody but the members: it stays out of the share around it. Where only
   invited people can open what is there, where visitors could open it anyway, or where its
   database is shared, it starts out for invited people only, and that is its own setting:

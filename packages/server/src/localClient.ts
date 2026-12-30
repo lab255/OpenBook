@@ -758,7 +758,7 @@ export class LocalDataClient implements DataClient {
   }
 
   listPageEdits(pageId: string, limit?: number): Promise<StoredEdit[]> {
-    return this.store.listEdits(pageId, limit, false);
+    return this.store.listEdits(pageId, limit, ['comment', 'suggestion', 'proposal']);
   }
 
   // ── Sharing: per-page visibility scope + ACL (OB-182 §1.1; OB-191/203) ────────

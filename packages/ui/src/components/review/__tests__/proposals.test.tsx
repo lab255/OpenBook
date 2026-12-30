@@ -19,10 +19,10 @@ import {ReviewPaneBody} from '../ReviewPaneBody';
 const shown: ProposalShown = {name: 'Plan', lines: ['First line'], also: [], opensTo: 'members', sharedAround: false, fits: true};
 const proposal = (over: Partial<StoredProposal> = {}, about: Partial<ProposalShown> = {}): StoredProposal => ({
   id: 'p1', pageId: 'up', kind: 'page', status: 'open', sender: {name: 'Claude (agent)', app: true, removed: false}, createdAt: '2026-12-30T00:00:00.000Z', decidedAt: null,
-  shown: {...shown, ...about}, fingerprint: 'print', ...over,
+  shown: {...shown, ...about}, fingerprint: 'print', canAccept: true, ...over,
 });
 const show = async (...proposals: StoredProposal[]) => {
-  client.listProposals.mockResolvedValue({canAccept: true, proposals});
+  client.listProposals.mockResolvedValue({canDecide: true, proposals});
   await act(async () => { render(<I18nProvider><ReviewPaneBody /></I18nProvider>); });
 };
 const press = (name: string, where = screen as Pick<typeof screen, 'getByRole'>) => act(async () => { fireEvent.click(where.getByRole('button', {name})); });
@@ -98,6 +98,9 @@ describe('a new page that waits', () => {
     await show(proposal({}, {also: [{part: 'text', count: 1}, {part: 'image', count: 3}, {part: 'link', count: 2}]}));
     expect(card('also')).toBe('Also has more text, 3 pictures, and 2 links.');
     cleanup();
+    await show(proposal({}, {also: [{part: 'image', count: 1}, {part: 'file', count: 1}]}));
+    expect(card('also')).toBe('Also has a picture and a file.');
+    cleanup();
     await show(proposal({kind: 'database'}, {lines: [], columns: [{name: 'Genre', type: 'multi_select', options: ['Novel']}, {name: 'Rat\u202Eing', type: 'rating'}]}));
     expect(card('properties')).toBe('Genre, Rat\uFFFDing');
     cleanup();
@@ -127,8 +130,31 @@ describe('a new page that waits', () => {
     expect(text()).toMatch(/^Visitor/);
     expect(document.querySelector('[data-author-mark]')).toBeNull();
     cleanup();
+    // An app that nobody signed in for.
+    await show(proposal({sender: {name: 'Visitor', visitor: '', app: true, removed: false}}));
+    expect(text()).toMatch(/^An app/);
+    expect(document.querySelector('[data-author-mark]')!.textContent).toBe('visitor');
+    cleanup();
     await show(proposal());
     expect(document.querySelector('[data-author-mark]')).toBeNull();
+  });
+
+  it('says who can accept it to somebody who can\'t, and has no button for it', async () => {
+    for (const canAccept of [false, undefined]) {
+      client.getProposal.mockResolvedValue(proposal({canAccept}));
+      await show(proposal({canAccept}));
+      expect(screen.queryByRole('button', {name: 'Accept'})).toBeNull();
+      expect(screen.getByText(/Only the owner and admins can accept this/)).toBeTruthy();
+      await press('Show everything');
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.queryByRole('button', {name: 'Accept'})).toBeNull();
+      expect(dialog.getByText(/Only the owner and admins can accept this/)).toBeTruthy();
+      await press('Reject', dialog);
+      expect(client.rejectProposal).toHaveBeenLastCalledWith('p1');
+      cleanup();
+    }
+    await show(proposal());
+    expect(screen.queryByText(/Only the owner and admins can accept this/)).toBeNull();
   });
 
   it('shows what was said about it before, without room for more', async () => {

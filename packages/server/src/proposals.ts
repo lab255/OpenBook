@@ -53,6 +53,8 @@ export interface ProposalStore {
   live(tx: Db, pageId: string): Promise<void>;
   /** `null` when there is no such page. */
   decide(tx: Db, who: Principal, pageId: string): Promise<Decision | null>;
+  /** Whether somebody may add pages to the library. */
+  mayAdd(tx: Db, who: Principal): Promise<boolean>;
   database(tx: Db, pageId: string): Promise<StoredDatabase | null>;
   /** Kept by the server, not by people. */
   managed(tx: Db, databaseId: string): Promise<boolean>;
@@ -175,11 +177,44 @@ function columnOf({name, type, options}: Record<string, unknown>): Record<string
 
 const COUNTED: Readonly<Record<string, ProposalPart>> = {formula: 'formula', htmlArtifact: 'embed', image: 'image', table: 'table', linkcard: 'link'};
 const PLAIN: ReadonlySet<string> = new Set([...TEXT_BLOCK_TYPES, ...CONTAINER_BLOCK_TYPES, 'divider']);
-const PARTS: readonly ProposalPart[] = ['text', 'formula', 'embed', 'image', 'table', 'link', 'other'];
+const PARTS: readonly ProposalPart[] = ['text', 'formula', 'embed', 'image', 'table', 'link', 'other', 'file'];
 
-/** What is in the blocks beside the lines that a card shows. */
-function besideLines(blocks: readonly ProjectedBlock[], all: boolean): ProposalShown['also'] {
+const FILE_PATH = /^\/api\/assets\/([0-9a-f]{64})/;
+/** The file that a value stands for, by its id or as an address in this library. */
+const fileOf = (key: string, value: unknown): string | null =>
+  typeof value !== 'string' || !value ? null : key === 'assetId' ? value : FILE_PATH.exec(value)?.[1] ?? null;
+
+/** The files that some content is meant to show. Text (`t`) that only mentions one doesn't count. */
+function namedFiles(content: unknown): string[] {
+  const found = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, each] of Object.entries(value)) {
+      const file = key === 't' ? null : fileOf(key, each);
+      if (file) found.add(file);
+      walk(each);
+    }
+  };
+  walk(content);
+  return [...found];
+}
+
+/** The files that a picture or an embed shows, and that a card so counts as one of those. */
+function shownFiles(blocks: readonly ProjectedBlock[], found = new Set<string>()): Set<string> {
+  for (const {type, props, children} of blocks) {
+    const file = type === 'image' ? fileOf('assetId', props?.assetId) ?? fileOf('src', props?.src) : type === 'htmlArtifact' ? fileOf('assetId', props?.assetId) : null;
+    if (file) found.add(file);
+    shownFiles(children ?? [], found);
+  }
+  return found;
+}
+
+/** What is in the blocks beside the lines that a card shows. `files` are all that go along. */
+function besideLines(blocks: readonly ProjectedBlock[], all: boolean, files: readonly string[]): ProposalShown['also'] {
   const count = new Map<ProposalPart, number>(all ? [] : [['text', 1]]);
+  const shown = shownFiles(blocks);
+  const more = files.filter((id) => !shown.has(id)).length;
+  if (more) count.set('file', more);
   const add = (part: ProposalPart) => count.set(part, (count.get(part) ?? 0) + 1);
   const walk = (list: readonly ProjectedBlock[]): void => {
     for (const {type, text, props, children} of list) {
@@ -258,7 +293,12 @@ export class Proposals {
       if (unstorable(name) || unstorable(content)) refuse(400, 'The text has characters that can\'t be stored.');
       const text = JSON.stringify(content);
       if (new TextEncoder().encode(name + text).length > PROPOSAL_MAX_BYTES) refuse(413, 'A proposal can hold 1 MB. Send a shorter one.');
-      const sender = {...senderOf(who), ...(app && isPerson(who) ? {name: '', app, visitor: false} : {})};
+      // Until this is stored, nothing that is decided here lets go of a file it needs.
+      await this.holdFiles(tx, pageId);
+      const has = new Set(await this.filesOf(tx, pageId, text));
+      const missing = namedFiles(content).filter((file) => !has.has(file));
+      if (missing.length) refuse(400, `This page doesn't have the file ${missing[0].slice(0, 80)}. Upload it to this page again, then send the proposal with the id you get.`);
+      const sender = {...senderOf(who), ...(app && isPerson(who) ? {name: '', app} : {})};
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`proposals:${sender.key}`]);
       const [{waiting}] = await tx.query<{waiting: number | string}>('SELECT count(*) AS waiting FROM proposals WHERE sender_key = $1 AND status = \'open\'', [sender.key]);
       if (Number(waiting) >= PROPOSALS_WAITING_MAX) refuse(429, `${PROPOSALS_WAITING_MAX} proposals are waiting already. Someone has to accept or reject some of them first.`);
@@ -272,10 +312,10 @@ export class Proposals {
     });
   }
 
-  /** What waits at a page, and what was decided there. Empty for anybody who can't accept. */
+  /** What waits at a page, and what was decided there. Empty for anybody who can't decide. */
   async list(pageId: string, who: Principal): Promise<ProposalList> {
     const {db} = this.store;
-    if (!await this.canDecide(db, who, pageId)) return {canAccept: false, proposals: []};
+    if (!await this.canDecide(who, pageId)) return {canDecide: false, proposals: []};
     const rows = await db.query<Row>(`SELECT ${COLS} FROM proposals p WHERE p.page_id = $1 ORDER BY p.created_at DESC, p.id`, [pageId]);
     const proposals: StoredProposal[] = [];
     for (const row of rows) {
@@ -283,7 +323,7 @@ export class Proposals {
       delete proposal.shown?.blocks;
       proposals.push(proposal);
     }
-    return {canAccept: true, proposals: await this.around(db, who, pageId, rows, proposals)};
+    return {canDecide: true, proposals: await this.around(db, who, pageId, rows, proposals)};
   }
 
   async get(id: string, who: Principal): Promise<StoredProposal> {
@@ -291,15 +331,17 @@ export class Proposals {
     return (await this.around(this.store.db, who, row.page_id, [row], [await this.describe(this.store.db, row)]))[0];
   }
 
-  /** Adds the pages that were made, for a reader who can open them, and the comments. */
+  /** Adds the pages that were made, for a reader who can open them, the comments, and whether
+   *  the reader may accept it. */
   private async around(tx: Db, who: Principal, pageId: string, rows: Row[], proposals: StoredProposal[]): Promise<StoredProposal[]> {
     const made = new Map(rows.filter(({status}) => status === 'accepted').map((row) => [row.id, row.new_id]));
     const names = made.size ? await this.store.openable(tx, who, [...made.values()]) : new Map<string, string>();
     const comments = await this.store.comments(tx, pageId);
+    const mayAdd = await this.store.mayAdd(tx, who);
     return proposals.map((proposal) => {
       const to = made.get(proposal.id);
       const said = comments.get(proposal.id);
-      return {...proposal, ...(to && names.has(to) ? {made: {pageId: to, name: names.get(to)!}} : {}), ...(said ? {comments: said} : {})};
+      return {...proposal, ...(to && names.has(to) ? {made: {pageId: to, name: names.get(to)!}} : {}), ...(said ? {comments: said} : {}), ...(proposal.status === 'open' ? {canAccept: proposal.kind === 'row' || mayAdd} : {})};
     });
   }
 
@@ -308,6 +350,8 @@ export class Proposals {
     return this.settle(id, by, async (tx, row) => {
       if (row.status === 'accepted') return {pageId: row.new_id, made: null};
       if (row.status === 'rejected') return refuse(409, 'This proposal was rejected.');
+      // Like making it directly. Whoever may only edit this page can add rows, but no pages.
+      if (row.kind !== 'row' && !await this.store.mayAdd(tx, by)) return refuse(403, 'Someone who can add pages to this library has to accept it.');
       const {shown, fingerprint: now} = await this.describe(tx, row);
       if (!shown?.fits) return refuse(409, 'The database has changed, so this row no longer fits it. Reject the proposal and ask for a new one.');
       if (fingerprint !== now) return refuse(409, 'This is no longer what you were shown. Look at the proposal again.');
@@ -332,14 +376,15 @@ export class Proposals {
     });
   }
 
-  private async canDecide(tx: Db, who: Principal, pageId: string): Promise<boolean> {
+  /** Whether somebody sees what waits at a page: a person who can edit it. */
+  async canDecide(who: Principal, pageId: string, tx: Db = this.store.db): Promise<boolean> {
     return isPerson(who) && !!(await this.store.decide(tx, who, pageId))?.canWrite;
   }
 
   private async find(tx: Db, id: string, who: Principal, lock = false): Promise<Row> {
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return notFound();
     const [row] = await tx.query<Row>(`SELECT ${COLS} FROM proposals p WHERE p.id = $1${lock ? ' FOR UPDATE OF p' : ''}`, [id]);
-    return row && await this.canDecide(tx, who, row.page_id) ? row : notFound();
+    return row && await this.canDecide(who, row.page_id, tx) ? row : notFound();
   }
 
   /** One decision at a time, made with the rights and the page as they are then. */
@@ -353,8 +398,18 @@ export class Proposals {
     });
   }
 
+  private async holdFiles(tx: Db, pageId: string): Promise<void> {
+    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`proposal files:${pageId}`]);
+  }
+
+  /** Those files of a page whose id is anywhere in some text. */
+  private async filesOf(tx: Db, pageId: string, text: string): Promise<string[]> {
+    return (await tx.query<{asset_id: string}>('SELECT asset_id FROM asset_refs WHERE page_id = $1 AND position(asset_id IN $2) > 0 ORDER BY asset_id', [pageId, text])).map((ref) => ref.asset_id);
+  }
+
   private async close(tx: Db, {id, page_id: pageId, new_id: newId, content}: Row, status: 'accepted' | 'rejected'): Promise<void> {
     const text = JSON.stringify(content);
+    await this.holdFiles(tx, pageId);
     // The files it shows belong to what was made, and to nobody else who sees the page it
     // waited on. Only those that this page has: naming a file gives nobody access to it.
     if (status === 'accepted') {
@@ -384,7 +439,7 @@ export class Proposals {
     const {opensTo, shared} = await this.store.place(tx, row.page_id, row.kind === 'row');
     const {lines, all} = firstLines(blocks);
     const shown: ProposalShown = {
-      name: row.name ?? '', lines, also: besideLines(blocks, all), blocks,
+      name: row.name ?? '', lines, also: besideLines(blocks, all, await this.filesOf(tx, row.page_id, JSON.stringify(row.content))), blocks,
       opensTo, sharedAround: shared, fits: true,
       ...(columns ? {columns} : {}),
     };
@@ -431,7 +486,7 @@ export async function adoptSuggestedDatabases(tx: Db): Promise<void> {
     await tx.query(
       `INSERT INTO proposals (id, page_id, new_id, kind, name, content, sender_key, sender_name, sender_app, sender_visitor, created_at)
        VALUES ($1, $2, $3, 'database', $4, $5::jsonb, $6, '', $7, $8, $9)`,
-      [id, row.page_id, row.id, kept.name, JSON.stringify(kept.content), `${row.author_verified ?? 'guest'}:${row.author_subject ?? ''}`, app, !app && isVisitor(row.author_verified), row.created_at],
+      [id, row.page_id, row.id, kept.name, JSON.stringify(kept.content), `${row.author_verified ?? 'guest'}:${row.author_subject ?? ''}`, app, isVisitor(row.author_verified, row.author_subject), row.created_at],
     );
     await tx.query('UPDATE comments SET suggestion_id = NULL, proposal_id = $2 WHERE suggestion_id = $1', [row.id, id]);
     await tx.query('DELETE FROM suggestions WHERE id = $1', [row.id]);

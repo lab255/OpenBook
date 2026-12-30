@@ -115,7 +115,7 @@ describe('what is proposed is what is made', () => {
     const id = await propose(up);
     const {body: list} = await send<ProposalList>(as('owner'), 'GET', `/api/pages/${up}/proposals`);
     const {shown: {blocks, ...rest}, ...whole} = (await get(id)) as StoredProposal & {shown: NonNullable<StoredProposal['shown']>};
-    expect(list).toEqual({canAccept: true, proposals: [{...whole, shown: rest}]});
+    expect(list).toEqual({canDecide: true, proposals: [{...whole, shown: rest}]});
     expect(blocks).toHaveLength(1);
   });
 
@@ -355,12 +355,15 @@ describe('accepting never publishes', () => {
       await f.store.setPageAcl(up, {subject: `${ISS}#writer`, level: 'write'});
       const id = await at(kind, up);
       expect((await get(id)).shown).toMatchObject({opensTo: 'invited'});
-      const made = await accepted(id, as('writer'));
-      expect(await opens(made)).toEqual(['writer', 'owner']);
+      // Somebody who is only invited to the page can accept a row, but no page.
+      const who = kind === 'row' ? 'writer' : 'admin';
+      const can = kind === 'row' ? ['writer', 'owner'] : ['owner'];
+      const made = await accepted(id, as(who));
+      expect(await opens(made)).toEqual(can);
       await open(up);
       expect(await opens(up)).toContain('guest');
-      expect(await opens(made)).toEqual(['writer', 'owner']);
-      expect((await send(as('writer'), 'PATCH', `/api/pages/${made}`, {name: 'Still mine'})).status).toBe(200);
+      expect(await opens(made)).toEqual(can);
+      expect((await send(as(who), 'PATCH', `/api/pages/${made}`, {name: 'Still mine'})).status).toBe(200);
     });
   }
 
@@ -390,9 +393,10 @@ describe('accepting never publishes', () => {
     const up = await plain();
     await f.store.setPageAcl(up, {subject: `${ISS}#writer`, level: 'write'});
     const id = await at(kind, up);
-    const made = await accepted(id, as('writer'));
-    expect(await opens(made)).toEqual(['writer', 'owner']);
-    expect((await send(as('writer'), 'PATCH', `/api/pages/${made}`, {name: 'Mine now'})).status).toBe(200);
+    const who = kind === 'row' ? 'writer' : 'admin';
+    const made = await accepted(id, as(who));
+    expect(await opens(made)).toEqual(kind === 'row' ? ['writer', 'owner'] : ['owner']);
+    expect((await send(as(who), 'PATCH', `/api/pages/${made}`, {name: 'Mine now'})).status).toBe(200);
   });
 });
 
@@ -417,7 +421,41 @@ describe('who decides', () => {
     await expect(f.store.proposals.reject(id, key)).rejects.toMatchObject({status: 403});
     await expect(f.store.proposals.get(id, key)).rejects.toMatchObject({status: 404});
     expect((await get(id)).status).toBe('open');
-    await accepted(id, as('writer'));
+    await accepted(id, as('admin'));
+  });
+
+  it.each(['page', 'database', 'row'] as const)('takes the same right as making it directly: %s', async (kind) => {
+    const up = (await f.page()).id;
+    // Somebody from outside, and a member who may only read, both invited to edit this page.
+    await f.store.setPageAcl(up, {subject: `${ISS}#viewer`, level: 'write'});
+    const database = kind === 'row' ? await f.store.createDatabase({pageId: up, name: 'Tasks', schema: {properties: [], views: []}}) : null;
+    const input = kind === 'page' ? page() : {kind, name: 'New'} as ProposalInput;
+    const directly = (who: PrincipalClass) => database
+      ? send(as(who), 'POST', `/api/databases/${database.id}/rows`, {name: 'New', properties: {}})
+      : send(as(who), 'POST', '/api/pages', {name: 'New', data: snapshot, parentId: up});
+    const before = await pages();
+    for (const who of ['writer', 'viewer', 'admin', 'owner'] as const) {
+      const may = kind === 'row' || who === 'admin' || who === 'owner';
+      expect((await directly(who)).status < 300, `${who} directly`).toBe(may);
+      const now = await pages();
+      // The key of an admin only gets where that account is itself invited.
+      const keys = [as('write-pat'), as(who), ...(who === 'admin' ? [] : [(await f.mint('write', who)).headers])];
+      for (const key of keys) {
+        const id = await propose(up, input, key);
+        expect((await get(id, as(who))).canAccept, who).toBe(may);
+        const {body: {proposals}} = await send<ProposalList>(as(who), 'GET', `/api/pages/${up}/proposals`);
+        expect(proposals.find((one) => one.id === id)!.canAccept, who).toBe(may);
+        const {status, body} = await accept(id, as(who));
+        expect([status, body.error], who).toEqual(may ? [200, undefined] : [403, expect.stringContaining('can add pages')]);
+        // Still there for somebody who may, and theirs to reject.
+        if (!may) {
+          expect((await get(id)).status).toBe('open');
+          expect((await send(as(who), 'POST', `/api/proposals/${id}/reject`, {})).status).toBe(200);
+        }
+        expect(await get(id, as(who))).not.toHaveProperty('canAccept');
+      }
+      expect(await pages(), who).toBe(may ? now + keys.length : before);
+    }
   });
 
   it('answers alike for a proposal that isn\'t there and one that isn\'t theirs', async () => {
@@ -630,8 +668,68 @@ describe('the files a proposal shows', () => {
     const [had, foreign] = [await f.store.putAssetAndRef(new TextEncoder().encode('had'), 'image/png', up), await f.store.putAssetAndRef(new TextEncoder().encode('foreign'), 'image/png', elsewhere)];
     const made = await accepted(await propose(up, picture(had.id)));
     expect((await refs(had.id)).sort()).toEqual([[up, false], [made, false]].sort());
-    await accepted(await propose(up, picture(foreign.id)));
+    const {status, body} = await send(as('write-pat'), 'POST', `/api/pages/${up}/proposals`, picture(foreign.id));
+    expect([status, body.error]).toEqual([400, expect.stringContaining(foreign.id)]);
+    // Where nothing shows it, only the text names it.
+    await accepted(await propose(up, page({blocks: [{type: 'paragraph', text: foreign.id}]} as Partial<ProposalInput>)));
     expect(await refs(foreign.id)).toEqual([[elsewhere, false]]);
+  });
+
+  it('have to be uploaded again for a proposal that is sent again', async () => {
+    const up = await plain();
+    const again = () => app.request(`/api/assets?pageId=${up}&hold=1`, {method: 'POST', headers: {'X-OpenBook-Client': '1', ...as('write-pat'), 'Content-Type': 'application/octet-stream'}, body: 'the same picture'});
+    const {id: file} = await (await again()).json() as {id: string};
+    const wrong = await propose(up, picture(file));
+    await send(as('owner'), 'POST', `/api/proposals/${wrong}/reject`, {});
+    const shows: Array<Record<string, unknown>> = [
+      {type: 'image', props: {assetId: file}}, {type: 'image', props: {src: `/api/assets/${file}`}}, {type: 'htmlArtifact', props: {assetId: file}},
+      {type: 'group', children: [{type: 'image', props: {assetId: file}}]}, {type: 'image', props: {assetId: 'photo.png'}},
+    ];
+    for (const block of shows) {
+      const {status, body} = await send(as('write-pat'), 'POST', `/api/pages/${up}/proposals`, page({blocks: [block]} as Partial<ProposalInput>));
+      expect([status, body.error], JSON.stringify(block)).toEqual([400, expect.stringMatching(/doesn't have the file .*Upload it to this page again/)]);
+    }
+    expect((await again()).status).toBe(201);
+    const made = await accepted(await propose(up, picture(file)));
+    expect(await refs(file)).toEqual([[made, false]]);
+    expect(await sees(file)).toContain('owner');
+  });
+
+  it('are all counted on the card, wherever they are named', async () => {
+    const up = await plain();
+    const [one, two, three] = [await upload(up), await upload(up), await upload(up)];
+    const about = async (...blocks: unknown[]) => {
+      const id = await propose(up, page({blocks} as Partial<ProposalInput>));
+      const {also} = (await get(id)).shown!;
+      await send(as('owner'), 'POST', `/api/proposals/${id}/reject`, {});
+      for (const file of [one, two, three]) await f.db.query('INSERT INTO asset_refs (asset_id, page_id, held) VALUES ($1, $2, true) ON CONFLICT DO NOTHING', [file, up]);
+      return also;
+    };
+    const image = (props: Record<string, unknown>) => ({type: 'image', props});
+    // The one that a picture or an embed shows is counted as that.
+    expect(await about(image({assetId: one}), image({src: `/api/assets/${two}`}))).toEqual([{part: 'image', count: 2}]);
+    expect(await about({type: 'htmlArtifact', props: {assetId: one}})).toEqual([{part: 'embed', count: 1}]);
+    expect(await about(image({assetId: one, src: `/api/assets/${two}`, alt: three}))).toEqual([{part: 'image', count: 1}, {part: 'file', count: 2}]);
+    for (const block of [{type: 'paragraph', text: 'Hello', props: {note: one}}, {type: 'paragraph', text: `See ${one}`}, {type: 'paragraph', text: 'Hello', props: {more: {of: [one]}}}]) {
+      expect(await about(block), JSON.stringify(block)).toEqual([{part: 'file', count: 1}]);
+    }
+    // And they are the ones that go along.
+    const made = await accepted(await propose(up, page({blocks: [{type: 'paragraph', text: 'Hello', props: {note: one}}]} as Partial<ProposalInput>)));
+    expect(await refs(one)).toEqual([[made, false]]);
+    expect((await refs(two)).map(([where]) => where)).toEqual([up]);
+  });
+
+  it('are looked at again when one more would go along than was shown', async () => {
+    const up = await plain();
+    const elsewhere = await plain();
+    const {id: file} = await f.store.putAssetAndRef(new TextEncoder().encode('later'), 'image/png', elsewhere);
+    const id = await propose(up, page({blocks: [{type: 'paragraph', text: file}]} as Partial<ProposalInput>));
+    const {fingerprint, shown} = await get(id);
+    expect(shown!.also).toEqual([]);
+    await f.store.refAsset(file, up);
+    expect((await accept(id, as('owner'), fingerprint)).status).toBe(409);
+    expect((await get(id)).shown!.also).toEqual([{part: 'file', count: 1}]);
+    await accepted(id);
   });
 
   it('are kept while it waits, also longer than files that nothing uses', async () => {
@@ -644,12 +742,20 @@ describe('the files a proposal shows', () => {
   });
 });
 
-it('shows a visitor nothing about proposals in the history of a page', async () => {
+it('says only to those who decide that something was proposed, in the history of a page', async () => {
   const up = await plain('public');
+  await f.store.setPageAcl(up, {subject: `${ISS}#reader`, level: 'read'});
+  await f.store.setPageAcl(up, {subject: `${ISS}#writer`, level: 'write'});
+  await f.store.createComment({pageId: up, authorName: 'me', body: [{t: 'Hello'}]});
+  await send(as('viewer'), 'POST', `/api/pages/${up}/comments`, {body: [{t: 'Hello'}]});
   await send(as('owner'), 'POST', `/api/proposals/${await propose(up)}/reject`, {});
   const kinds = async (who: PrincipalClass, query = '') => (await send<Array<{kind: string}>>(as(who), 'GET', `/api/pages/${up}/edits${query}`)).body.map(({kind}) => kind).filter((kind) => kind.startsWith('proposal.')).sort();
   await expect.poll(() => kinds('owner', '?review=1')).toEqual(['proposal.create', 'proposal.reject']);
-  for (const who of ['guest', 'stranger'] as const) for (const query of ['', '?review=1']) expect(await kinds(who, query), who).toEqual([]);
+  expect(await kinds('writer', '?review=1')).toEqual(['proposal.create', 'proposal.reject']);
+  expect(await kinds('owner')).toEqual([]);
+  for (const who of ['guest', 'stranger', 'viewer', 'reader', 'read-pat', 'write-pat'] as const) for (const query of ['', '?review=1']) expect(await kinds(who, query), who).toEqual([]);
+  // Those who read the page go on seeing that it has a comment.
+  expect(JSON.stringify((await send(as('reader'), 'GET', `/api/pages/${up}/edits?review=1`)).body)).toContain('comment.create');
 });
 
 it('marks a sender who isn\'t signed in, in a library that has no owner yet', async () => {
@@ -675,6 +781,11 @@ it('marks a sender who isn\'t signed in, in a library that has no owner yet', as
       const {id} = await ask('POST', `/api/pages/${up}/proposals`, headers, page()) as ProposalReceipt;
       expect((await ask('GET', `/api/proposals/${id}`, eliot) as StoredProposal).sender).toEqual(sender);
     }
+    // One that says it is an app isn't Eliot, but nobody signed in for it either.
+    const {id} = await ask('POST', `/api/pages/${up}/suggestions`, eliot, {
+      authorKind: 'ai', authorName: 'Eliot', kind: 'database-op', target: {}, before: '', after: '', payload: {applyKind: 'create_database', title: 'Books', schema: {properties: [], views: []}},
+    }) as ProposalReceipt;
+    expect((await ask('GET', `/api/proposals/${id}`, eliot) as StoredProposal).sender).toEqual({name: 'Visitor', visitor: '', app: true, removed: false});
   } finally { await store.close(); }
 });
 
@@ -698,6 +809,10 @@ describe('databases that waited as suggestions before', () => {
     const comment = await f.store.createComment({pageId: up, suggestionId: waiting, authorName: 'me', body: [{t: 'Good idea'}]});
     const other = await f.store.createComment({pageId: up, suggestionId: done, authorName: 'me', body: [{t: 'Another'}]});
     await f.db.query('UPDATE suggestions SET author_kind = \'human\', author_verified = \'guest\' WHERE id = $1', [oddOne]);
+    // An app that nobody signed in for, and one with a key that a visitor made.
+    const [strange, key] = [await add({parentId: up, title: 'Strange', schema}), await add({parentId: up, title: 'Key', schema})];
+    await f.db.query('UPDATE suggestions SET author_verified = \'guest\' WHERE id = $1', [strange]);
+    await f.db.query('UPDATE suggestions SET author_subject = \'guest:1\' WHERE id = $1', [key]);
 
     await f.db.query('ALTER TABLE comments DROP COLUMN proposal_id');
     await f.db.query('DROP TABLE proposals');
@@ -706,10 +821,11 @@ describe('databases that waited as suggestions before', () => {
 
     expect((await f.store.listSuggestions(up)).map(({id, status}) => [id, status]).sort()).toEqual([[nameless, 'rejected'], [onPage, 'open'], [done, 'accepted']].sort());
     const ids = await f.db.query<{id: string; new_id: string}>('SELECT id, new_id FROM proposals');
-    expect(ids.map((row) => row.new_id).sort()).toEqual([waiting, oddOne, oddZero, long].sort());
+    expect(ids.map((row) => row.new_id).sort()).toEqual([waiting, oddOne, oddZero, long, strange, key].sort());
     const movedTo = (was: string) => ids.find((row) => row.new_id === was)!.id;
     const {proposals} = (await send<ProposalList>(as('owner'), 'GET', `/api/pages/${up}/proposals`)).body;
     expect(proposals.find(({id}) => id === movedTo(oddOne))!.sender).toEqual({name: 'Visitor', visitor: '', app: false, removed: false});
+    for (const each of [strange, key]) expect(proposals.find(({id}) => id === movedTo(each))!.sender).toEqual({name: 'Visitor', visitor: '', app: true, removed: false});
     // Under the page it waits on, not the one its text names.
     expect(await f.store.getPage(await accepted(movedTo(oddZero)))).toMatchObject({parentId: up});
     const moved = proposals.find(({id}) => id === movedTo(waiting))!;

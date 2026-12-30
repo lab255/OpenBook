@@ -896,7 +896,7 @@
     "GET /api/pages/:id/proposals": 200,
     "POST /api/pages/:id/proposals": 201,
     "GET /api/proposals/:id": 200,
-    "POST /api/proposals/:id/accept": 200,
+    "POST /api/proposals/:id/accept": 403,
     "POST /api/proposals/:id/reject": 200,
     "GET /api/pages/:id/suggestions": 200,
     "POST /api/pages/:id/suggestions": 201,

@@ -4660,6 +4660,7 @@ export class PageStore {
         const nodes = await readAccessNodes(tx, [pageId]);
         return nodes.has(pageId) ? (await this.accessCheck(tx, who, {nodes}))(pageId) : null;
       },
+      mayAdd: async (tx, who) => (await new PageStore(tx).decideCreateAccess(who)).canWrite,
       database: (tx, pageId) => new PageStore(tx).getDatabaseByPage(pageId),
       managed: (tx, databaseId) => new PageStore(tx).isManagedDatabase(databaseId),
       plugins: async (tx) => new Set((await new PageStore(tx).listPlugins()).map(({manifest}) => manifest.id)),
@@ -5053,14 +5054,13 @@ export class PageStore {
   }
 
   /** Read the edit log — a single page's history, or the whole instance's,
-   *  newest first. `withReview: false` leaves out that there are comments, suggestions and proposals. */
-  async listEdits(pageId?: string, limit = 100, withReview = true): Promise<StoredEdit[]> {
+   *  newest first. `without` leaves out that there are such things: they don't edit the page. */
+  async listEdits(pageId?: string, limit = 100, without: ReadonlyArray<'comment' | 'suggestion' | 'proposal'> = []): Promise<StoredEdit[]> {
     const cap = Math.max(1, Math.min(1000, Math.trunc(limit)));
     const rows = pageId
       ? await this.db.query<EditRow>(
-        `SELECT ${EDIT_COLS} FROM edit_log WHERE page_id = $1
-           ${withReview ? '' : 'AND kind NOT LIKE \'comment.%\' AND kind NOT LIKE \'suggestion.%\' AND kind NOT LIKE \'proposal.%\''} ORDER BY created_at DESC LIMIT $2`,
-        [pageId, cap],
+        `SELECT ${EDIT_COLS} FROM edit_log WHERE page_id = $1 AND split_part(kind, '.', 1) <> ALL($3::text[]) ORDER BY created_at DESC LIMIT $2`,
+        [pageId, cap, without],
       )
       : await this.db.query<EditRow>(
         `SELECT ${EDIT_COLS} FROM edit_log ORDER BY created_at DESC LIMIT $1`,

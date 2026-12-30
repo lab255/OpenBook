@@ -36,7 +36,9 @@ export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcom
   'database-write': (who) => page(who, {write: true}),
   ledger: (who, route) => page(who, {write: route.method !== 'GET'}),
   // Only people who may write at its page. To everybody else it isn't there.
-  proposal: (who) => writers.includes(who) ? admitted : denied(404, 'proposal not found'),
+  // Accepting the new page that waits there also takes the right to add one.
+  proposal: (who, route) => !writers.includes(who) ? denied(404, 'proposal not found')
+    : route.path.endsWith('/accept') && !creators.includes(who) ? denied(403, 'Someone who can add pages to this library has to accept it.') : admitted,
   'asset-read': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
   'asset-read+paid-inference': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
   authenticated: (who) => who === 'guest' ? denied(401, 'sign in to view this on this instance') : admitted,

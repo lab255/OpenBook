@@ -2692,12 +2692,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   // A page's change provenance (the edit log), newest first. The top row is its
   // "last edited by". `?limit=` caps the count (default 100, max 1000). A comment or a
-  // suggestion doesn't edit the page: `?review=1` lists them too, for those who see them.
+  // suggestion doesn't edit the page: `?review=1` lists them too, for those who see them. That
+  // something new was proposed is only for the people who decide it.
   app.get(`${API.pages}/:id/edits`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
-    const limit = Number(c.req.query('limit') ?? 100);
-    const edits = await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100, c.req.query('review') === '1' && await store.canSeeReview(c.get('principal'), c.req.param('id')));
-    if (await callerCanEdit(c, c.req.param('id'))) return c.json(edits);
+    const [id, who, limit] = [c.req.param('id'), c.get('principal'), Number(c.req.query('limit') ?? 100)];
+    const review = c.req.query('review') === '1' && await store.canSeeReview(who, id);
+    const edits = await store.listEdits(id, Number.isFinite(limit) ? limit : 100, [
+      ...(review ? [] : ['comment', 'suggestion'] as const), ...(review && await store.proposals.canDecide(who, id) ? [] : ['proposal'] as const),
+    ]);
+    if (await callerCanEdit(c, id)) return c.json(edits);
     // Others see who changed the page and when. The details say more than the page does: who it
     // is shared with, its earlier names, a file or version that they can't open.
     return c.json(edits.map((edit) => ({...edit, summary: ''})));
@@ -3684,7 +3688,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   };
 
   // New pages, rows and databases wait here until a person accepts them (see proposals.ts).
-  // Sending one takes the same right as making it would, and nothing is said back but its id.
+  // Sending one takes the right to edit the page it waits on, accepting it the right to make it.
+  // Nothing is said back but its id.
   const propose = async (c: Context<AppEnv>, input: ProposalInput, app = false): Promise<ProposalReceipt> => {
     const pageId = c.req.param('id')!;
     await requireAccess(c, store, 'write', pageId);

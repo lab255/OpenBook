@@ -26,7 +26,7 @@ export type ProposalInput =
   | {kind: 'row'; name?: string | null; properties?: Record<string, unknown>; blocks?: AppendBlock[]}
   | {kind: 'database'; name: string; properties?: Array<{name: string; type: string; options?: string[]}>};
 
-/** All the sender gets back. Only people who can accept a proposal can read it. */
+/** All the sender gets back. Only people who can edit the page it waits on can read it. */
 export interface ProposalReceipt {
   id: string;
   kind: ProposalKind;
@@ -34,7 +34,7 @@ export interface ProposalReceipt {
 }
 
 /** What a proposal can hold beside the lines on its card. */
-export type ProposalPart = 'text' | 'formula' | 'embed' | 'image' | 'table' | 'link' | 'other';
+export type ProposalPart = 'text' | 'formula' | 'embed' | 'image' | 'table' | 'link' | 'other' | 'file';
 
 /** Everything that accepting makes, and who could open it then. */
 export interface ProposalShown {
@@ -76,11 +76,14 @@ export interface StoredProposal {
   shown?: ProposalShown;
   /** Stands for exactly what `shown` says. Accepting has to name it. */
   fingerprint?: string;
+  /** Only while it waits: whether the caller may accept it. A new page or database takes the
+   *  right to add pages to the library. */
+  canAccept?: boolean;
 }
 
 export interface ProposalList {
-  /** Whether the caller can accept here. If not, `proposals` is empty whether or not any wait. */
-  canAccept: boolean;
+  /** Whether the caller decides here. If not, `proposals` is empty whether or not any wait. */
+  canDecide: boolean;
   proposals: StoredProposal[];
 }
 
