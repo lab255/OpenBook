@@ -117,14 +117,18 @@ export const ROW_TOOLS = {
   add: 'pointer-coarse:hidden max-sm:hidden',
 };
 
-/** A typed name that wasn't saved. It stays in sight however wide the table is, and where its
- *  buttons don't fit beside it, they take a second line. */
+/** A typed name that wasn't saved, always on one line. The rest of its row starts right of the
+ *  Name column (at least 220px) and stays there when the table scrolls sideways. In a table
+ *  too narrow for that, the buttons are icons beside the name. Fingers get 36px each. */
 export const UNSAVED_NAME = {
   table: '@container',
-  row: 'sticky left-2 flex w-fit max-w-[calc(100cqw-1.25rem)] flex-wrap items-center gap-x-2 text-sm',
-  label: 'flex min-w-0 max-w-full items-center gap-2',
-  name: 'min-w-0 max-w-40 truncate',
-  mark: 'shrink-0 text-xs text-destructive',
+  name: 'min-w-0 truncate text-sm',
+  beside: 'flex shrink-0 items-center gap-1 pointer-coarse:gap-3.5 pointer-coarse:pl-2 @min-[30rem]:hidden',
+  retryIcon: 'ob-hit text-destructive hover:text-destructive',
+  rest: 'ob-fixed-controls sticky left-[calc(220px+0.5rem)] flex w-fit items-center gap-2 whitespace-nowrap',
+  mark: 'text-xs text-destructive',
+  after: 'flex items-center gap-1 pointer-coarse:gap-3 @max-[30rem]:hidden',
+  retry: 'relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
 };
 
 /** The page's own text, above its database. While that is one line of text, it sits close

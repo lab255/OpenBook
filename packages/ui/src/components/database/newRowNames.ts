@@ -53,7 +53,10 @@ class NewRowNames implements PageSaveLifecycle {
 
   retry(key: string): Promise<string | undefined> {
     const entry = this.entries.find((e) => e.key === key);
-    return entry && this.mine(entry) ? this.send(entry) : Promise.resolve(undefined);
+    if (!entry || !this.mine(entry)) return Promise.resolve(undefined);
+    // Whoever asks again also hears that it failed again.
+    entry.told = false;
+    return this.send(entry);
   }
 
   discard(key: string): void {

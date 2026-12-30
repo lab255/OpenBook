@@ -385,6 +385,7 @@ export function useDatabase(
     if (!database) return;
     if (rowBlind) {
       setRows([]);
+      setRowsLoaded(false);
       return;
     }
     let cancelled = false;

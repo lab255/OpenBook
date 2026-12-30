@@ -121,6 +121,8 @@ const newRow = (name = 'New row') => screen.getAllByRole('button', {name})[0];
 const isDraft = () => !focused().dataset.rowTitle && focused().tagName === 'INPUT';
 /** What the table says wasn't saved. */
 const unsaved = () => [...document.querySelectorAll('[data-unsaved-name] [title]:not(button)')].map((e) => e.textContent);
+/** The button is there twice, for a wide and for a narrow table. The stylesheet shows one. */
+const tryAgain = (which = 0) => fireEvent.click(screen.getAllByRole('button', {name: 'Try again'})[which]);
 /** Click "New row" and wait for the cursor in its name. */
 async function start(name?: string) {
   fireEvent.click(newRow(name));
@@ -273,7 +275,7 @@ describe('a typed name that isn’t saved', () => {
     expect(toast).not.toHaveBeenCalled();
 
     library.refuses.clear();
-    fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    tryAgain();
     await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
     await waitFor(() => expect(unsaved()).toEqual([]));
   });
@@ -287,7 +289,7 @@ describe('a typed name that isn’t saved', () => {
     expect(focused().value).toBe('Third');
     press('Enter');
     await waitFor(() => expect(library.names()).toEqual(['First', 'Third']));
-    fireEvent.click(screen.getByRole('button', {name: 'Discard “Second”'}));
+    fireEvent.click(screen.getAllByRole('button', {name: 'Discard “Second”'})[0]);
     expect(unsaved()).toEqual([]);
     expect(await saveBeforeLeaving()).toBe('saved');
   });
@@ -297,7 +299,7 @@ describe('a typed name that isn’t saved', () => {
     library.lost.add('Second');
     enter('Second');
     await waitFor(() => expect(unsaved()).toEqual(['Second']));
-    fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    tryAgain();
     await waitFor(() => expect(unsaved()).toEqual([]));
     expect(library.names()).toEqual(['First', 'Second']);
     const keys = library.posted.filter((p) => p.name === 'Second').map((p) => p.key);
@@ -317,6 +319,38 @@ describe('a typed name that isn’t saved', () => {
     await act(async () => toast.mock.calls[0][0].onAction());
     await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
     expect(unsaved()).toEqual([]);
+  });
+
+  it('is said again when trying again from the message fails too', async () => {
+    const {library, show} = await failing('Second');
+    enter('Second');
+    show(false);
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    await act(async () => toast.mock.calls[0][0].onAction());
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
+    expect(toast.mock.calls[1][0].message).toBe('“Second” wasn’t saved');
+    // Nobody asked this time, and it has been said.
+    await act(async () => { await saveBeforeLeaving(); });
+    expect(toast).toHaveBeenCalledTimes(2);
+    library.refuses.clear();
+    await act(async () => toast.mock.calls[1][0].onAction());
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+  });
+
+  it('keeps to the columns, with both ways to try again', async () => {
+    const {library} = await failing('Second');
+    enter('Second');
+    await waitFor(() => expect(unsaved()).toEqual(['Second']));
+    const [name, rest, ...more] = document.querySelector<HTMLTableRowElement>('[data-unsaved-name]')!.cells;
+    expect(more).toEqual([]);
+    expect(1 + rest.colSpan).toBe(document.querySelector('thead tr:last-child')!.children.length);
+    const before = (cell: Element) => cell.querySelectorAll('.w-3\\.5.shrink-0').length;
+    expect(before(name)).toBe(before(focused().closest('td')!));
+    expect(name.textContent).toBe('📄Second');
+    expect(rest.textContent).toContain('Not saved');
+    library.refuses.clear();
+    tryAgain(1);
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
   });
 
   it('stays to be seen once the table can only be read', async () => {
