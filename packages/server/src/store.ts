@@ -4711,9 +4711,13 @@ export class PageStore {
   async linkRows(databaseId: string, rowId: string, input: unknown, by: Principal): Promise<LinkedRows> {
     const links = readRowLinks(input);
     const id = plainId(rowId);
+    const turn = async (tx: Db) => {
+      await lockAccessTree(tx);
+      await this.asOfNowTx(tx, by);
+    };
     if (by.verifiedVia !== 'pat') {
       return this.pageWriteTx(async (tx) => {
-        await lockAccessTree(tx);
+        await turn(tx);
         return this.linkRowsTx(tx, databaseId, id, links, by);
       });
     }
@@ -4724,7 +4728,7 @@ export class PageStore {
         'SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND database_id = $2 AND deleted_at IS NULL', [ids, end.databaseId]) : [];
       const pages = [id, ...others.map((row) => row.id)];
       return {pages, databases: database ? [...new Set([database.id, ...(end ? [end.databaseId] : [])])] : [], policy: pages};
-    }, (store) => store.linkRowsTx(store.db, databaseId, id, links, by), false, lockAccessTree);
+    }, (store) => store.linkRowsTx(store.db, databaseId, id, links, by), false, turn);
   }
 
   /** The database, its two-way property, and where the other end of that is. */
@@ -4742,7 +4746,8 @@ export class PageStore {
     return {database, end: {databaseId: plainId(property.relationDatabaseId), propertyId: back?.id ?? null}};
   }
 
-  /** Under {@link lockAccessTree}, so nobody's access changes meanwhile, and links take turns. */
+  /** Under {@link lockAccessTree} and {@link asOfNowTx}, so nobody's access changes meanwhile,
+   *  and links take turns. */
   private async linkRowsTx(tx: Db, databaseId: string, rowId: string, {propertyId, add, remove}: ReadRowLinks, by: Principal): Promise<LinkedRows> {
     await this.assertDatabaseHostLiveTx(tx, databaseId);
     const {database, end} = await this.linkEndsTx(tx, databaseId, propertyId);

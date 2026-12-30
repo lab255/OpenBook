@@ -80,26 +80,30 @@ const page = async (name: string, parentId?: string) => (await store.upsertPage(
 const share = (id: string, sub: string, level: 'read' | 'write') => store.setPageAcl(id, {subject: subjectOf(sub), level}, owner);
 /** All that such a request could change. */
 const stored = async () => ({
-  pages: await db.query('SELECT id, name, parent_id, position, visibility, visibility_under, own_access, listed, deleted_at FROM pages ORDER BY id'),
+  pages: await db.query('SELECT id, name, parent_id, position, visibility, visibility_under, own_access, listed, deleted_at, properties FROM pages ORDER BY id'),
   acl: await db.query('SELECT page_id, subject, email, level, under FROM page_acl ORDER BY page_id, subject, email'),
   members: await db.query('SELECT id, subject, email, role, status FROM members ORDER BY id'),
   settings: await db.query('SELECT key, value FROM settings WHERE key = \'instance\''),
   forms: await db.query('SELECT database_id, view_id, capability_hash FROM database_form_capabilities'),
 });
 
-interface Library {x: string; under: string; other: string; database: string; cy: string; bo: string}
+interface Library {x: string; under: string; other: string; database: string; rows: string[]; cy: string; bo: string}
 /** Bo may change X, or manages the library as well. */
 const library = async (role?: 'admin'): Promise<Library> => {
   const x = await page('X');
   const [under, other, elsewhere] = [await page('Under', x), await page('Other'), await page('Elsewhere')];
-  const {id: database} = await store.createDatabase({pageId: x, name: 'Table', schema: {properties: [], views: [{id: 'form', name: 'Form', type: 'form'}]}} as never);
+  const {id: database} = await store.createDatabase({pageId: x, name: 'Table', schema: {properties: [
+    {id: 'before', name: 'Before', type: 'dependency', syncedPropertyId: 'after'},
+    {id: 'after', name: 'After', type: 'dependency', syncedPropertyId: 'before'},
+  ], views: [{id: 'form', name: 'Form', type: 'form'}]}} as never);
+  const rows = [(await store.createRow(database, {name: 'One'})).id, (await store.createRow(database, {name: 'Two'})).id];
   await store.setPageVisibility(x, 'restricted');
   await store.setPageAcl(x, {subject: subjectOf('bo'), level: 'write', under: true}, owner);
   await share(other, 'bo', 'read');
   await share(x, 'cy', 'read');
   const cy = await store.addMember({subject: subjectOf('cy'), role: 'viewer', status: 'active'});
   const bo: Member | null = role ? await store.addMember({subject: subjectOf('bo'), role, status: 'active'}) : null;
-  return {x, under, other: elsewhere, database, cy: cy.id, bo: bo?.id ?? ''};
+  return {x, under, other: elsewhere, database, rows, cy: cy.id, bo: bo?.id ?? ''};
 };
 
 type Request = (one: Library) => [method: string, path: string, body?: unknown];
@@ -115,6 +119,7 @@ const ON_PAGE: Array<[says: string, request: Request, at?: typeof turn]> = [
   ['moves the page', ({x, other}) => ['PUT', `/api/pages/${x}/move`, {parentId: other, orderedIds: [x]}]],
   ['adds a row that stays closed', ({database}) => ['POST', `/api/databases/${database}/rows`, {name: 'New', restrictIfPublic: true}]],
   ['copies a row', ({x, database}) => ['POST', `/api/databases/${database}/rows`, {name: 'Copy', copyOf: x}]],
+  ['links two rows', ({database, rows: [one, two]}) => ['POST', `/api/databases/${database}/rows/${one}/links`, {propertyId: 'before', add: [two]}]],
   ['publishes a form', ({database}) => ['POST', `/api/databases/${database}/views/form/capability`], table],
 ];
 
@@ -188,6 +193,7 @@ describe('an agent', () => {
     ['adds a page under one whose changes are reviewed', ({x}) => ['POST', '/api/pages', {name: 'New', data: emptyPageSnapshot(), parentId: x}], turn, ({x}) => suggests(x)],
     ['adds a row to a table whose changes are reviewed', ({database}) => ['POST', `/api/databases/${database}/rows`, {name: 'New'}], turn, ({x}) => suggests(x)],
     ['copies a page', ({x}) => ['POST', '/api/pages', {name: 'Copy', data: emptyPageSnapshot(), copyOf: x}], turn],
+    ['links two rows', ({database, rows: [one, two]}) => ['POST', `/api/databases/${database}/rows/${one}/links`, {propertyId: 'before', add: [two]}], turn],
   ];
   const live = async () => ({...await stored(), settings: null});
   for (const [says, request, at, first] of ON_TOKEN) {
