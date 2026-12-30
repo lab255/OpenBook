@@ -47,7 +47,7 @@ The allowlist lives in `packages/app/src/data/storageBridge.ts`. A trailing
 | Carry over | `openbook.currentPageId`, `openbook.recents`, `openbook.favorites`, `openbook.iconRecents`, `openbook.onboarding.publishNudge`, `openbook.home.widgets`, `openbook.sidebar.sections` |
 | Carry over until adopted by page properties | `openbook.icon.*`, `openbook.pagetheme.*`, `openbook.cover.*`, `openbook.pagefont.*`, `openbook.fullwidth.*` |
 | Carry over | `ob.board.lanes.*`, `ob.timeline.bands.*`, `ob.timeline.scale.*`, `openbook.groupsync.*` |
-| Carry over | `openbook.deviceId`, `openbook.accounts.active`, `openbook.guestName`, `openbook.forwarding.enabled`, `openbook.forwarding.audience` |
+| Carry over | `openbook.deviceId`, `openbook.accounts.active`, `openbook.guestName`, `openbook.forwarding.enabled`, `openbook.forwarding.audience`, `openbook.forwarding.keepAwake` |
 | Carry over | `openbook.trustedRegistries`, `openbook.storeRevocations`, `openbook.storePluginProvenance`, `openbook.bundledPluginsDismissed` |
 | Carry over | `updates.cadence`, `updates.securityOnly`, `updates.advisorySnooze`, `updates.dismissedAdvisoryIds`, `updates.lastSeenAdvisory`, `updates.majorAnnounced`, `updates.latestMajorSeen` |
 | Secret or potentially credential-bearing, carry over encrypted | `openbook.libraries`, `openbook.workspaces`, `openbook.serverUrl`, `openbook.accountUrl`, `openbook.accounts`, `openbook.forwarding.pendingUnbind:*`, `openbook.pluginStores`, `openbook.plugin.*` |

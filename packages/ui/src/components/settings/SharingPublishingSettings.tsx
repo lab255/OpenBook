@@ -19,6 +19,7 @@ import {useSharingCapability} from '@/components/ShareDialog';
 import {AddressWaits, HereOnly, useShareLibrary} from '@/components/AddressWaits';
 import {isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
+import {useKeepAwake, writeKeepAwake} from '@/lib/keepAwake';
 import {isMacPlatform} from '@/lib/shortcuts';
 
 /**
@@ -64,6 +65,8 @@ export function ForwardingSection() {
   // ShareDialog gating: `publishedHost` already implies this device is the owner,
   // but gate the exposure control explicitly on manage capability too (Quinn F6).
   const {canManage} = useSharingCapability();
+  const {keepAwake} = usePlatformCapabilities();
+  const awake = useKeepAwake();
   const {t} = useTranslation();
   const [copied, setCopied] = useState(false);
 
@@ -157,6 +160,9 @@ export function ForwardingSection() {
       {canManage && !otherLibrary && <SiteVisibilityControl />}
       {enabled && otherLibrary && (
         <p className="text-xs text-muted-foreground">{t(isMacPlatform ? 'forwarding.visitorsHere.mac' : 'forwarding.visitorsHere.computer')}</p>
+      )}
+      {enabled && keepAwake && (
+        <SettingsToggle label={t('forwarding.awake')} hint={t('forwarding.awakeHint')} checked={awake} onCheckedChange={writeKeepAwake} />
       )}
       {error && (
         <div className={enabled && errorClass === 'ipc' ? STATUS_INK_CLASS.warn : 'text-destructive'}>

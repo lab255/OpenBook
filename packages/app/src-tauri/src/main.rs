@@ -26,6 +26,8 @@
 #[cfg(target_os = "macos")]
 mod edit_menu;
 mod ipc;
+#[cfg(target_os = "macos")]
+mod keep_awake;
 mod quit;
 mod sidecar_env;
 mod sidecar_supervision;
@@ -1209,7 +1211,9 @@ fn main() {
             }
         }));
     #[cfg(target_os = "macos")]
-    let builder = builder.plugin(storage_bridge::plugin());
+    let builder = builder
+        .plugin(storage_bridge::plugin())
+        .manage(keep_awake::KeepAwake::default());
     builder
         // Navigation backstop for every window (STAB-4): refuse any navigation
         // off the app's own origin so a stray file drop / window.open / redirect
@@ -1229,6 +1233,8 @@ fn main() {
             // A reload starts without the save step until the new page brings its own.
             if page.event() == tauri::webview::PageLoadEvent::Started {
                 webview.state::<quit::Quit>().forget(webview.label());
+                #[cfg(target_os = "macos")]
+                webview.state::<keep_awake::KeepAwake>().release(webview.label());
             }
         })
         .setup(|app| {
@@ -1343,6 +1349,8 @@ fn main() {
             storage_bridge::web_settings_status,
             #[cfg(target_os = "macos")]
             storage_bridge::load_web_settings,
+            #[cfg(target_os = "macos")]
+            keep_awake,
             update_target,
             ipc::api_request,
             ipc::api_request_stream,
@@ -1360,7 +1368,11 @@ fn main() {
                     quit::close(second);
                 }
             }
-            tauri::WindowEvent::Destroyed => window.state::<quit::Quit>().forget(window.label()),
+            tauri::WindowEvent::Destroyed => {
+                window.state::<quit::Quit>().forget(window.label());
+                #[cfg(target_os = "macos")]
+                window.state::<keep_awake::KeepAwake>().release(window.label());
+            }
             _ => {}
         })
         .build(tauri::generate_context!())
@@ -1413,6 +1425,8 @@ fn leave(app: &AppHandle, intent: quit::Intent) {
 fn finish_leaving(app: &AppHandle, intent: quit::Intent) {
     let started = std::time::Instant::now();
     #[cfg(target_os = "macos")]
+    app.state::<keep_awake::KeepAwake>().end();
+    #[cfg(target_os = "macos")]
     let flush = storage_bridge::request_flush(app);
     stop_managed_server(app);
     #[cfg(target_os = "macos")]
@@ -1438,6 +1452,18 @@ fn finish_leaving(app: &AppHandle, intent: quit::Intent) {
         app.request_restart();
     } else {
         app.exit(0);
+    }
+}
+
+/// The calling window has the library on the web and wants the Mac awake (`on`, asked again
+/// every minute), or no longer does. See `keep_awake.rs`.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn keep_awake(window: tauri::WebviewWindow, awake: State<keep_awake::KeepAwake>, on: bool) {
+    if on {
+        awake.hold(window.label());
+    } else {
+        awake.release(window.label());
     }
 }
 

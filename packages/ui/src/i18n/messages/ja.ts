@@ -2929,6 +2929,8 @@ export const ja: PartialMessages = {
   },
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      awake: '電源接続中はこのMacをスリープさせない',
+      awakeHint: 'Webアドレスを使える状態に保ちます。画面はオフになることがあります。バッテリー使用時やふたを閉じたときは、通常どおりスリープします。',
       waitsForAccount: 'Webアドレスは {account} を待っています。再びオンにするには、{account} でサインインしてください。',
       waitsForOwner: 'Webアドレスはオフです。このライブラリは、{here}サインインしていないアカウントのものです。アドレスを再びオンにするには、そのアカウントでサインインしてください。',
       waitsHere: {mac: 'この Mac で', computer: 'このコンピューターで'},

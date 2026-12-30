@@ -38,13 +38,14 @@ vi.mock('@/providers', async () => {
 });
 vi.mock('@/components/settings/primitives', () => ({
   SettingsSection: ({children}: {children: React.ReactNode}) => <section>{children}</section>,
-  SettingsToggle: ({label, checked, disabled, onCheckedChange}: {
+  SettingsToggle: ({label, hint, checked, disabled, onCheckedChange}: {
     label: React.ReactNode;
+    hint?: React.ReactNode;
     checked: boolean;
     disabled?: boolean;
     onCheckedChange: (checked: boolean) => void;
   }) => (
-    <button data-checked={checked} disabled={disabled} onClick={() => onCheckedChange(!checked)}>{label}</button>
+    <button data-checked={checked} disabled={disabled} title={typeof hint === 'string' ? hint : undefined} onClick={() => onCheckedChange(!checked)}>{label}</button>
   ),
   SettingsField: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
   SettingsScreen: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
@@ -215,6 +216,35 @@ describe('ForwardingSection while the account of the address is away', () => {
     // In use itself, so there is no other one to offer.
     expect(show({reason: 'noAddress', account: 'firm@example.com', id: 'firm'}).textContent)
       .toContain('To use another account, add it, then turn “Publish this library” off and on again.');
+  });
+});
+
+describe('Keep this Mac awake', () => {
+  const NAME = 'Keep this Mac awake while plugged in';
+  const show = (enabled: boolean, keepAwake?: () => Promise<void>) => {
+    h.forwarding = {...online, enabled};
+    h.capabilities = {keepAwake};
+    render(<ForwardingSection />);
+    return screen.queryByRole('button', {name: NAME});
+  };
+  afterEach(() => {
+    h.capabilities = {};
+    localStorage.clear();
+  });
+
+  it('is off at first, stays as it was left, and says what it doesn’t cover', () => {
+    const toggle = show(true, async () => undefined)!;
+    expect(toggle.dataset.checked).toBe('false');
+    expect(toggle.title).toContain('On battery or with the lid closed, your Mac sleeps as usual.');
+    fireEvent.click(toggle);
+    expect(toggle.dataset.checked).toBe('true');
+    cleanup();
+    expect(show(true, async () => undefined)!.dataset.checked).toBe('true');
+  });
+
+  it('is there only while the address is on, in an app that can do it', () => {
+    expect(show(false, async () => undefined)).toBeNull();
+    expect(show(true)).toBeNull();
   });
 });
 
