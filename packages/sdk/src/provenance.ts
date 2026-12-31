@@ -93,6 +93,12 @@ export interface InstanceConfig {
    */
   webAddressOff?: boolean;
   /**
+   * Everyone signs in at the web address: the server answers a request that came through it
+   * only with a verified sign-in, and ends the others that are still open. Tokens of connected
+   * apps don't count. Only changed on the device that holds the library. Absent means not set.
+   */
+  webAddressSignIn?: boolean;
+  /**
    * Default audience scope a page's `visibility='inherit'` resolves to at the root
    * (OB-182 §2.4, Fork 1). Set to `'members'` (private) when the instance is
    * claimed; an unclaimed instance never reaches the access path. Never `'inherit'`.
@@ -272,6 +278,9 @@ export interface InstanceInfo {
   /** The library is off the web, see {@link InstanceConfig.webAddressOff}. Absent on an
    *  older server, which has no such switch. */
   webAddressOff?: boolean;
+  /** Everyone signs in at the web address, see {@link InstanceConfig.webAddressSignIn}. Absent
+   *  on an older server, which has no such switch. */
+  webAddressSignIn?: boolean;
   /**
    * The audience scope a page's `visibility='inherit'` resolves to at the root once
    * the instance is claimed (OB-182 §2.4) — the TRUE effective default behind the

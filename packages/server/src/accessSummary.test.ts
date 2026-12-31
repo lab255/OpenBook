@@ -342,6 +342,8 @@ it('every instance setting is either in the summary or grants nothing', () => {
     usualBefore: 'grants nothing',
     // Takes the library off the web.
     webAddressOff: 'grants nothing',
+    // Turns people away at the web address who aren't signed in.
+    webAddressSignIn: 'grants nothing',
     ledgerAutoExportPath: 'grants nothing', instanceId: 'grants nothing', requireJsonRevision: 'grants nothing',
   };
   expect(Object.values(settings)).toContain('summary');

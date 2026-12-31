@@ -145,7 +145,11 @@ export function mountMcpHttp(app: Hono<AppEnv>, store: PageStore): void {
       // before the request, not only when the result is stored, and each address is logged.
       // They read the stored token each time: turning something off works on a running save too.
       const webPageStopped = async (): Promise<string | null> => {
-        if (within && (await store.getInstanceConfig()).webAddressOff) return 'This library is not on the web at the moment.';
+        if (within) {
+          const {webAddressOff, webAddressSignIn} = await store.getInstanceConfig();
+          if (webAddressOff) return 'This library is not on the web at the moment.';
+          if (webAddressSignIn) return 'Everyone signs in at the web address of this library, so agents can’t use it.';
+        }
         const token = await store.getStreamAgentToken(agentToken.id);
         if (!token || !(await isAgentApiEnabled(store))) return 'This agent no longer has access to the library.';
         if (token.scope !== 'write') return 'This agent may only read. Saving a web page needs write access.';

@@ -19,6 +19,7 @@ import {
   type ForwardingClaimOutcome,
 } from './forwardingAudience';
 import {
+  asksToSignIn,
   librarySwitch,
   markStopped,
   readSignedOut,
@@ -26,6 +27,7 @@ import {
   SIGNED_OUT_KEY,
   STOPPED_KEY,
   writeSignedOut,
+  type LibrarySwitch,
 } from './webSwitch';
 import {findSharer, libraryHere, ownerHere, printOf, readSharer, sharerName, sharerSubject, updateSharer, writeSharer} from './forwardingAccount';
 import {useData} from '@/data/DataProvider';
@@ -114,6 +116,24 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
   pushError({subsystem: 'forwarding', ...info});
   return info;
 };
+
+/**
+ * Who the web address lets in: what the account's service in front of it says, and the
+ * library's own rule behind that. It counts as closed to people who aren't signed in only
+ * once the library turns them away itself, since the service can go on by an older answer for
+ * a while. A library that doesn't yet, although the service does, is told to. It is never
+ * told to let people in here. Undefined if it can't be known.
+ */
+async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Promise<SiteVisibility | undefined> {
+  const [there, signIn] = await Promise.all([
+    client.getSiteVisibility().catch(() => undefined),
+    web?.readSignIn().catch(() => undefined),
+  ]);
+  const closed = there !== undefined && asksToSignIn(there);
+  if (signIn) return closed ? there : 'restricted';
+  if (closed) return await web?.setSignIn(true).catch(() => false) ? there : undefined;
+  return signIn === undefined ? undefined : there;
+}
 
 /** Combined provisioning/tunnel status. `idle` = never started this session. */
 export type ForwardingStatus = TunnelStatus | 'idle';
@@ -862,7 +882,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     const client = clientRef.current;
     const read = ++visReads.current;
     const reading = (async () => {
-      const now = await client?.getSiteVisibility().catch(() => undefined);
+      const now = client ? await gateNow(client, web) : undefined;
       // Only the last answer counts, and only for the address it is about. Whoever asked
       // earlier gets that one too.
       if (client !== clientRef.current) return undefined;
@@ -873,7 +893,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     })();
     lastVisRead.current = reading;
     return reading;
-  }, []);
+  }, [web]);
   useEffect(() => {
     visReads.current += 1;
     lastVisRead.current = null;
@@ -890,12 +910,23 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     setSiteVisBusy(true);
     try {
       // The answer can get lost after the change was made, so it is what is read then that counts.
-      await clientRef.current?.setSiteVisibility(v).catch(() => undefined);
+      const client = clientRef.current;
+      if (asksToSignIn(v)) {
+        // The library first: from then on it answers nobody who isn't signed in, whatever the
+        // account's service still lets through, and also if that can't be reached.
+        await web?.setSignIn(true).catch(() => undefined);
+        await client?.setSiteVisibility(v).catch(() => undefined);
+      } else if (client) {
+        // The library last, once the account's service is known to let people through.
+        await client.setSiteVisibility(v).catch(() => undefined);
+        const there = await client.getSiteVisibility().catch(() => undefined);
+        if (there && !asksToSignIn(there) && client === clientRef.current) await web?.setSignIn(false).catch(() => undefined);
+      }
       return await readSiteVisibility();
     } finally {
       setSiteVisBusy(false);
     }
-  }, [readSiteVisibility]);
+  }, [readSiteVisibility, web]);
 
   /** Turned on by a person: the address is that of the account in use. One that is on
    *  already keeps its account, and is only tried again. */

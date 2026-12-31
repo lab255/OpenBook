@@ -47,7 +47,7 @@ const h = vi.hoisted(() => ({
   setHud: vi.fn(),
   data: {setInstancePolicy: vi.fn(), getInstanceInfo: vi.fn()},
   /** The library's own switch for its web address, as the server keeps it. */
-  library: {off: false, writes: [] as boolean[], fails: 0},
+  library: {off: false, signIn: false, writes: [] as boolean[], fails: 0},
   platform: {} as object, // one object, as the app gives it
   localFetch: vi.fn(async (_input: string, init?: RequestInit) => {
     if (h.library.fails > 0) {
@@ -55,10 +55,11 @@ const h = vi.hoisted(() => ({
       throw new Error('ipc connect failed');
     }
     if (init?.method === 'PUT') {
-      h.library.off = (JSON.parse(String(init.body)) as {webAddressOff: boolean}).webAddressOff;
-      h.library.writes.push(h.library.off);
+      const {webAddressOff, webAddressSignIn} = JSON.parse(String(init.body)) as {webAddressOff?: boolean; webAddressSignIn?: boolean};
+      h.library.signIn = webAddressSignIn ?? h.library.signIn;
+      if (webAddressOff !== undefined) h.library.writes.push(h.library.off = webAddressOff);
     }
-    return new Response(JSON.stringify({webAddressOff: h.library.off, ownerSubject: null, claimed: false}));
+    return new Response(JSON.stringify({webAddressOff: h.library.off, webAddressSignIn: h.library.signIn, ownerSubject: null, claimed: false}));
   }),
 }));
 
@@ -159,6 +160,7 @@ function signIn(token = 'tok', status = 'connected'): void {
 beforeEach(() => {
   localStorage.clear();
   h.library.off = false;
+  h.library.signIn = false;
   h.library.writes = [];
   h.library.fails = 0;
   h.account.connected = false;
@@ -411,13 +413,13 @@ describe('ForwardingProvider — who the address lets in', () => {
     const {result} = await online();
     await waitFor(() => expect(result.current.siteVisibility).toBe('published'));
     // The request says it worked, and it didn't.
-    await act(async () => { expect(await result.current.setSiteVisibility('restricted')).toBe('published'); });
+    await act(async () => { expect(await result.current.setSiteVisibility('public')).toBe('published'); });
     expect(result.current.siteVisibility).toBe('published');
     // The answer got lost, and it did work.
     h.setVisibility.mockRejectedValueOnce(new Error('away'));
-    h.readVisibility.mockResolvedValue('restricted');
-    await act(async () => { expect(await result.current.setSiteVisibility('restricted')).toBe('restricted'); });
-    expect(result.current.siteVisibility).toBe('restricted');
+    h.readVisibility.mockResolvedValue('public');
+    await act(async () => { expect(await result.current.setSiteVisibility('public')).toBe('public'); });
+    expect(result.current.siteVisibility).toBe('public');
     // Nobody can tell.
     h.readVisibility.mockRejectedValue(new Error('away'));
     await act(async () => { expect(await result.current.setSiteVisibility('published')).toBeUndefined(); });
@@ -456,6 +458,116 @@ describe('ForwardingProvider — who the address lets in', () => {
       expect(await change).toBe('restricted');
       expect(await other).toBe('restricted');
     });
+  });
+});
+
+describe('ForwardingProvider — everyone signs in at the web address', () => {
+  /** The account's service, which can be away. */
+  const service = {scope: 'published', away: false};
+  /** What was asked of whom, with what each had at that moment. */
+  let order: string[] = [];
+  const reach = () => { if (service.away) throw new Error('away'); };
+  beforeEach(() => {
+    Object.assign(service, {scope: 'published', away: false});
+    order = [];
+    h.readVisibility.mockReset().mockImplementation(async () => { reach(); return service.scope; });
+    h.setVisibility.mockReset().mockImplementation(async (to) => {
+      order.push(`service ${to}, library ${h.library.signIn ? 'signs in' : 'open'}`);
+      reach();
+      service.scope = to;
+    });
+  });
+  afterEach(() => {
+    h.readVisibility.mockReset().mockImplementation(async () => 'restricted');
+    h.setVisibility.mockReset().mockImplementation(async () => undefined);
+  });
+  const online = async (is: string) => {
+    signIn();
+    const view = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => { await view.result.current.enable(); });
+    await waitFor(() => expect(view.result.current.siteVisibility).toBe(is));
+    return view;
+  };
+  const change = async (view: Awaited<ReturnType<typeof online>>, to: 'restricted' | 'published') => {
+    let now: string | undefined;
+    await act(async () => { now = await view.result.current.setSiteVisibility(to); });
+    return now;
+  };
+
+  it('closes the library first, and opens it last', async () => {
+    const view = await online('published');
+    expect(h.library.signIn).toBe(false);
+    expect(await change(view, 'restricted')).toBe('restricted');
+    expect(h.library.signIn).toBe(true);
+    expect(await change(view, 'published')).toBe('published');
+    expect(h.library.signIn).toBe(false);
+    expect(order).toEqual(['service restricted, library signs in', 'service published, library signs in']);
+  });
+
+  it('holds for visitors as soon as it is said, behind a service that answers from a copy up to two minutes old', async () => {
+    // It passes people on by what it last read, and never says how old that is.
+    let now = 0;
+    let copy = {scope: 'published', until: 120_000};
+    const visitorGetsIn = () => {
+      if (now >= copy.until) copy = {scope: service.scope, until: now + 120_000};
+      return copy.scope === 'published' && !h.library.signIn;
+    };
+    const view = await online('published');
+    expect(visitorGetsIn()).toBe(true);
+    expect(await change(view, 'restricted')).toBe('restricted');
+    for (now of [0, 60_000, 119_999, 120_000, 240_000]) expect([now, visitorGetsIn()]).toEqual([now, false]);
+    // Opening is the other way round: nobody gets in before it is said.
+    expect(visitorGetsIn()).toBe(false);
+    await change(view, 'published');
+    now = 360_000;
+    expect(visitorGetsIn()).toBe(true);
+  });
+
+  it('keeps the library closed if the service can’t be reached, and takes that for closed', async () => {
+    const view = await online('published');
+    service.away = true;
+    expect(await change(view, 'restricted')).toBe('restricted');
+    expect(h.library.signIn).toBe(true);
+    expect(view.result.current.siteVisibilityUnread).toBe(false);
+    // Nor does it open while nobody can tell whether the service does.
+    expect(await change(view, 'published')).toBe('restricted');
+    expect(h.library.signIn).toBe(true);
+    // The service never heard of it. That opens nothing.
+    service.away = false;
+    await act(async () => { expect(await view.result.current.readSiteVisibility!()).toBe('restricted'); });
+    expect([service.scope, h.library.signIn]).toEqual(['published', true]);
+  });
+
+  it('doesn’t open the library when the service says that it stays closed', async () => {
+    service.scope = 'restricted';
+    const view = await online('restricted');
+    h.setVisibility.mockImplementation(async () => undefined); // says yes, and does nothing
+    expect(await change(view, 'published')).toBe('restricted');
+    expect(h.library.signIn).toBe(true);
+  });
+
+  it.each(['restricted', 'members', 'authenticated'])('brings a library in line that is behind an address set to %s', async (scope) => {
+    service.scope = scope;
+    const view = await online(scope);
+    expect(h.library.signIn).toBe(true);
+    expect(view.result.current.siteVisibilityUnread).toBe(false);
+  });
+
+  it('doesn’t call it closed while the library doesn’t say so', async () => {
+    const view = await online('published');
+    const answers = h.localFetch.getMockImplementation()!;
+    // An older one takes the change, and does nothing.
+    h.localFetch.mockImplementation(async () => new Response(JSON.stringify({webAddressOff: false})));
+    expect(await change(view, 'restricted')).toBeUndefined();
+    expect(view.result.current.siteVisibilityUnread).toBe(true);
+    expect(service.scope).toBe('restricted'); // the service was still told
+    // One that doesn't answer.
+    h.localFetch.mockImplementation(async () => { throw new Error('ipc connect failed'); });
+    await act(async () => { expect(await view.result.current.readSiteVisibility!()).toBeUndefined(); });
+    service.scope = 'published';
+    await act(async () => { expect(await view.result.current.readSiteVisibility!()).toBeUndefined(); });
+    h.localFetch.mockImplementation(answers);
+    await act(async () => { expect(await view.result.current.readSiteVisibility!()).toBe('published'); });
   });
 });
 
