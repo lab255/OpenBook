@@ -1,3 +1,14 @@
+## 4.9.0 (2026-12-31)
+
+### 🚀 Features
+
+- sharing in one place, with a simpler Share dialog and Settings → Access ([#578](https://github.com/lab255/OpenBook/pull/578))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.8.1 (2026-12-30)
 
 ### 🩹 Fixes
