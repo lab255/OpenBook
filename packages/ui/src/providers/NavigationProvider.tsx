@@ -1,5 +1,5 @@
 import {conflictedPageIds, keptPageIds, hasPageLeaveGuard, confirmPageLeave, useCoveredPages, useHeldPages} from '@/lib/pageDocActions';
-import {registerPageSaver, setPageSaveStatus, trashAfterSaving} from '@/lib/pageSaveStatus';
+import {followPage, registerPageSaver, setPageSaveStatus, subscribePageSaveStatus, trashAfterSaving} from '@/lib/pageSaveStatus';
 import React, {
   createContext,
   PropsWithChildren,
@@ -20,7 +20,7 @@ import {isRefused, isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {DEFAULT_PAGE_ICON, hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
-import {addNewPage, changeNewPage, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type StoreNewPage} from '@/lib/newPage';
+import {addNewPage, changeNewPage, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type NewPage, type StoreNewPage} from '@/lib/newPage';
 import {forgetCursor} from '@/components/ui/cursor-return';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {PANE_TARGET_STORES, paneHasTarget} from '@/lib/paneTarget';
@@ -662,10 +662,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         at()?.setWin((w) => w && (before && W.activeTab(w).split === id ? W.replacePage(w, id, before) : W.reconcile(w, (one) => one !== id, HOME_PAGE_ID)));
         drop();
       };
+      /** Its page in the library, from the moment that shows everything until it is stored there. */
+      let page: ReturnType<typeof followPage> = null;
+      const unsaved = (): boolean => { const now = newPage(id); return !!now && (page ? page.unsaved() : hasContent(now)); };
       // As long as there is something in it, also after it was left.
       const protect = (event: BeforeUnloadEvent): void => {
-        const now = newPage(id);
-        if (!now || !hasContent(now)) return;
+        if (!unsaved()) return;
         event.preventDefault();
         event.returnValue = '';
       };
@@ -687,10 +689,36 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         listed = typed;
         at()?.setPages((list) => list.map((page) => page.id === made && before.includes(page.name ?? '') ? {...page, name: typed} : page));
       };
-      const arrive = (): void => {
+      const takeOver = (): void => {
         showTitle();
         at()?.setWin((w) => w && W.replacePage(w, id, made!));
-        drop();
+      };
+      /** Nobody hears how the last save of a page went that was left. So what came from here stays
+       *  here as well until its page has stored it, and is offered again if it can't. */
+      const arrive = (kept: () => Pick<NewPage, 'doc' | 'title' | 'sent'>): void => {
+        takeOver();
+        let following = true;
+        const look = (): void => {
+          if (!following) return;
+          const open = followPage(made!);
+          page = open ?? page;
+          const asks = conflictedPageIds().includes(made!); // by itself, before it is left
+          if (open && page?.unsaved() && !asks) return;
+          following = false;
+          stop();
+          if (asks || !page?.unsaved()) return drop();
+          const left = page;
+          changeNewPage(id, {...kept(), icon: readPageIcon(made!)});
+          work = left.settled().then(() => {
+            if (!left.unsaved()) return drop();
+            page = null;
+            changeNewPage(id, {state: 'open'});
+            return store();
+          });
+        };
+        // A microtask later, when a page that closes has closed, or one that connects again has.
+        const stop = subscribePageSaveStatus(() => queueMicrotask(look));
+        look();
       };
       const fail = (error: unknown): void => {
         const now = newPage(id);
@@ -723,7 +751,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           mine();
           await storeText(data(), now);
           if (now.icon !== DEFAULT_PAGE_ICON) writePageIcon(made!, now.icon);
-          arrive();
+          takeOver();
+          drop();
         } catch (error) { fail(error); }
       };
       /** The answer can be faster than the screen, and look as if they had left already. */
@@ -783,7 +812,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         flush: () => work,
         resume: () => { if (newPage(id)?.state === 'failed') work = make(); },
         leave: () => {},
-        hasUnsavedEdits: () => { const now = newPage(id); return !!now && hasContent(now); },
+        hasUnsavedEdits: unsaved,
       });
       window.addEventListener('beforeunload', protect);
       forgetCursor();

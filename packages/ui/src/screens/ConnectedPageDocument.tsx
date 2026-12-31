@@ -220,6 +220,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       void client.renamePage(pageId, nameRef.current).catch(() => undefined);
     },
     hasUnsavedEdits: () => hasPendingRenameRef.current,
+    settled: () => Promise.resolve(renameFlight.current),
   }), [client, pageId, commitRename, mayRename]);
 
   // Seed title/icon and reset live state on every page switch.

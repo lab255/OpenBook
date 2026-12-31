@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import {PageRevisionConflictError, type DataClient, type StoredPage} from '@book.dev/sdk';
 import {changeNewPage, hasContent, nameFor, type NewPage} from '@/lib/newPage';
+import {sharesHistory} from './jsonSeed';
 import {openLegacyPage} from './legacyPage';
 import {TEXT_BLOCKS, blockChildren, blockId, blockText, blockType, decodeSnapshot, docToJSON, makeBlock, rootBlocks, turnInto, type BlockDocSnapshot, type NewBlock} from './model';
 import {projectBlockPageSnapshot} from './saveProjection';
@@ -50,6 +51,30 @@ export function takeBack(to: Y.Doc, {sent}: Pick<NewPage, 'sent'>): void {
   }, 'local');
 }
 
+/** Puts what was written in a new page into its page in the library, once. */
+export function bringPage(page: NewPage, to: Y.Doc, lead = ''): Map<string, string> {
+  const update = Y.encodeStateAsUpdate(page.doc);
+  if (!sharesHistory(to, update)) {
+    takeBack(to, page);
+    return bringText(page.doc, to, lead);
+  }
+  // It was in that page already, and wasn't stored. The two merge, whatever part of it arrived.
+  Y.applyUpdate(to, update, 'local');
+  if (lead) to.transact(() => rootBlocks(to).insert(0, [makeBlock({type: 'paragraph', text: lead})]), 'local');
+  return new Map(written(page.doc).map(({id}) => [id!, id!]));
+}
+
+/** Call it before `bringPage`. Afterwards it tells what `to` has from this new page, if it is left
+ *  before that is stored. What others wrote isn't ours to put away: then it is none of it. */
+export function keepPage({doc: from, sent}: NewPage, to: Y.Doc): (title: string) => Pick<NewPage, 'doc' | 'title' | 'sent'> {
+  const theirs = new Set(written(to).map((block) => JSON.stringify(block)));
+  const known = new Set([to.clientID, ...to.store.clients.keys(), ...from.store.clients.keys()]);
+  return (title) => {
+    const blocks = [...to.store.clients.keys()].every((client) => known.has(client)) ? written(to).map((block) => JSON.stringify(block)) : [];
+    return {doc: to, title, sent: {blocks: [...sent?.blocks ?? [], ...blocks.filter((block) => !theirs.has(block))], names: [...sent?.names ?? [], title.trim()]}};
+  };
+}
+
 /** What changes in `from` after its text moved changes in `to` as well, unless it was changed there:
  *  a picture that took a moment to read, or settings that are open beside the page. */
 export function followText(from: Y.Doc, to: Y.Doc, moved: Map<string, string>): void {
@@ -92,10 +117,9 @@ export async function storeNewPage(client: DataClient, page: NewPage): Promise<v
   for (let attempt = 0; ; attempt++) {
     if (!stored) throw new Error('The page is gone');
     const doc = await docOf(client, stored);
-    takeBack(doc, {sent});
     const name = nameFor({...page, sent}, stored.name ?? '');
     const theirs = written(doc).map((block) => JSON.stringify(block));
-    bringText(page.doc, doc, name === undefined ? page.title : '');
+    bringPage({...page, sent}, doc, name === undefined ? page.title : '');
     const ours = written(doc).map((block) => JSON.stringify(block)).filter((block) => !theirs.includes(block));
     sent = {blocks: [...sent.blocks, ...ours], names: [...sent.names, page.title.trim()]};
     changeNewPage(page.id, {sent}); // before the answer, which can get lost

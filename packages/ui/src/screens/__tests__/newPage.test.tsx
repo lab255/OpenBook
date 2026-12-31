@@ -30,22 +30,24 @@ function library() {
   };
   put('old', 'Old', [{id: 'o', type: 'paragraph', text: 'old text'}]);
   put('other', 'Other', [{id: 't', type: 'paragraph', text: 'other text'}]);
-  let failures = 0, loses = 0, losesStored = 0, count = 0, readable = true, reachable = true;
+  let failures = 0, loses = 0, losesStored = 0, count = 0, saves = 0, readable = true, reachable = true, writable = true;
   const trashed: string[] = [], rows: object[] = [];
   const methods: Partial<Record<keyof DataClient, unknown>> = {
     connectionBaseUrl: 'https://books.example',
     listPages: async () => [...pages.values()],
     getInstanceInfo: async () => ({claimed: true, youRole: 'owner', you: {name: 'Me', subject: 'me', verifiedVia: 'local'}}),
     getMyPageAccess: undefined,
-    getPage: async (id: string) => { await pause('load'); if (!readable) throw new Error('offline'); return pages.get(id) ?? null; },
+    getPage: async (id: string) => { await pause('load'); if (!readable && id !== 'other') throw new Error('offline'); return pages.get(id) ?? null; },
     deletePage: async (id: string) => { if (!reachable) throw new Error('offline'); trashed.push(id); return pages.delete(id); },
     listRows: async () => rows,
-    renamePage: async (id: string, name: string | null) => Object.assign(pages.get(id)!, {name}),
+    renamePage: async (id: string, name: string | null) => { if (!writable) throw new Error('offline'); return Object.assign(pages.get(id)!, {name}); },
     savePage: async (input: PageInput & {expectedRev?: number}) => {
       if (input.id) {
         const page = pages.get(input.id)!;
         if (input.expectedRev !== undefined && input.expectedRev !== page.rev) throw new PageRevisionConflictError(page, 'stale-base');
         await pause('store');
+        saves++;
+        if (!writable) throw new Error('offline');
         Object.assign(page, {data: input.data, name: input.name, rev: page.rev! + 1});
         if (losesStored-- > 0) throw new Error('the answer was lost');
         return page;
@@ -73,8 +75,10 @@ function library() {
     },
     fail: (times = 1) => { failures = times; },
     lose: () => { loses = 1; },
-    loseStored: () => { losesStored = 1; },
+    loseStored: (times = 1) => { losesStored = times; },
+    saves: () => saves,
     read: (can: boolean) => { readable = can; },
+    write: (can: boolean) => { writable = can; },
     text: (id: string) => texts(docToJSON(decodeSnapshot(pages.get(id)!.data.blockdoc as BlockDocSnapshot))),
     made: () => [...pages.keys()].filter((id) => id.startsWith('p')),
   };
@@ -433,6 +437,115 @@ it('stores the title when you go on right after the page took over', async () =>
   await act(async () => nav.selectPage('other'));
   await settle(50);
   expect(books.pages.get('p1')!.name).toBe('Plan');
+});
+
+it.each([
+  ['its title and text', 'Plan', 'milk', '', true],
+  ['its title', 'Plan', '', '', true],
+  ['its text', '', 'milk', '', true],
+  ['what was typed after that', 'Plan', 'milk', ' and eggs', true],
+  ['all of it, with the library out of reach', 'Plan', 'milk', '', false],
+])('keeps %s if you leave right after the page took over and it can’t be saved', async (_, called, text, more, reads) => {
+  await open();
+  books.hold('load');
+  await start();
+  if (called) name(called);
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type(text);
+  books.write(false);
+  await books.go('load');
+  await ready();
+  await type(more);
+  expect(closing()).toBe('asks');
+  books.read(reads);
+  await act(async () => nav.selectPage('other'));
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({message: 'A new page couldn’t be saved', durationMs: Infinity, keep: true})));
+  expect(closing()).toBe('asks');
+  await act(async () => showToast.mock.lastCall![0].onAction());
+  expect(title().value).toBe(called);
+  expect(lines()).toEqual([text + more]);
+  books.read(true);
+  books.write(true);
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await ready();
+  await stored('p1', [text + more]);
+  await waitFor(() => expect(books.pages.get('p1')!.name ?? '').toBe(called));
+  await waitFor(() => expect(closing()).toBe('closes'));
+  expect(books.made()).toEqual(['p1']);
+});
+
+/** A new page whose page in the library has just taken over, with all of this still to be stored. */
+const takenOver = async (called: string, text: string) => {
+  await open();
+  books.hold('load');
+  await start();
+  name(called);
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type(text);
+  await books.go('load');
+  await ready();
+};
+
+it('says nothing if you leave right after the page took over and it is saved', async () => {
+  await takenOver('Plan', 'milk');
+  await act(async () => nav.selectPage('other'));
+  await stored('p1', ['milk']);
+  await waitFor(() => expect(closing()).toBe('closes'));
+  await settle(50);
+  expect(books.saves()).toBe(1);
+  expect(showToast).not.toHaveBeenCalled();
+});
+
+it('asks on closing the window until the page that took over has stored everything', async () => {
+  await takenOver('Plan', 'milk');
+  expect(closing()).toBe('asks');
+  await stored('p1', ['milk']);
+  await waitFor(() => expect(closing()).toBe('closes'));
+  await act(async () => nav.selectPage('other'));
+  await settle(50);
+  expect(showToast).not.toHaveBeenCalled();
+});
+
+it.each(['Try again', 'Discard'])('offers the text again if you leave right after the page took over and only the answers are lost: %s', async (then) => {
+  await takenOver('Plan', 'milk');
+  books.loseStored(2);
+  await act(async () => nav.selectPage('other'));
+  await waitFor(() => expect(showToast).toHaveBeenCalled());
+  expect(books.text('p1')).toEqual(['milk']);
+  await act(async () => showToast.mock.lastCall![0].onAction());
+  expect(lines()).toEqual(['milk']);
+  if (then === 'Discard') {
+    await answer('Discard');
+    return waitFor(() => expect(books.trashed).toEqual(['p1']));
+  }
+  act(() => textOf('milk').focus());
+  getSelection()!.collapse(textOf('milk').firstChild, 4);
+  await type(' and tea');
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await ready();
+  await stored('p1', ['milk and tea']);
+  await settle(50);
+  expect(lines()).toEqual(['milk and tea']);
+  return undefined;
+});
+
+it('never puts text of somebody else in the Trash with a page left right after it took over', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  Object.assign(books.pages.get('p1')!, {data: books.put('draft', null, [{type: 'paragraph', text: 'theirs'}]).data});
+  await books.go('load');
+  await ready();
+  books.loseStored(2);
+  await act(async () => nav.selectPage('other'));
+  await waitFor(() => expect(showToast).toHaveBeenCalled());
+  await act(async () => showToast.mock.lastCall![0].onAction());
+  await answer('Discard');
+  await settle(100);
+  expect(books.trashed).toEqual([]);
+  expect(books.text('p1')).toContain('theirs');
 });
 
 for (const [again, change] of [['as it was', ''], ['with what was typed since', ' and tea']]) {

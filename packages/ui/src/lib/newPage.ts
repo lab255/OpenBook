@@ -25,14 +25,14 @@ export interface NewPage {
   database: boolean;
   /** Who writes it. It is nobody else's to see. */
   by: string | null;
-  /** `arrived`: the page in the library has everything, and is about to take over. */
+  /** `arrived`: the page in the library shows everything. This stays until that has stored it, too. */
   state: 'making' | 'open' | 'storing' | 'arrived' | 'failed';
   /** What was sent to its page in the library without an answer. It can be there already. */
   sent?: {blocks: string[]; names: string[]};
   /** Makes it, or tries again. */
   make(): void;
-  /** Its page in the library has everything. */
-  arrive(): void;
+  /** Its page in the library shows everything. `kept` tells what that is, if it can't be stored there. */
+  arrive(kept: () => Pick<NewPage, 'doc' | 'title' | 'sent'>): void;
   /** Its page in the library can't be opened. */
   fail(error: unknown): void;
   /** It is on screen. */

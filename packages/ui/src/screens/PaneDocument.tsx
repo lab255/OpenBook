@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef} from 'react';
 import {flushSync} from 'react-dom';
-import {bringText, followText, storeNewPage, takeBack, trashNewPage} from '@/blockeditor/newPageText';
+import {bringPage, followText, keepPage, storeNewPage, trashNewPage} from '@/blockeditor/newPageText';
 import {domToOffset} from '@/blockeditor/richtext';
 import HeldPageCover from '@/components/HeldPageCover';
 import {changeNewPage, isNewPage, nameFor, newPage, showNewPage, useNewPage, type NewPage} from '@/lib/newPage';
@@ -33,11 +33,11 @@ function handOver(standIn: NewPage, root: HTMLElement, {doc, page, titleRef, edi
   const name = nameFor(standIn, title);
   // Both are there for a moment, so that the focus goes from one to the other directly.
   flushSync(() => changeNewPage(standIn.id, {state: 'arrived'}));
+  const kept = keepPage(standIn, doc);
   let moved = new Map<string, string>();
   flushSync(() => {
     editorRef.current?.takeIn?.(() => {
-      takeBack(doc, standIn);
-      moved = bringText(standIn.doc, doc, name === undefined ? standIn.title : '');
+      moved = bringPage(standIn, doc, name === undefined ? standIn.title : '');
       const block = cursor && 'block' in cursor && moved.get(cursor.block);
       return block ? {blockId: block, offset: cursor.offset} : null;
     });
@@ -50,7 +50,7 @@ function handOver(standIn: NewPage, root: HTMLElement, {doc, page, titleRef, edi
     }
     if (cursor && 'block' in cursor && !moved.has(cursor.block)) editorRef.current?.focusStart();
   });
-  flushSync(() => standIn.arrive());
+  flushSync(() => standIn.arrive(() => kept(page.current.title ?? '')));
 }
 
 /** The cursor is in a field that the page has no counterpart for yet: a search, a caption, a setting. */

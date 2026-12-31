@@ -14,10 +14,11 @@ async function openPage(page: Page, request: APIRequestContext, name: string) {
   return text;
 }
 const add = (page: Page) => page.getByRole('button', {name: 'New page', exact: true}).first();
-/** Answers of the library take `ms` longer, those that `lose` names never come. */
-const slow = async (page: Page, ms: number, lose: (method: string) => 'request' | 'answer' | null = () => null) => {
+/** Answers of the library take `ms` longer, those that `lose` names never come. A page isn't read before `held` ends. */
+const slow = async (page: Page, ms: number, lose: (method: string) => 'request' | 'answer' | null = () => null, held: () => Promise<void> | undefined = () => undefined) => {
   await page.route('**/api/pages**', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, ms));
+    if (route.request().method() === 'GET' && /\/api\/pages\/[0-9a-f-]{36}$/.test(new URL(route.request().url()).pathname)) await held();
     // Not what the live page sends all the time.
     const lost = /\/api\/pages(\/[0-9a-f-]{36})?$/.test(new URL(route.request().url()).pathname) ? lose(route.request().method()) : null;
     if (lost === 'answer') await route.fetch();
@@ -95,7 +96,8 @@ test('Back leads out of the first new page of a browser tab, not out of OpenBook
 test('a new page that can’t be stored stays within reach, and has its text once', {tag: ['@shell']}, async ({page, request}) => {
   await openPage(page, request, 'Before');
   const down = {POST: 'request', PUT: 'answer'} as Record<string, 'request' | 'answer'>;
-  await slow(page, 200, (method) => down[method] ?? null);
+  let held: Promise<void> | undefined;
+  await slow(page, 200, (method) => down[method] ?? null, () => held);
   await add(page).click();
   await page.keyboard.type('Plan\nmilk\neggs');
   await expect(page.getByRole('alert').getByRole('button', {name: 'Try again'})).toBeVisible();
@@ -109,10 +111,13 @@ test('a new page that can’t be stored stays within reach, and has its text onc
   await page.getByRole('treeitem', {name: 'Before'}).first().click();
   await show();
 
-  // Made now, and left at once: the library stores the text, but its answer is lost.
+  // Made now, and left before it can be shown: the library stores the text, but its answer is lost.
   delete down.POST;
+  let left = () => {};
+  held = new Promise((resolve) => { left = resolve; });
   await page.getByRole('button', {name: 'Try again'}).click();
   await page.getByRole('treeitem', {name: 'Before'}).first().click();
+  left();
   await show();
   delete down.PUT;
   await page.getByRole('button', {name: 'Try again'}).click();
@@ -125,14 +130,20 @@ test('a new page that can’t be stored stays within reach, and has its text onc
 
 test('a new page you discard goes to the Trash, unless there is a page in it', {tag: ['@shell']}, async ({page, request}) => {
   await openPage(page, request, 'Before');
-  const down = {PUT: 'answer'} as Record<string, 'answer'>;
-  await slow(page, 300, (method) => down[method] ?? null);
+  let lost: 'answer' | 'request' = 'answer';
+  let held: Promise<void> | undefined;
+  await slow(page, 300, (method) => method === 'PUT' ? lost : null, () => held);
   const all = async (path: string) => (await (await request.get(`${SERVER}/api/${path}`)).json()) as {name: string | null; parentId: string | null; id: string}[];
-  const discard = async (keys: string, child?: string) => {
+  /** `takenOver`: left when its page in the library is there, but couldn't be saved. Otherwise before that. */
+  const discard = async (keys: string, {child, takenOver}: {child?: string; takenOver?: boolean} = {}) => {
+    let left = () => {};
+    held = takenOver ? undefined : new Promise((resolve) => { left = resolve; });
+    lost = takenOver ? 'request' : 'answer'; // a live page hears from the library what arrived
     await add(page).click();
     await page.keyboard.type(keys);
-    await expect(page.locator('[data-new-page]')).toBeVisible();
+    await expect(page.locator('[data-new-page]')).toHaveCount(takenOver ? 0 : 1);
     await page.getByRole('treeitem', {name: 'Before'}).first().click();
+    left();
     await page.locator('[data-toast-id]').getByRole('button', {name: 'Show'}).click();
     if (child) await request.post(`${SERVER}/api/pages`, {data: {name: child, parentId: (await all('pages')).find(({name}) => name === keys)!.id, data: {editorjs: {blocks: []}, values: [], names: []}}});
     await page.getByRole('alert').getByRole('button', {name: 'Discard'}).click();
@@ -143,7 +154,10 @@ test('a new page you discard goes to the Trash, unless there is a page in it', {
   await expect(page.getByRole('treeitem', {name: 'Errands'})).toHaveCount(0);
   await expect.poll(async () => (await all('trash')).map(({name}) => name)).toContain('Errands');
 
-  await discard('Trip', 'Packing');
+  await discard('Later\ntea', {takenOver: true});
+  await expect.poll(async () => (await all('trash')).map(({name}) => name)).toContain('Later');
+
+  await discard('Trip', {child: 'Packing'});
   await page.waitForTimeout(1500); // time enough to be put away
   expect((await all('pages')).map(({name}) => name)).toEqual(expect.arrayContaining(['Trip', 'Packing']));
 });

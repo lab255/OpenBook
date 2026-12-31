@@ -55,6 +55,8 @@ export interface SaverConnection {
   /** The browser is about to drop this page: send what is unsaved now, without waiting. */
   leave(): void;
   releaseInitialEdits(): void;
+  /** Every save on its way has arrived or failed, also the last one after `disconnect`. */
+  settled(): Promise<void>;
   disconnect(): void;
 }
 
@@ -538,6 +540,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       if (disposed || !opts.canWrite || !checkpoint.initialEditsHeld) return;
       checkpoint.initialEditsHeld = false;
       schedule();
+    },
+    async settled() {
+      await Promise.resolve(); // the last save can start a moment after `disconnect`
+      while (checkpoint.flights.size) await Promise.all([...checkpoint.flights].map(({promise}) => promise));
     },
     disconnect() {
       if (disposed) return;

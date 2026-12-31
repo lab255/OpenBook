@@ -68,6 +68,8 @@ export interface PageSaveLifecycle {
   leave(): void;
   /** Whether the server hasn't confirmed something typed here yet. */
   hasUnsavedEdits(): boolean;
+  /** What is on its way has arrived or failed, also after the page was left. */
+  settled?(): Promise<unknown>;
 }
 const savers = new Map<string, Set<PageSaveLifecycle>>();
 export function registerPageSaver(pageId: string, saver: PageSaveLifecycle): () => void {
@@ -91,6 +93,14 @@ export function sendUnsavedEdits(): void {
 export const openPageIds = (): string[] => [...savers.keys()];
 export const pageHasUnsavedEdits = (pageId: string): boolean =>
   [...(savers.get(pageId) ?? [])].some(saver => saver.hasUnsavedEdits());
+/** Follows an open page beyond the moment it is left. Null if it isn't open. */
+export function followPage(pageId: string): {unsaved(): boolean; settled(): Promise<unknown>} | null {
+  const all = [...(savers.get(pageId) ?? [])];
+  return all.length ? {
+    unsaved: () => all.some(saver => saver.hasUnsavedEdits()),
+    settled: () => Promise.all(all.map(saver => saver.settled?.())),
+  } : null;
+}
 export function resumePageSaves(pageId: string): void {
   for (const saver of savers.get(pageId) ?? []) saver.resume();
 }
