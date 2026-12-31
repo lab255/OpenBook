@@ -14,8 +14,8 @@ type ConnectionChangeListener = () => void;
 const connectionListeners = new Set<ConnectionChangeListener>();
 
 /**
- * Subscribe to server-connection changes — a new/cleared server URL override or
- * access token. Returns an unsubscribe. Fires only on a real value change (the
+ * Subscribe to server-connection changes — a new/cleared server URL override, or a new
+ * access key for that server. Returns an unsubscribe. Fires only on a real value change (the
  * setters dedupe), so the shell can rebuild the data client without churning it
  * on every no-op set.
  */
@@ -50,6 +50,7 @@ export function setServerUrlOverride(url: string | null): void {
   if (typeof localStorage === 'undefined') return;
   const next = url && url.trim().length > 0 ? url.trim() : null;
   const changed = next !== getServerUrlOverride();
+  if (changed) nameStoredToken();
   if (next) {
     localStorage.setItem(SERVER_URL_KEY, next);
   } else {
@@ -85,32 +86,72 @@ export function isMixedContentBlocked(url: string, pageProtocol?: string): boole
 }
 
 /**
- * Access token for a published (LAN) server connection. Paired with
- * {@link getServerUrlOverride} when connecting to another machine's published
- * library — that server requires the token on every request.
+ * Access keys for published servers, which want theirs on every request. Each is kept with
+ * the origin of the server it belongs to, and no other server is ever sent it.
  */
-const SERVER_TOKEN_KEY = 'openbook.serverToken';
+const SERVER_TOKENS_KEY = 'openbook.serverTokens';
+/** Where the one key used to be, without saying whose it was. */
+const UNNAMED_TOKEN_KEY = 'openbook.serverToken';
 
-/** The configured access token for the external server, or `null`. */
-export function getServerTokenOverride(): string | null {
-  if (typeof localStorage === 'undefined') return null;
-  const value = localStorage.getItem(SERVER_TOKEN_KEY);
-  return value && value.trim().length > 0 ? value.trim() : null;
+const originOf = (server: string | null | undefined): string | null => {
+  try {
+    const {protocol, origin} = new URL(server ?? '');
+    return protocol === 'https:' || protocol === 'http:' ? origin : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether both addresses are on the same server: scheme, host and port are the same. */
+export const isSameServer = (a: string | null, b: string | null): boolean => originOf(a) !== null && originOf(a) === originOf(b);
+
+function readServerTokens(): Record<string, string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(SERVER_TOKENS_KEY) ?? '{}');
+    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, string> : {};
+  } catch {
+    return {};
+  }
 }
 
-/** Set (or clear, with `null`) the access token. Notifies
- *  {@link onServerOverrideChange} subscribers on a real change so a re-point that
- *  only changes the token still rebuilds the client in place (no reload). */
-export function setServerTokenOverride(token: string | null): void {
+function writeServerToken(origin: string, token: string | null): void {
+  const tokens = readServerTokens();
+  if (token) tokens[origin] = token;
+  else delete tokens[origin];
+  if (Object.keys(tokens).length) localStorage.setItem(SERVER_TOKENS_KEY, JSON.stringify(tokens));
+  else localStorage.removeItem(SERVER_TOKENS_KEY);
+}
+
+/** Once, after an update: a key stored without its server goes to the library that is open.
+ *  The one on this device needs none, so there it is dropped. This runs before another
+ *  library can open. */
+function nameStoredToken(): void {
+  const token = localStorage.getItem(UNNAMED_TOKEN_KEY)?.trim();
+  if (token === undefined) return;
+  localStorage.removeItem(UNNAMED_TOKEN_KEY); // first: it must never wait for another library
+  const origin = originOf(getServerUrlOverride());
+  if (token && origin && !readServerTokens()[origin]) writeServerToken(origin, token);
+}
+
+/** The access key for `server`, or `null` if none is stored for it. */
+export function getServerToken(server: string | null | undefined): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  nameStoredToken();
+  const origin = originOf(server);
+  const token = origin && readServerTokens()[origin];
+  return typeof token === 'string' && token ? token : null;
+}
+
+/** Set (or clear, with `null`) the access key for `server`. Notifies
+ *  {@link onServerOverrideChange} subscribers if the open library is there, so that a new
+ *  key alone rebuilds the client in place (no reload). */
+export function setServerToken(server: string | null, token: string | null): void {
   if (typeof localStorage === 'undefined') return;
-  const next = token && token.trim().length > 0 ? token.trim() : null;
-  const changed = next !== getServerTokenOverride();
-  if (next) {
-    localStorage.setItem(SERVER_TOKEN_KEY, next);
-  } else {
-    localStorage.removeItem(SERVER_TOKEN_KEY);
-  }
-  if (changed) notifyConnectionChange();
+  const origin = originOf(server);
+  const next = token?.trim() || null;
+  if (!origin || next === getServerToken(server)) return;
+  writeServerToken(origin, next);
+  if (isSameServer(server, getServerUrlOverride())) notifyConnectionChange();
 }
 
 /**

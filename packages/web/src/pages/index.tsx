@@ -2,7 +2,7 @@ import AppShell, {WorkspaceLoading} from '@/components/AppShell';
 import {lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {GetServerSideProps} from 'next';
 import Head from 'next/head';
-import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, identityFor, isThisComputer, markLocalLibrary, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
+import {HttpDataClient, getServerUrlOverride, getServerToken, identityFor, isThisComputer, markLocalLibrary, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
 import {
   DataProvider,
   I18nProvider,
@@ -110,7 +110,7 @@ function useWebClient(forwardedPrefix: string | null): {client: DataClient | nul
       // `subscribeIdentity` rebuilds the live nav stream when the account identity
       // refreshes / lapses, so the streamed list can't out-rank content fetches
       // (cross-server "titles show, content blank").
-      const client = new HttpDataClient(override, getServerTokenOverride() ?? undefined, identityFor(override));
+      const client = new HttpDataClient(override, getServerToken(override) ?? undefined, identityFor(override));
       // The browser tests stand their data server in for this browser's own library. Next
       // leaves this line out of every build but the development one.
       if (process.env.NODE_ENV === 'development' && localStorage.getItem('openbook.dev.ownServer') === override) markLocalLibrary(client);

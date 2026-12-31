@@ -1,5 +1,5 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
-import {setIdentityToken, setServerTokenOverride, type AiConfig, type AiStatus, type DataClient, type InstanceInfo} from '@book.dev/sdk';
+import {setIdentityToken, setServerToken, type AiConfig, type AiStatus, type DataClient, type InstanceInfo} from '@book.dev/sdk';
 import {afterEach, expect, it, vi, type Mock} from 'vitest';
 import AiSettings from '@/components/AiSettings';
 import {showToast} from '@/components/ui/toast';
@@ -15,10 +15,11 @@ vi.mock('@/components/ui/toast', async (original) => ({...await original<typeof 
 afterEach(() => {
   cleanup();
   signOut();
-  setServerTokenOverride(null);
+  setServerToken(LIBRARY, null);
   vi.mocked(showToast).mockClear();
 });
 
+const LIBRARY = 'https://library.example';
 const stored: AiConfig = {provider: 'claude', providers: {claude: {model: 'old', apiKeySet: false}}};
 const withClaude = (patch: object, from = stored): AiConfig => ({...from, providers: {claude: {...from.providers?.claude, ...patch}}});
 const lost = {message: 'Couldn’t save your AI settings'};
@@ -42,7 +43,7 @@ async function setup() {
     settle.push((error) => act(async () => { if (error) reject(new Error(error)); else resolve(config); }));
   }));
   const getInstanceInfo = vi.fn(async () => ({localOwner: false, youRole: 'admin', you: {verifiedVia: 'guest'}}) as unknown as InstanceInfo);
-  const client = {connectionBaseUrl: 'https://library.example', aiStatus, aiSetConfig, getInstanceInfo, aiSkills: async () => []} as unknown as DataClient;
+  const client = {connectionBaseUrl: LIBRARY, aiStatus, aiSetConfig, getInstanceInfo, aiSkills: async () => []} as unknown as DataClient;
   const queue = aiConfigQueue(client);
   await queue.read();
   const open = () => render(
@@ -169,7 +170,7 @@ it('stops waiting when the account service can’t sign anyone in', async () => 
 });
 
 it('saves at once with a server token, and waits only if that isn’t enough', async () => {
-  setServerTokenOverride('lan-secret');
+  setServerToken(LIBRARY, 'lan-secret');
   const {aiSetConfig, aiStatus, getInstanceInfo, queue, settle, open} = await setup();
   signIn('ana');
   open();
@@ -199,7 +200,7 @@ it('saves at once with a server token, and waits only if that isn’t enough', a
 });
 
 it('never waits for a sign-in with an agent token, which replaces it', async () => {
-  setServerTokenOverride('obat_abc');
+  setServerToken(LIBRARY, 'obat_abc');
   const {aiSetConfig, queue, settle, open} = await setup();
   signIn('ana');
   open();

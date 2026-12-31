@@ -1,6 +1,6 @@
 /** Saves AI settings one at a time. The queue belongs to the library's client, not to the
  *  Settings screen, so closing and reopening Settings mid-save can't reorder two saves. */
-import {getServerTokenOverride, type AiConfig, type AiProvider, type AiProviderSettings, type AiStatus, type DataClient} from '@book.dev/sdk';
+import {getServerToken, type AiConfig, type AiProvider, type AiProviderSettings, type AiStatus, type DataClient} from '@book.dev/sdk';
 import {showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 import {agentConversation} from '@/lib/agentConversation';
@@ -116,7 +116,7 @@ class AiConfigQueue {
 
   /** The token for a library on another computer. */
   private get token(): string | null {
-    return this.client.connectionBaseUrl ? getServerTokenOverride() : null;
+    return getServerToken(this.client.connectionBaseUrl);
   }
 
   /** An agent token (`obat_`) replaces the sign-in, so signing in changes nothing. */

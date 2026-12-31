@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
+import {forgetServer} from '@/lib/forgetServer';
 
 /**
  * A library is a named connection to a server. Switching libraries re-points
@@ -112,6 +113,10 @@ const writeLibraries = (list: Library[]): void => {
   localStorage.setItem(LIBRARIES_KEY, JSON.stringify(list));
 };
 
+/** Library `id` was removed or has another address now: its old server may be forgotten. */
+const forgetServerOf = (before: Library[], id: string, after: Library[]): void =>
+  forgetServer(before.find((l) => l.id === id)?.serverUrl ?? null, after.map((l) => l.serverUrl));
+
 const currentIdFor = (list: Library[]): string => {
   const override = getServerUrlOverride();
   return (list.find((l) => sameTarget(l.serverUrl, override)) ?? list[0]).id;
@@ -213,6 +218,7 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         if (prev.length <= 1 || id === currentId) return prev;
         const next = prev.filter((l) => l.id !== id);
         writeLibraries(next);
+        forgetServerOf(prev, id, next);
         return next;
       });
     },
@@ -223,6 +229,7 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setLibraries((prev) => {
       const next = prev.map((l) => (l.id === id ? {...l, ...patch} : l));
       writeLibraries(next);
+      forgetServerOf(prev, id, next);
       return next;
     });
   }, []);

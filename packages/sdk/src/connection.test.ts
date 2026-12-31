@@ -8,7 +8,8 @@
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
-  getForwardingAudience, getIdentityCredential, getIdentityServer, identityFor, onIdentityChange, setForwardingAudience, setIdentityToken, setServerUrlOverride,
+  getForwardingAudience, getIdentityCredential, getIdentityServer, getServerToken, identityFor, isSameServer, onIdentityChange, onServerOverrideChange,
+  setForwardingAudience, setIdentityToken, setServerToken, setServerUrlOverride,
 } from './connection';
 
 const KEY = 'openbook.forwarding.audience';
@@ -100,5 +101,70 @@ describe('each library gets its own identity', () => {
     expect(getIdentityServer()).toBe('https://one.example');
     setIdentityToken('for one');
     expect(jws(one)).toBe('for one');
+  });
+});
+
+describe('each library gets only its own access key', () => {
+  let store: Map<string, string>;
+  beforeEach(() => { store = stubLocalStorage(); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('which is the one for its scheme, host and port', () => {
+    setServerToken('https://one.example/books/', ' key of one ');
+    setServerToken('http://two.example:4319', 'key of two');
+    expect(getServerToken('https://ONE.example:443')).toBe('key of one');
+    expect(getServerToken('http://two.example:4319/any')).toBe('key of two');
+    for (const other of [
+      'http://one.example', 'https://one.example:444', 'https://www.one.example', 'https://one.example.org', 'https://one.example@two.example',
+      'http://two.example', 'https://two.example:4319', '', 'one.example', 'file:///one.example', null, undefined,
+    ]) expect(getServerToken(other), String(other)).toBeNull();
+    setServerToken('https://one.example', null);
+    expect(getServerToken('https://one.example')).toBeNull();
+    expect(getServerToken('http://two.example:4319')).toBe('key of two');
+    setServerToken('http://two.example:4319', '  ');
+    expect(store.size).toBe(0);
+  });
+
+  it('and nothing is stored for the library on this device', () => {
+    setServerToken(null, 'key');
+    setServerToken('not an address', 'key');
+    expect(store.size).toBe(0);
+    expect([isSameServer(null, null), isSameServer('', ''), isSameServer('https://one.example/a', 'https://one.example/b')]).toEqual([false, false, true]);
+  });
+
+  it('so a key stored without its server goes to the library that is open', () => {
+    store.set('openbook.serverToken', 'key');
+    store.set('openbook.serverUrl', 'https://one.example');
+    setServerUrlOverride('https://two.example'); // before anything has read it
+    expect([getServerToken('https://two.example'), getServerToken('https://one.example')]).toEqual([null, 'key']);
+    expect(store.has('openbook.serverToken')).toBe(false);
+  });
+
+  it('and is dropped if that is the one on this device', () => {
+    store.set('openbook.serverToken', 'key');
+    setServerUrlOverride('https://one.example');
+    expect(getServerToken('https://one.example')).toBeNull();
+    expect([...store.keys()]).toEqual(['openbook.serverUrl']);
+  });
+
+  it('and the app hears of a new key for the open library, not of others', () => {
+    setServerUrlOverride('https://one.example');
+    const heard = vi.fn();
+    const stop = onServerOverrideChange(heard);
+    setServerToken('https://two.example', 'key');
+    expect(heard).not.toHaveBeenCalled();
+    setServerToken('https://one.example/', 'key');
+    setServerToken('https://one.example/', 'key');
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('also when what is stored can’t be read', () => {
+    for (const broken of ['{', '[]', 'null', '"key"', '{"https://one.example":1}']) {
+      store.set('openbook.serverTokens', broken);
+      expect(getServerToken('https://one.example'), broken).toBeNull();
+    }
+    setServerToken('https://one.example', 'key');
+    expect(getServerToken('https://one.example')).toBe('key');
   });
 });

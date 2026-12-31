@@ -52,7 +52,7 @@ The allowlist lives in `packages/app/src/data/storageBridge.ts`. A trailing
 | Carry over | `updates.cadence`, `updates.securityOnly`, `updates.advisorySnooze`, `updates.dismissedAdvisoryIds`, `updates.lastSeenAdvisory`, `updates.majorAnnounced`, `updates.latestMajorSeen` |
 | Secret or potentially credential-bearing, carry over encrypted | `openbook.libraries`, `openbook.workspaces`, `openbook.serverUrl`, `openbook.accountUrl`, `openbook.accounts`, `openbook.forwarding.pendingUnbind:*`, `openbook.pluginStores`, `openbook.plugin.*` |
 | Can be rebuilt, omit | `ob.geocode.cache.v1`, `updates.lastCheckAt`, `updates.lastCheckSuccessAt` |
-| Secret, omit | `openbook.serverToken`, legacy `openbook.account`, `openbook.account.handoff`, `openbook.account.token.*`, `openbook.dev.forwarding.site-identity` and its `.*` suffixes |
+| Secret, omit | `openbook.serverTokens`, legacy `openbook.serverToken`, legacy `openbook.account`, `openbook.account.handoff`, `openbook.account.token.*`, `openbook.dev.forwarding.site-identity` and its `.*` suffixes |
 | Can be rebuilt, destination only | `openbook.settingsImported.v1` (completion marker) |
 | Outside localStorage, omit | `openbook.account.pending` (sign-in state), `openbook.crashedPageIds` (session recovery) |
 

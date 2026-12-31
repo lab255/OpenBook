@@ -1,6 +1,7 @@
 import React from 'react';
 import {describe, it, expect, beforeEach, afterEach} from 'vitest';
-import {renderHook, cleanup} from '@testing-library/react';
+import {act, renderHook, cleanup} from '@testing-library/react';
+import {getServerToken, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
 import {LibraryProvider, useLibrary, LIBRARIES_KEY, LEGACY_LIBRARIES_KEY} from '../LibraryProvider';
 
 const wrapper = ({children}: {children: React.ReactNode}) => <LibraryProvider>{children}</LibraryProvider>;
@@ -63,5 +64,42 @@ describe('LibraryProvider — openbook.workspaces → openbook.libraries migrati
     expect(result.current.libraries).toHaveLength(1);
     expect(result.current.libraries[0].id).toBe('local');
     expect(result.current.libraries[0].serverUrl).toBeNull();
+  });
+});
+
+describe('the access key of a library', () => {
+  const [one, two] = ['https://one.example', 'https://two.example'];
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(LIBRARIES_KEY, JSON.stringify([
+      {id: 'here', icon: '', name: 'Here', serverUrl: null}, {id: 'one', icon: '', name: 'One', serverUrl: one}, {id: 'two', icon: '', name: 'Two', serverUrl: two},
+    ]));
+    setServerToken(one, 'key of one');
+    setServerToken(two, 'key of two');
+  });
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+  const keys = () => [getServerToken(one), getServerToken(two)];
+
+  it('is forgotten when the library is removed or gets another address', () => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => result.current.removeLibrary('one'));
+    expect(keys()).toEqual([null, 'key of two']);
+    act(() => result.current.updateLibrary('two', {name: 'Second', serverUrl: `${two}/books`}));
+    expect(keys()).toEqual([null, 'key of two']);
+    act(() => result.current.updateLibrary('two', {serverUrl: 'https://three.example'}));
+    expect(keys()).toEqual([null, null]);
+    expect(getServerToken('https://three.example')).toBeNull();
+  });
+
+  it('stays while the server is open or another library is there', () => {
+    setServerUrlOverride(two);
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => result.current.updateLibrary('two', {serverUrl: 'https://three.example'})); // typed, not yet connected
+    act(() => void result.current.addLibrary({name: 'Also there', serverUrl: `${one}/also`}));
+    act(() => result.current.removeLibrary('one'));
+    expect(keys()).toEqual(['key of one', 'key of two']);
   });
 });

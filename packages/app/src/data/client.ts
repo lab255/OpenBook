@@ -3,7 +3,7 @@ import {
   HttpDataClient,
   LOCAL_OWNER_HEADER,
   getServerUrlOverride,
-  getServerTokenOverride,
+  getServerToken,
   identityFor,
   markLocalLibrary,
   type DataClient,
@@ -37,7 +37,7 @@ export const createDesktopClient = async (): Promise<DataClient> => {
     // identity refreshes or lapses, so the streamed list can't keep asserting a
     // stale identity while one-shot content fetches use the current one
     // (cross-server "titles show, content blank").
-    return new HttpDataClient(override, getServerTokenOverride() ?? undefined, {
+    return new HttpDataClient(override, getServerToken(override) ?? undefined, {
       ...identity,
     });
   }
