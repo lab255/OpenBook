@@ -33,7 +33,7 @@ const keys = new Set([
   'openbook.sidebar.sections', 'openbook.onboarding.publishNudge', 'openbook.home.widgets',
   'openbook.deviceId', 'openbook.accounts', 'openbook.accounts.active',
   'openbook.serverUrl', 'openbook.guestName', 'openbook.accountUrl',
-  'openbook.libraries', 'openbook.workspaces', 'openbook.forwarding.enabled', 'openbook.forwarding.audience', 'openbook.forwarding.account',
+  'openbook.libraries', 'openbook.libraries.device', 'openbook.workspaces', 'openbook.forwarding.enabled', 'openbook.forwarding.audience', 'openbook.forwarding.account',
   'openbook.forwarding.signedOut', 'openbook.forwarding.keepAwake', 'openbook.accounts.former', 'openbook.signInServers',
   'openbook.trustedRegistries', 'openbook.pluginStores', 'openbook.storeRevocations',
   'openbook.storePluginProvenance', 'openbook.bundledPluginsDismissed',

@@ -1816,7 +1816,7 @@ describe('AccountProvider — signing in again', () => {
       await signIn(result);
       connect(result, RECIPES);
       await settled(result);
-      expect(names(onServer())).toEqual(['Recipes']);
+      expect(names(onServer())).toEqual(['My Library', 'Recipes']);
     });
 
     it('is sent at the next start when the account could not be reached', async () => {
@@ -1886,6 +1886,12 @@ describe('AccountProvider — signing in again', () => {
       await settled(two);
       return [one, two];
     };
+    /** Leaves in storage what a version with one list for the device would have. */
+    const earlierVersion = (): void => {
+      localStorage.removeItem('openbook.libraries.device');
+      const row = ({id, name, email, subject, accountUrl, connectedAt, lastServerUpdatedAt}: Record<string, unknown>) => ({id, name, email, subject, accountUrl, connectedAt, lastServerUpdatedAt});
+      localStorage.setItem('openbook.accounts', JSON.stringify((readIndex() as unknown as Array<Record<string, unknown>>).map(row)));
+    };
     const restart = async (): Promise<App> => {
       cleanup();
       const again = app();
@@ -1950,15 +1956,18 @@ describe('AccountProvider — signing in again', () => {
       const result = app();
       await signIn(result);
       cleanup();
-      localStorage.setItem('openbook.accounts', JSON.stringify(readIndex().map((row) => ({...row, sentLibraries: undefined}))));
+      earlierVersion();
       localStorage.setItem('openbook.libraries', JSON.stringify([LOCAL, SHARED, {...RECIPES, id: 'r'}, {...RECIPES, id: 'q', name: 'Old', serverUrl: 'https://old.example'}]));
       setServerUrlOverride(RECIPES.serverUrl);
       const again = app();
       await settled(again);
       open(again, 'My Library');
       await settled(again);
-      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'Recipes']);
+      // Nobody can tell whether Old was added here or removed elsewhere: it stays, but only here.
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'Recipes', 'Old']);
       expect(names(onServer())).toEqual(['My Library', 'Shared', 'Recipes']);
+      act(() => again.current.library.updateLibrary('q', {icon: '🎈'}));
+      await sent(() => expect(names(onServer())).toEqual(['My Library', 'Shared', 'Recipes', 'Old']));
     });
 
     it('is not sent again by the next change when another device removed it while it is open', async () => {
@@ -2170,6 +2179,7 @@ describe('AccountProvider — signing in again', () => {
         failSettingsGet.add('tok-personal');
         act(() => two.current.account.signOut());
         await waitFor(() => expect(two.current.account.accounts).toHaveLength(1));
+        failSettingsGet.clear();
         change.add(one);
         await quiet();
         expect([work(), personal(), stored()]).toEqual([WORK, [...PERSONAL, 'Recipes'], [...PERSONAL, 'Recipes']]);
