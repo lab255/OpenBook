@@ -187,6 +187,8 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [currentId, setCurrentId] = useState<string>(LOCAL_LIBRARY.id);
 
   const listRef = useRef(libraries);
+  const currentIdRef = useRef(currentId);
+  currentIdRef.current = currentId;
   const show = useCallback((list: Library[]): void => {
     listRef.current = list;
     writeLibraries(list);
@@ -197,7 +199,9 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    *  `gone` is the library that is removed by it, or gets another address. */
   const change = useCallback((edit: (list: Library[]) => Library[], gone?: string): void => {
     const before = storedLibraries() ?? listRef.current;
-    const next = withOpen(edit(before), listRef.current);
+    const edited = edit(before);
+    // Its entry can be gone in another window. A new address alone doesn't open that one yet.
+    const next = edited.some((l) => l.id === currentIdRef.current) ? edited : withOpen(edited, listRef.current);
     show(next);
     if (gone !== undefined) forgetServerOf(before, gone, next);
     setCurrentId((id) => (next.some((l) => l.id === id) ? id : currentIdFor(next)));

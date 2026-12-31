@@ -124,6 +124,16 @@ describe('LibraryProvider — adding a library', () => {
     });
   });
 
+  it('stays one entry while the open one gets another address', () => {
+    localStorage.setItem(LIBRARIES_KEY, JSON.stringify([{id: 'open', icon: '🍲', name: 'Recipes', serverUrl: url}]));
+    setServerUrlOverride(url);
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => result.current.updateLibrary('open', {serverUrl: 'https://new.example'}));
+    expect(result.current.libraries.map((lib) => lib.serverUrl)).toEqual([null, 'https://new.example']);
+    expect(result.current.library.id).toBe('open');
+    setServerUrlOverride(null);
+  });
+
   it('lists an address once, with the latest name', () => {
     const {result} = renderHook(() => useLibrary(), {wrapper});
     act(() => void result.current.addLibrary({name: 'Recipes', icon: '🍲', serverUrl: url}));
