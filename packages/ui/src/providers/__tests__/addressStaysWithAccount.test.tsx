@@ -1359,7 +1359,10 @@ describe('a sign-in without a name is only for servers that the person trusts', 
     expect(await sent()).toEqual([]);
 
     act(() => account().askVisit());
-    expect(account().visit?.declined).toBe(false);
+    const visit = account().visit;
+    expect(visit?.declined).toBe(false);
+    act(() => account().askVisit()); // each time they ask counts, so that the library is asked again
+    expect(account().visit).not.toBe(visit);
     await answerIt(true);
     expect(await sent()).toEqual(['mira']);
     expect(account().visit).toBeNull();

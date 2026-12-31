@@ -1,12 +1,15 @@
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
-import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {markNetworkViewOnly, type DataClient} from '@book.dev/sdk';
 import {DataProvider} from '@/data';
 import {I18nProvider} from '@/providers';
 import SignInHere from '../SignInHere';
 
-const h = vi.hoisted(() => ({account: {} as Record<string, unknown>, refusal: null as string | null}));
-vi.mock('@/providers', async (original) => ({...await original<object>(), useAccount: () => h.account}));
+const h = vi.hoisted(() => ({account: {} as Record<string, unknown>, refusal: null as string | null, nav: {} as Record<string, unknown>, hud: {settings: {open: false, tab: ''}}}));
+vi.mock('@/providers', async (original) => ({
+  ...await original<object>(), useAccount: () => h.account, useNavigation: () => h.nav,
+  useHud: () => ({setHud: (change: (draft: typeof h.hud) => unknown) => change(h.hud)}),
+}));
 vi.mock('@/lib/libraryClosed', () => ({useLibraryClosed: () => ({refusal: h.refusal})}));
 
 const answerVisit = vi.fn();
@@ -20,12 +23,17 @@ const visits = (server: string, declined = false) => {
 };
 const show = async (info: () => Promise<unknown> = async () => ({you: {}})) => {
   const client = {connectionBaseUrl: 'https://books.example', getInstanceInfo: info} as unknown as DataClient;
-  const view = <I18nProvider><DataProvider client={client}><SignInHere /></DataProvider></I18nProvider>;
-  const {rerender} = render(view);
+  const view = () => <I18nProvider><DataProvider client={client}><SignInHere /></DataProvider></I18nProvider>;
+  const {rerender} = render(view());
   await act(async () => undefined);
-  return {client, again: () => rerender(view)};
+  return {client, again: () => act(async () => rerender(view()))};
 };
-beforeEach(() => { h.refusal = null; });
+const retryInitialLoad = vi.fn();
+beforeEach(() => {
+  h.refusal = null;
+  h.nav = {loading: false, error: null, retryInitialLoad};
+  h.hud = {settings: {open: false, tab: ''}};
+});
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 it('names the person and the server, and says what they risk', async () => {
@@ -34,7 +42,7 @@ it('names the person and the server, and says what they risk', async () => {
   expect(screen.getByRole('heading').textContent).toBe('Sign in to this library as Mira?');
   const text = screen.getByRole('dialog').textContent;
   expect(text).toContain('books.example');
-  expect(text).toContain('Only do this if you trust whoever runs it. They could use your sign-in at your other libraries for a short time.');
+  expect(text).toContain('Only do this if you trust whoever runs it. While you’re signed in here, they could use your sign-in at your other libraries.');
   expect(text).not.toContain('encrypted');
   fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
   expect(answerVisit).toHaveBeenCalledExactlyOnceWith(visit, true);
@@ -55,8 +63,67 @@ it.each([['http://books.example:4319', true], ['http://localhost:4319', false], 
 
 it('asks also where the library shows nothing without a sign-in', async () => {
   visits('https://books.example');
-  await show(async () => { throw new Error('instance info failed: 401'); });
+  await show(async () => { throw new Error('OpenBook request failed (401 Unauthorized): guest access is disabled on this instance'); });
   expect(screen.queryByRole('dialog')).not.toBeNull();
+});
+
+describe.each(['https://books.example', 'http://books.example:4319'])('a library that couldn’t be reached at first (%s)', (server) => {
+  const start = async () => {
+    visits(server);
+    h.nav.error = 'fetch failed';
+    const info = vi.fn(async (): Promise<unknown> => ({you: {}})).mockRejectedValueOnce(new TypeError('fetch failed'));
+    const {again} = await show(info);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    return again;
+  };
+
+  it('asks once it is loaded again', async () => {
+    const again = await start();
+    Object.assign(h.nav, {loading: true, error: null});
+    await again();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    h.nav.loading = false;
+    await again();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
+    expect(retryInitialLoad).not.toHaveBeenCalled();
+  });
+
+  it('asks when the person wants to sign in, and opens it then', async () => {
+    const again = await start();
+    visits(server); // what `askVisit` does
+    await again();
+    fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
+    expect(answerVisit).toHaveBeenCalledOnce();
+    expect(retryInitialLoad).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a server that wants an access token first', () => {
+  const start = (status = '401 Unauthorized') => show(async () => { throw new Error(`OpenBook request failed (${status}): unauthorized`); });
+
+  it.each(['401 Unauthorized', '401 '])('is told about instead of the question (%s)', async (status) => {
+    visits('https://books.example');
+    await start(status);
+    expect(screen.getByRole('heading').textContent).toBe('This library needs its access token');
+    expect(screen.queryByRole('button', {name: 'Sign in'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Open settings'}));
+    expect(h.hud.settings).toEqual({open: true, tab: 'libraries'});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(answerVisit).not.toHaveBeenCalled();
+  });
+
+  it('and again when the person wants to sign in, but “Not now” is no answer about trust', async () => {
+    visits('https://books.example');
+    const {again} = await start();
+    fireEvent.click(screen.getByRole('button', {name: 'Not now'}));
+    await again();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(answerVisit).not.toHaveBeenCalled();
+    visits('https://books.example');
+    await again();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+  });
 });
 
 it.each<[string, () => unknown, (() => Promise<unknown>)?]>([

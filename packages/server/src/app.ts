@@ -1075,9 +1075,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
           c.set('principal', localPrincipal());
           return next();
         }
-        // No exception for an owner whose sign-in is for another name: a connection can't
-        // prove that it was made on this computer, since a proxy here looks the same. The
-        // desktop app proves it above; elsewhere there is `--no-require-audience`.
+        // This holds for owners too. The rule changes only on the computer that holds the
+        // library: in the desktop app, or with `--no-require-audience`.
         return c.json({error: resolved.reject.error}, resolved.reject.status);
       }
       // A signed-out machine owner is the local owner, not an anonymous guest; a

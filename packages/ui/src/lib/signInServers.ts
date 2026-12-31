@@ -90,7 +90,7 @@ export function isReadableOnTheWay(server: string): boolean {
  *  libraries that are on this device already. Where it goes there without encryption, they
  *  are asked once: that address can also be another computer in another network. */
 export function trustSavedLibraries(people: Array<string | null>, libraries: Array<string | null>): void {
-  if (localStorage.getItem(KEY) !== null || unstored) return;
+  if (typeof localStorage === 'undefined' || localStorage.getItem(KEY) !== null || unstored) return;
   const origins = libraries.map((server) => server && originOf(server)).filter((origin) => !!origin && !isReadableOnTheWay(origin));
   const servers = Object.fromEntries(origins.map((origin) => [origin, true]));
   write(Object.fromEntries(people.filter((who) => who !== null).map((who) => [who, servers])));

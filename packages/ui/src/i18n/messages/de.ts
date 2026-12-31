@@ -1874,7 +1874,7 @@ export const de: PartialMessages = {
   },
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInHere: {
     question: 'In dieser Bibliothek als {name} anmelden?',
-    trust: 'Mach das nur, wenn du denen vertraust, die sie betreiben. Sie könnten deine Anmeldung kurze Zeit auch bei deinen anderen Bibliotheken verwenden.',
+    trust: 'Mach das nur, wenn du denen vertraust, die sie betreiben. Solange du hier angemeldet bist, könnten sie deine Anmeldung auch bei deinen anderen Bibliotheken verwenden.',
     unencrypted: 'Diese Adresse ist nicht verschlüsselt, deshalb könnten auch andere im Netzwerk deine Anmeldung mitlesen.',
     signIn: 'Anmelden',
     notNow: 'Jetzt nicht',
@@ -1882,6 +1882,9 @@ export const de: PartialMessages = {
     detail: 'Hier nicht angemeldet',
     title: 'Du bist hier nicht angemeldet',
     text: 'Du siehst, was diese Bibliothek ohne Anmeldung zeigt. Melde dich an, um deine eigenen Seiten zu sehen.',
+    keyTitle: 'Diese Bibliothek braucht ihr Zugriffstoken',
+    keyText: 'Frag die, die sie betreiben, danach und gib es in den Einstellungen dieser Bibliothek ein. Danach kannst du dich anmelden.',
+    openSettings: 'Einstellungen öffnen',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInWait: {
     title: 'Warten auf deine Anmeldung',
