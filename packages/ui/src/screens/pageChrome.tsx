@@ -57,7 +57,7 @@ export interface PageDocumentProps {
 
 export interface UnsavedOnPage {
   /** Set by the document. Null: they were asked and gave it up. */
-  text?: () => {text?: UnsavedText; by: string | null; base: PageSnapshot | null; settled(): Promise<unknown>; isStored(): boolean} | null;
+  text?: () => {text?: UnsavedText; by: string | null; base: PageSnapshot | null; stuck: boolean; settled(): Promise<unknown>; isStored(): boolean} | null;
   /** The document has loaded, and takes back what is still unsaved. */
   bringBack(doc: Y.Doc): void;
   /** From now on it saves by itself. */

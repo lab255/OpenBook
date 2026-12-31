@@ -23,8 +23,9 @@ const docOf = (page: StoredPage) => decodeSnapshot(page.data.blockdoc as BlockDo
 function library() {
   const pages = new Map<string, StoredPage>();
   /** What it answers to a change, and when page `a` is read. */
-  let writes: number | 'lost' | 'ok' = 'ok', reads: number | 'ok' = 'ok';
+  let writes: number | 'lost' | 'silent' | 'ok' = 'ok', reads: number | 'ok' = 'ok';
   const sent: string[] = [];
+  const unanswered: (() => void)[] = [];
   const say = (status: number) => { throw Object.assign(new Error(`OpenBook request failed (${status})`), {status}); };
   const snapshot = (doc: Y.Doc) => ({editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: encodeSnapshot(doc)}) as unknown as PageSnapshot;
   const put = (id: string, name: string | null, blocks: NewBlock[]) => {
@@ -43,8 +44,9 @@ function library() {
     return pages.get(id)!;
   };
   /** Every change goes through here. */
-  const write = <T, >(what: string, id: string | undefined, work: () => T): T => {
+  const write = async <T, >(what: string, id: string | undefined, work: () => T): Promise<T> => {
     sent.push(what);
+    if (writes === 'silent') return new Promise((_, fail) => { unanswered.push(() => fail(new Error('timed out'))); });
     if (typeof writes === 'number') say(writes);
     if (id && !pages.has(id)) say(404);
     const answer = work();
@@ -82,7 +84,7 @@ function library() {
   }) as unknown as DataClient;
   return {
     client, pages, put, text, change, sent,
-    answers: (next: typeof writes, alsoReads: typeof reads = 'ok') => { writes = next; reads = alsoReads; },
+    answers: (next: typeof writes, alsoReads: typeof reads = 'ok') => { writes = next; reads = alsoReads; unanswered.splice(0).forEach((end) => end()); },
     lines: (id: string) => linesOf(docToJSON(docOf(pages.get(id)!))),
   };
 }
@@ -205,11 +207,82 @@ it.each([['can’t be reached', 503 as const], ['can be read', 'ok' as const]])(
   expect(books.pages.get('a')!.name).toBe('Plan');
 });
 
-it('asks before closing and quitting only while something is unsaved', async () => {
+/** On a good connection the browser gets a last request, and the Mac app waits for the save. */
+const QUIET = 'browser closes, app asks';
+
+it('doesn’t ask in the browser right after typing, on the page or after leaving it, and sends what is missing', async () => {
   expect(closing()).toBe('closes');
   await type('second', 'my ');
+  name('Plan');
+  expect(closing()).toBe(QUIET);
+  await go('b');
+  if (openPageIds().some(pageHasUnsavedEdits)) expect(closing()).toBe(QUIET);
+  await allStored();
+  expect(books.lines('a')).toEqual(['first', 'my second']);
+  expect(books.pages.get('a')!.name).toBe('Plan');
+
+  await act(async () => nav.selectPage('a'));
+  await waitFor(() => expect(lines()).toEqual(['first', 'my second']));
+  await type('my second', 'all ');
+  expect(closing()).toBe(QUIET);
+  books.sent.length = 0;
+  await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  expect(books.sent).toContain('text');
+  expect(books.lines('a')).toEqual(['first', 'all my second']);
+});
+
+it('sends a title at once when the page is left, so that closing right after that can’t lose it', async () => {
+  name('Plan');
+  await act(async () => nav.selectPage('b'));
+  expect(books.sent).toContain('title');
+});
+
+it.each(['on the page', 'after leaving it'])('asks when a save gets no answer for two seconds: %s', async (where) => {
+  books.answers('silent');
+  await type('second', 'my ');
+  if (where === 'on the page') await waitFor(() => expect(books.sent).toContain('page'));
+  else await go('b');
+  expect(closing()).toBe(QUIET);
+  await settle(2200);
   expect(closing()).toBe('asks');
-  await allStored(); // the page itself saves it
+});
+
+it('asks when a title gets no answer for two seconds', async () => {
+  books.answers('silent');
+  name('Plan');
+  await waitFor(() => expect(books.sent).toContain('title'));
+  expect(closing()).toBe(QUIET);
+  await settle(2200);
+  expect(closing()).toBe('asks');
+});
+
+it('asks at once when the browser is offline, and only if something is unsaved', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  try {
+    expect(closing()).toBe('closes');
+    await type('second', 'my ');
+    expect(closing()).toBe('asks');
+  } finally { online.mockRestore(); }
+  expect(closing()).toBe(QUIET);
+});
+
+it('asks once a save has failed, until it is stored', async () => {
+  books.answers(503);
+  await type('second', 'my ');
+  name('Plan');
+  await waitFor(() => expect(books.sent).toContain('page'));
+  await waitFor(() => expect(closing()).toBe('asks'));
+  await type('my second', 'all '); // that isn't sent yet, and still depends on the same connection
+  expect(closing()).toBe('asks');
+  books.answers('ok');
+  await allStored();
+  expect(books.lines('a')).toEqual(['first', 'all my second']);
+});
+
+it('answers the Mac app only when everything is stored', async () => {
+  await type('second', 'my ');
+  await expect(act(() => saveBeforeLeaving())).resolves.toBe('saved');
+  expect(books.lines('a')).toEqual(['first', 'my second']);
   books.answers(503);
   await type('my second', 'all ');
   await go('b');

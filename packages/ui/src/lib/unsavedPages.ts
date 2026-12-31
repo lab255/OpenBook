@@ -5,7 +5,7 @@ import {dismissToast, showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 import {isAway, lastPerson, watchPerson} from './person';
 import {registerPageSaver, setPageSaveStatus} from './pageSaveStatus';
-import {waitForSave} from './saveDeadline';
+import {ANSWER_EXPECTED_MS, waitForSave} from './saveDeadline';
 
 /**
  * Pages that were left before the library had stored everything typed in them. It stays here, in
@@ -33,6 +33,8 @@ export interface UnsavedPage {
   /** `names`: what the page was called before, and what was sent since. Any other name was given by
    *  somebody else, and stays. */
   title?: {typed: string | null; names: Set<string | null>};
+  /** A save had failed already, or had no answer. */
+  stuck: boolean;
   /** The page as the library had it last. */
   page: StoredPage | null;
   /** When what was on its way as it was left has arrived or failed. */
@@ -131,7 +133,9 @@ export function keepUnsaved(page: UnsavedPage): void {
     resume: () => {},
     leave: () => { if (canStore(one)) page.send(here!.client, page); },
     hasUnsavedEdits: () => true,
+    isStuck: () => page.stuck || one.tries > 0 || Date.now() - since >= ANSWER_EXPECTED_MS,
   });
+  const since = Date.now();
   const one: Waiting = {page, late: false, tries: 0, end: () => {
     if (!pages.includes(one)) return;
     pages.splice(pages.indexOf(one), 1);

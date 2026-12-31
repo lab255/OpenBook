@@ -869,7 +869,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (inConflict || unsavable || held) return null;
     const saver = lastSaver.current, edits = doc && saver?.unsavedEdits?.();
     return {
-      text: edits ? {doc, ...edits} : undefined, by: typedBy === undefined ? person : typedBy, base: documentBase.current,
+      text: edits ? {doc, ...edits} : undefined, by: typedBy === undefined ? person : typedBy, base: documentBase.current, stuck: !!edits && !!saver?.isStuck?.(),
       settled: async () => saver?.settled(), isStored: () => !saver?.unsavedEdits?.(),
     };
   };

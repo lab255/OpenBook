@@ -5,7 +5,7 @@ import type {PageSubscription, StoredPage} from '@book.dev/sdk';
 const mocks = vi.hoisted(() => ({
   subscription: undefined as PageSubscription | undefined,
   titleHints: {} as Record<string, string>,
-  renamePage: vi.fn(),
+  renamePage: vi.fn(async (id: string, name: string | null) => ({id, name})),
   setPageHint: vi.fn((id: string, name: string | null) => {
     mocks.titleHints[id] = name ?? 'Untitled';
     document.title = mocks.titleHints[id];

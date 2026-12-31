@@ -31,7 +31,46 @@ test('what you just typed is stored after reloading or closing the tab at once',
   await page.keyboard.press('End');
   await page.keyboard.type('Then closed.');
   await page.context().newPage();
-  page.once('dialog', (dialog) => void dialog.accept()); // the browser asks, as it isn't saved yet
   await page.close({runBeforeUnload: true});
   await expectStored('Then closed.');
+});
+
+test('closing the tab asks once a save has failed, gets no answer or has no connection', {tag: ['@datalayer', '@p1']}, async ({page, request}) => {
+  const id = await newPage(request, 'Not saved');
+  let asked = 0;
+  page.on('dialog', (dialog) => { asked++; void dialog.dismiss(); });
+  let answer: 'none' | 'error' | 'yes' = 'yes';
+  await page.route('**/api/pages/**', async (route) => {
+    if (route.request().method() === 'GET' || answer === 'yes') return route.fallback();
+    if (answer === 'error') return route.fulfill({status: 503, body: '{}'});
+  });
+  await page.goto(`/?page=${id}`);
+  const line = page.locator('[contenteditable="true"]').last();
+  const isSave = (sent: {method(): string; url(): string}) => sent.method() === 'PUT' && sent.url().endsWith(id);
+  const typeAndAsk = async (text: string, happens: () => Promise<unknown>) => {
+    const before = asked;
+    await line.click();
+    await page.keyboard.press('End');
+    const happened = happens();
+    await page.keyboard.type(text);
+    await happened;
+    await page.close({runBeforeUnload: true});
+    await expect.poll(() => asked).toBe(before + 1);
+  };
+  answer = 'error';
+  await typeAndAsk('Failed. ', () => page.waitForResponse((response) => isSave(response.request())));
+  answer = 'yes';
+  const stored = () => expect.poll(async () => JSON.stringify((await (await request.get(`${SERVER}/api/pages/${id}`)).json()).data)).toContain(asked === 1 ? 'Failed. ' : 'Offline. ');
+  await stored();
+
+  await page.context().setOffline(true);
+  await typeAndAsk('Offline. ', async () => undefined);
+  await page.context().setOffline(false);
+  await stored();
+
+  answer = 'none';
+  await typeAndAsk('Unanswered. ', async () => {
+    await page.waitForRequest(isSave);
+    await page.waitForTimeout(2100);
+  });
 });

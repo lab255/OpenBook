@@ -1,5 +1,5 @@
 import {isPageTrashedError, PageTrashedError, PageRevisionConflictError} from '@book.dev/sdk';
-import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
+import {ANSWER_EXPECTED_MS, SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import {isLocalEditOrigin} from './localHistoryOrigin';
 import * as Y from 'yjs';
 import type {Awareness} from 'y-protocols/awareness';
@@ -52,6 +52,8 @@ export interface SaverConnection {
   hasUnsavedEdits(): boolean;
   /** Those edits, also after `disconnect` and while writing isn't possible. Null: there are none. */
   unsavedEdits(): UnsavedEdits | null;
+  /** The last save failed, or nobody has confirmed those edits for a while. */
+  isStuck(): boolean;
   suspendConflict(error: PageRevisionConflictError): void;
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
@@ -187,6 +189,7 @@ interface Flight {
   capture: Y.Snapshot;
   observation?: Y.Snapshot;
   promise: Promise<void>;
+  startedAt: number;
   ownerDisposed: () => boolean;
 }
 interface Checkpoint {
@@ -196,6 +199,7 @@ interface Checkpoint {
   lastOutgoing?: Y.Snapshot;
   ownChanges: Y.Snapshot;
   edits: Y.Snapshot;
+  editedAt: number;
   ownDeleteProofs: Array<{clock: number; deletions: Y.Snapshot['ds']}>;
   freshChanges: Y.Snapshot;
   ages: Array<{change: Y.Snapshot; at: number}>;
@@ -237,7 +241,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const loaded = opts.loadedSnapshot ?? (needsSeed ? current : durable);
     editedBeforeFirstBind = !contains(loaded, current);
     const seed = contains(durable, current) ? empty() : current;
-    stored = {current, durable, repairTarget: durable, ownChanges: seed, edits: editedBeforeFirstBind ? seed : empty(), ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, edits: editedBeforeFirstBind ? seed : empty(), editedAt: Date.now(), ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
       seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, mergeable: !!opts.initialSnapshot && !needsSeed, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
     stored.initialEditsHeld = editedBeforeFirstBind && opts.initialEditsWritable === false;
@@ -341,7 +345,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const trashEpoch = checkpoint.trashEpoch;
     const repairing = state.repair;
     const dispatched = checkpoint.current;
-    const flight: Flight = {capture: dispatched, promise: Promise.resolve(), ownerDisposed: () => disposed};
+    const flight: Flight = {capture: dispatched, promise: Promise.resolve(), startedAt: Date.now(), ownerDisposed: () => disposed};
     checkpoint.lastOutgoing = dispatched;
     checkpoint.flights.add(flight);
     flight.promise = Promise.resolve().then(() => {
@@ -426,6 +430,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       checkpoint.initialEditsHeld = false;
       checkpoint.ownChanges = union(checkpoint.ownChanges, change);
       checkpoint.edits = union(checkpoint.edits, change);
+      checkpoint.editedAt = Date.now();
       const clock = change.sv.get(doc.clientID);
       if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
     }
@@ -495,6 +500,9 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     hasUnsavedOwnChanges: () => derive().own,
     hasUnsavedChanges: () => derive().missing,
     hasUnsavedEdits: () => opts.canWrite && !contains(checkpoint.durable, checkpoint.edits),
+    // Another client can be the one that saves; then this one only sees that nobody has confirmed it.
+    isStuck: () => !!checkpoint.lastFailure || [...checkpoint.flights].some(({startedAt}) => Date.now() - startedAt >= ANSWER_EXPECTED_MS)
+      || (!saver && Date.now() - checkpoint.editedAt >= debounceMs + ANSWER_EXPECTED_MS),
     unsavedEdits() {
       const {durable, edits} = checkpoint;
       if (contains(durable, edits)) return null;
