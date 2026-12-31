@@ -248,6 +248,31 @@ describe.each([['on the web, where the providers stay', true], ['on the desktop,
     expect([onServer('home'), onServer('work')]).toEqual([['My Library', 'h1', 'h2', 'new'], ['My Library', 'w1', 'w2']]);
   });
 
+  it('lists nothing as the account’s that was removed here, also while the account can’t be reached', async () => {
+    const win = openWindow(true);
+    await signIn(win, 'work');
+    const fromAccount = ({result}: Win): string[] => result.current.account.syncedLibraries.filter((entry) => entry.serverUrl !== null).map((entry) => entry.name);
+    expect(fromAccount(win)).toEqual(['w1', 'w2']);
+    away.add('work');
+    act(() => win.result.current.library.removeLibrary(idOf(win, 'w1')));
+    expect(fromAccount(win)).toEqual(['w2']);
+    await pass(5_000);
+    expect(fromAccount(win)).toEqual(['w2']);
+    win.unmount();
+    const later = openWindow(true);
+    await pass(5_000);
+    expect(fromAccount(later)).toEqual(['w2']);
+    expect(onServer('work')).toContain('w1');
+    // Added again before that: it is a new one, which the account doesn't have yet.
+    act(() => void later.result.current.library.addLibrary({name: 'again', serverUrl: lib('w2').serverUrl}));
+    act(() => void later.result.current.library.addLibrary({name: 'w1 again', serverUrl: lib('w1').serverUrl}));
+    away.clear();
+    act(() => later.result.current.account.syncNow());
+    await pass(5_000);
+    expect(onServer('work').sort()).toEqual(['My Library', 'again', 'w1 again']);
+    expect(fromAccount(later).sort()).toEqual(['again', 'w1 again']);
+  });
+
   it('shows the open library where nobody added it, and forgets it once another one is open', async () => {
     const one = openWindow(stays);
     await signIn(one, 'work');

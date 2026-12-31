@@ -185,9 +185,9 @@ interface AccountContextValue {
   // ── Signed-in library discovery (LM-4) ──────────────────────────────────────
   /** The active account's synced library list — the libraries the user has
    *  configured across their devices, as last pulled from / pushed to the account
-   *  service. Empty when signed out. MVP: read straight off the synced settings
-   *  blob (no dedicated account directory API). The switcher uses it to show a
-   *  "From your account" group and to connect a library that isn't local yet. */
+   *  service, without those removed here since. Empty when signed out. MVP: read
+   *  straight off the synced settings blob (no dedicated account directory API).
+   *  The switcher uses it to show a "From your account" group. */
   syncedLibraries: Library[];
   /** The last sign-in that came back to this window, for {@link SignedInNotice}. */
   signedIn: {name: string | null} | null;
@@ -759,7 +759,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // live LibraryProvider list so the switcher can label which libraries are
   // account-backed and offer to connect ones from another device. Reset on
   // sign-out; refreshed on every reconcile/push of the active account.
-  const [syncedLibraries, setSyncedLibraries] = useState<Library[]>([]);
+  const [heardLibraries, setHeardLibraries] = useState<Library[]>([]);
+  // One that was removed here is gone at once, whenever the server hears of it.
+  const syncedLibraries = useMemo(
+    () => heardLibraries.filter((heard) => libraries.some((lib) => !lib.onlyOpen && lib.serverUrl === heard.serverUrl)),
+    [heardLibraries, libraries],
+  );
 
   const client = useMemo(() => new AccountClient(), []);
   const accountUrlDefault = useMemo(() => resolveAccountUrl(), []);
@@ -1007,7 +1012,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     if (isInUseHere(id) && list) copyForEarlier(list);
     replaceLibraries(list ?? []);
     const heard = id ? recordOf(id).heardLibraries : undefined;
-    setSyncedLibraries((heard ?? []).filter(isLibrary));
+    setHeardLibraries((heard ?? []).filter(isLibrary));
   }, [commitActiveId, listHere, patchRow, recordOf, replaceLibraries, storedRow]);
 
   /** The list of an account that was signed out stays on the device, kept for that account.
@@ -1089,7 +1094,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const shown = replaceLibraries(record.libraries ?? []);
         const who = !__OB_SAFE_EXPORT_VIEWER__ && indexRef.current.find((row) => row.id === id)?.subject;
         if (who && listed) keepAnswersFor(who, shown.map((lib) => lib.serverUrl));
-        setSyncedLibraries(isNew ? sending.libraries : listed ?? []);
+        setHeardLibraries(isNew ? sending.libraries : listed ?? []);
       }
       if (!isNew) return {updatedAt};
       // An account that has no preferences doesn't get those of the one before.
@@ -1350,7 +1355,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     syncedPreferences.current = null;
     setToken(null);
     setIdentityOnly(row?.identityOnly === true);
-    setSyncedLibraries([]);
+    setHeardLibraries([]);
     setStatus('error');
     setError(t('account.error.rejectedReauth'));
   }, [patchRow]);
