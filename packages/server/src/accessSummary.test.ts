@@ -330,6 +330,49 @@ it('every column of those tables is either in the summary or grants nothing', as
   expect(Object.fromEntries(rows.map((r) => [r.table_name, r.columns]))).toEqual(known);
 });
 
+describe('the version of who can open what', () => {
+  it('stays for new pages and rows, and changes with whatever changes access', async () => {
+    const [host, other] = [await page('host'), await page('other')];
+    const database = await f.store.createDatabase({pageId: host.id});
+    let last = await fetchSummary();
+    expect(last.accessVersion).toEqual(expect.any(String));
+    const after = async (change: () => Promise<unknown>) => {
+      await change();
+      const now = await fetchSummary();
+      const is = {same: now.accessVersion === last.accessVersion, rows: now.pagesBy!.usual.rows - last.pagesBy!.usual.rows};
+      last = now;
+      return is;
+    };
+    let row!: {id: string};
+    expect(await after(async () => {row = await f.store.createRow(database.id, {});})).toEqual({same: true, rows: 1});
+    expect(await after(() => f.store.updateRow(database.id, row.id, {name: 'Another name'}))).toEqual({same: true, rows: 0});
+    expect(await after(() => page('new'))).toEqual({same: true, rows: 0});
+    // Even while a new entry makes up for the row that went.
+    expect(await after(async () => {
+      await f.store.setPageVisibility(row.id, 'public');
+      await f.store.createRow(database.id, {});
+    })).toEqual({same: false, rows: 0});
+    for (const change of [
+      () => f.store.setPageVisibility(host.id, 'members'),
+      () => f.store.setPageAcl(host.id, {subject: `${ISS}#reader`, level: 'read'}),
+      () => f.store.addMember({subject: `${ISS}#new`, email: null, role: 'viewer', status: 'active'}),
+      () => f.store.updateInstanceConfig({guestAccess: 'off'}),
+      () => f.store.deletePage(other.id),
+    ]) expect((await after(change)).same).toBe(false);
+  });
+
+  it('isn’t given while access changes at the same moment', async () => {
+    const host = await page('host');
+    const count = f.store.libraryAccess.bind(f.store);
+    vi.spyOn(f.store, 'libraryAccess').mockImplementation(async () => {
+      const counted = await count();
+      await f.store.setPageVisibility(host.id, 'public');
+      return counted;
+    });
+    expect(await accessSummary(f.store)).not.toHaveProperty('accessVersion');
+  });
+});
+
 it('every instance setting is either in the summary or grants nothing', () => {
   // The compiler asks for a new one here. Settings under other keys have no such list: today only
   // `agentApi` lets something in, and a second one like it would not fail a test.

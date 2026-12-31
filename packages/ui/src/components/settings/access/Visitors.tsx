@@ -13,7 +13,7 @@ import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
 import type {TKey} from '@/i18n';
 import {opensGate, type WebGate} from '@/lib/addressGate';
-import {countPages, type Pages} from '@/lib/addressOpens';
+import {countPages, stillSaid, type Pages} from '@/lib/addressOpens';
 import {useTranslation} from '@/providers';
 import {isOwned, usualEffect, visitorEffect, type Facts} from './lines';
 import {Said} from './Said';
@@ -66,12 +66,12 @@ export function Visitors({info, summary, web, host, network, again}: {
   };
   /** All of it as it is now. Refuses if it would do something else than what was said. */
   const readFor = (one: Asked) => {
-    const lines = linesOf(facts, one).join('\n');
+    const seen = facts;
     return async () => {
       const [library, address, counted] = await Promise.all([client.getInstanceInfo(), web.read(), summary && client.getAccessSummary()]);
       const now = {library, address, summary: counted};
       if (!canBe(now, one)) throw new Gone();
-      if (linesOf(now, one).join('\n') !== lines) throw new Stale();
+      if (!stillSaid((read: Facts) => linesOf(read, one), seen, now)) throw new Stale();
       return {library, address};
     };
   };

@@ -208,6 +208,10 @@ export interface AccessSummary {
    *  their own or from a page above are `usual`, and follow {@link defaultVisibility}. Absent on
    *  an older server. */
   pagesBy?: Record<'usual' | EffectiveVisibility, {pages: number; rows: number}>;
+  /** Stays the same for as long as nothing changed who can open what. New pages and rows, such as
+   *  an entry in a form, don't change it. A restart does. Absent on an older server, and while
+   *  something is changing. */
+  accessVersion?: string;
   /** How many pages and rows a visitor who isn't signed in can't open, whatever {@link defaultVisibility} says. */
   closedPages: number;
   forms: AccessForm[];

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {opensWhenOwned, type AccessSummary, type InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
 import type {TKey} from '@/i18n';
@@ -39,6 +39,26 @@ export function opensAtAddress(t: Say, {guestAccess, defaultVisibility: usual, p
   ].filter((line) => line !== false);
 }
 
+/**
+ * Whether what was said would still be said now. New rows alone, such as entries in a form that
+ * is in use, don't count: they open to whoever the pages they are on open to, and would otherwise
+ * ask the same question again and again. That they are only new is up to the server to say.
+ */
+export function stillSaid<Read extends {summary: AccessSummary | null}>(say: (read: Read) => string[], seen: Read, now: Read): boolean {
+  const text = (read: Read) => say(read).join('\n');
+  if (text(seen) === text(now)) return true;
+  const version = seen.summary?.accessVersion;
+  return version !== undefined && version === now.summary?.accessVersion && text(withoutRows(seen)) === text(withoutRows(now));
+}
+
+/** The same with rows only where there is nothing else, and then without how many. */
+function withoutRows<Read extends {summary: AccessSummary | null}>(read: Read): Read {
+  const by = read.summary?.pagesBy;
+  if (!by) return read;
+  const few = ({pages, rows}: Pages): Pages => ({pages, rows: pages === 0 && rows > 0 ? 1 : 0});
+  return {...read, summary: {...read.summary, pagesBy: {usual: few(by.usual), restricted: few(by.restricted), members: few(by.members), authenticated: few(by.authenticated), public: few(by.public)}}};
+}
+
 interface Known {info: InstanceInfo; summary: AccessSummary | null}
 
 /** The same before the library has an owner, which it gets with its address. Until then no page
@@ -66,7 +86,7 @@ export function useAddressOpens(t: Say): AddressOpens & {again: () => void; chec
   const client = useData();
   const [read, setRead] = useState<{is: 'loading' | 'failed'} | {is: 'ok'; known: Known; changed: boolean}>({is: 'loading'});
   const turn = useRef(0);
-  const shown = useRef<string | null>(null);
+  const shown = useRef<Known | null>(null);
   const load = useCallback(async (): Promise<Known> => {
     const info = await client.getInstanceInfo();
     const own = isOwned({info, summary: null});
@@ -89,12 +109,13 @@ export function useAddressOpens(t: Say): AddressOpens & {again: () => void; chec
     again();
     return () => {turn.current = -1;};
   }, [again]);
-  const lines = read.is === 'ok' ? linesOf(t, read.known) : null;
-  useEffect(() => {if (lines) shown.current = lines.join('\n');});
+  const known = read.is === 'ok' ? read.known : null;
+  const lines = known && linesOf(t, known);
+  useLayoutEffect(() => {if (known) shown.current = known;});
   const check = useCallback(async () => {
     const seen = shown.current;
     const known = await load().catch(() => null);
-    const same = known !== null && linesOf(t, known).join('\n') === seen;
+    const same = known !== null && seen !== null && stillSaid((one: Known) => linesOf(t, one), seen, known);
     if (turn.current === -1) {
       // Signing in took so long that nobody sees the lines any more.
       if (!same) showToast({message: t('sharePage.opensChanged')});

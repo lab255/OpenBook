@@ -528,7 +528,7 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
     service.away = true;
     expect(await change(view, 'restricted')).toBe('restricted');
     expect(h.library.signIn).toBe(true);
-    expect(view.result.current.siteVisibilityUnread).toBe(false);
+    expect([view.result.current.siteVisibilityUnread, view.result.current.siteVisibilityBehind]).toEqual([false, true]);
     // Nor does it open while nobody can tell whether the service does.
     expect(await change(view, 'published')).toBe('restricted');
     expect(h.library.signIn).toBe(true);
@@ -536,6 +536,9 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
     service.away = false;
     await act(async () => { expect(await view.result.current.readSiteVisibility!()).toBe('restricted'); });
     expect([service.scope, h.library.signIn]).toEqual(['published', true]);
+    expect(view.result.current.siteVisibilityBehind).toBe(true);
+    expect(await change(view, 'restricted')).toBe('restricted');
+    expect([service.scope, view.result.current.siteVisibilityBehind]).toEqual(['restricted', false]);
   });
 
   it('doesn’t open the library when the service says that it stays closed', async () => {

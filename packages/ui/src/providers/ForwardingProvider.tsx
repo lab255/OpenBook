@@ -122,17 +122,18 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
  * library's own rule behind that. It counts as closed to people who aren't signed in only
  * once the library turns them away itself, since the service can go on by an older answer for
  * a while. A library that doesn't yet, although the service does, is told to. It is never
- * told to let people in here. Undefined if it can't be known.
+ * told to let people in here. `now` is undefined if it can't be known. `behind` means that
+ * only the library is known to be closed.
  */
-async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Promise<SiteVisibility | undefined> {
+async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Promise<{now?: SiteVisibility; behind?: true}> {
   const [there, signIn] = await Promise.all([
     client.getSiteVisibility().catch(() => undefined),
     web?.readSignIn().catch(() => undefined),
   ]);
   const closed = there !== undefined && asksToSignIn(there);
-  if (signIn) return closed ? there : 'restricted';
-  if (closed) return await web?.setSignIn(true).catch(() => false) ? there : undefined;
-  return signIn === undefined ? undefined : there;
+  if (signIn) return closed ? {now: there} : {now: 'restricted', behind: true};
+  if (closed) return await web?.setSignIn(true).catch(() => false) ? {now: there} : {};
+  return signIn === undefined ? {} : {now: there};
 }
 
 /** Combined provisioning/tunnel status. `idle` = never started this session. */
@@ -173,6 +174,12 @@ interface ForwardingContextValue {
    * in. Optional, so the default below, which exported pages carry, keeps its bytes.
    */
   siteVisibilityUnread?: boolean;
+  /**
+   * The library asks everyone to sign in, but the account's service in front of it hasn't
+   * confirmed that it does too. Nobody gets in without signing in, and yet they may not be
+   * shown the way to sign in. Optional for the same reason.
+   */
+  siteVisibilityBehind?: boolean;
   /** A {@link setSiteVisibility} PATCH is in flight. */
   siteVisibilityBusy: boolean;
   /**
@@ -357,6 +364,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const [claimRefusal, setClaimRefusal] = useState<'unverified' | 'issuance-disabled' | 'claim-failed' | null>(null);
   const [siteVisibility, setSiteVis] = useState<SiteVisibility | null>(null);
   const [siteVisibilityUnread, setSiteVisUnread] = useState(false);
+  const [siteVisibilityBehind, setSiteVisBehind] = useState(false);
   const [siteVisibilityBusy, setSiteVisBusy] = useState(false);
   const [signInPending, setSignInPending] = useState(false);
   /** The library's owner, when no account is recorded and that one isn't signed in here. */
@@ -882,13 +890,14 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     const client = clientRef.current;
     const read = ++visReads.current;
     const reading = (async () => {
-      const now = client ? await gateNow(client, web) : undefined;
+      const {now, behind = false} = client ? await gateNow(client, web) : {};
       // Only the last answer counts, and only for the address it is about. Whoever asked
       // earlier gets that one too.
       if (client !== clientRef.current) return undefined;
       if (read !== visReads.current) return lastVisRead.current ?? undefined;
       if (now) setSiteVis(now);
       setSiteVisUnread(!!client && !now); // the last value may no longer hold
+      setSiteVisBehind(behind);
       return now;
     })();
     lastVisRead.current = reading;
@@ -899,6 +908,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     lastVisRead.current = null;
     setSiteVis(null);
     setSiteVisUnread(false);
+    setSiteVisBehind(false);
     if (publishedHost) void readSiteVisibility();
   }, [publishedHost, readSiteVisibility]);
 
@@ -1185,12 +1195,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const value = useMemo<ForwardingContextValue>(
     () => ({
       supported, enabled, status, host, publishedHost, otherLibrary,
-      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBehind, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     }),
     [
       supported, enabled, status, host, publishedHost, otherLibrary,
-      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBehind, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     ],
   );

@@ -5,10 +5,12 @@ import {isInstanceOwner} from '@/components/settings/adminGate';
 import {SettingsToggle} from '@/components/settings/primitives';
 import {AddressStep} from '@/components/share/AddressStep';
 import {Question} from '@/components/share/Question';
+import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
 import {useData} from '@/data';
 import {worksOverWeb} from '@/lib/accessRows';
 import {opensGate, type WebGate} from '@/lib/addressGate';
+import {stillSaid} from '@/lib/addressOpens';
 import {useKeepAwake, writeKeepAwake} from '@/lib/keepAwake';
 import {SETTINGS_SECTION_WEB} from '@/lib/settingsIndex';
 import {isMacPlatform} from '@/lib/shortcuts';
@@ -30,7 +32,7 @@ export function WebAddress({info, summary, web, again}: {
 }) {
   const {t} = useTranslation();
   const client = useData();
-  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, waitsFor, needsTurn, otherLibrary, signInPending, disable} = useForwarding();
+  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, waitsFor, needsTurn, otherLibrary, signInPending, siteVisibilityBehind, disable} = useForwarding();
   const account = useOptionalAccount();
   const {keepAwake} = usePlatformCapabilities();
   const awake = useKeepAwake();
@@ -50,11 +52,10 @@ export function WebAddress({info, summary, web, again}: {
 
   const open = async () => {
     if (!facts) return;
-    const lines = opensAddress(t, facts).join('\n');
     const done = await run(() => openVisitorAddress(facts, {
       read: async () => {
         const [library, address, counted] = await Promise.all([client.getInstanceInfo(), web.read(), summary && client.getAccessSummary()]);
-        if (opensAddress(t, {library, address, summary: counted}).join('\n') !== lines) throw new Stale();
+        if (!stillSaid((read: Facts) => opensAddress(t, read), facts, {library, address, summary: counted})) throw new Stale();
         return {library, address};
       },
       openAddress: opensGate(web),
@@ -122,6 +123,12 @@ export function WebAddress({info, summary, web, again}: {
             else void close();
           }}
         />
+      )}
+      {facts && enabled && closed && siteVisibilityBehind && !changing && (
+        <div className="flex flex-col items-start gap-2 text-sm">
+          <p role="status">{t('visitors.gateBehind')}</p>
+          {info && isInstanceOwner(info) && <Button variant="outline" size="sm" onClick={() => {clear(); void close();}}>{t('access.tryAgain')}</Button>}
+        </div>
       )}
       {asked === 'open' && facts && closed && (
         <Question

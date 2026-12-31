@@ -1,6 +1,6 @@
 import {useCallback, useState} from 'react';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {afterEach, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import type {AccessSummary, AddressGate, DataClient, InstanceConfig, InstanceInfo} from '@book.dev/sdk';
 import {DataProvider} from '@/data/DataProvider';
 import {I18nProvider} from '@/providers';
@@ -182,6 +182,37 @@ it('saves nothing when more would open than was said, and asks again with what h
   expect(question()).toEqual(['Change to “Every page”?', 'Anyone can open all 22 pages.']);
   go('Change access');
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+});
+
+describe('while a form is in use', () => {
+  const by = (at: ReturnType<typeof library>['at'], next: Partial<By>, accessVersion?: string) => {
+    at.summary = {...at.summary!, accessVersion, pagesBy: {...at.summary!.pagesBy!, ...next}};
+  };
+
+  it('doesn’t ask again because of new entries', async () => {
+    const {at, save} = library({by: {usual: pages(14, 5)}, summary: {accessVersion: 'a:1'}});
+    fireEvent.click(radio('Every page'));
+    expect(question()[1]).toContain('5 database rows');
+    by(at, {usual: pages(14, 6)}, 'a:1');
+    go('Change access');
+    await waitFor(() => expect(marked()).toEqual(['every']));
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, Partial<By>, string | undefined]>([
+    ['who can open a row changed', {usual: pages(14, 5), public: pages(2, 1)}, 'a:2'],
+    ['the server restarted', {usual: pages(14, 6)}, 'b:1'],
+    ['the server doesn’t say whether they are only new', {usual: pages(14, 6)}, undefined],
+    ['there are new pages', {usual: pages(15, 5)}, 'a:1'],
+    ['rows open where nothing did', {usual: pages(14, 5), public: pages(2), authenticated: pages(0, 1)}, 'a:2'],
+  ])('asks again when %s', async (_, next, version) => {
+    const {at, save} = library({by: {usual: pages(14, 5)}, summary: {accessVersion: 'a:1'}, gate: 'members'});
+    fireEvent.click(radio('Every page'));
+    by(at, next, version);
+    fireEvent.click(within(screen.getByRole('group')).getAllByRole('button').pop()!);
+    expect((await screen.findByRole('alert')).textContent).toBe('Something changed in the meantime. Check what holds now, then choose again.');
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 it('has its own answer for a choice that is gone by now', async () => {

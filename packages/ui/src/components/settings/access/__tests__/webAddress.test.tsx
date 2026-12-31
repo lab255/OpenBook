@@ -107,6 +107,22 @@ describe('turning it on', () => {
     expect(still).toBe(false);
   });
 
+  it('turns on when only entries in a form are new', async () => {
+    let still: boolean | undefined;
+    const {at} = show({enable: vi.fn(async (_: MayMove, stillSo: StillSo) => {still = await stillSo();})});
+    const rows = (n: number) => ({...at.summary, accessVersion: 'a:1', pagesBy: {...at.summary.pagesBy!, public: {pages: 2, rows: n}}});
+    at.summary = rows(1);
+    fireEvent.click(toggle());
+    const turnOn = await screen.findByRole('button', {name: 'Turn on web address'});
+    at.summary = rows(2);
+    fireEvent.click(turnOn);
+    await waitFor(() => expect(still).toBe(true));
+    // A row that somebody shared is something else.
+    at.summary = {...rows(3), accessVersion: 'a:2'};
+    fireEvent.click(turnOn);
+    await waitFor(() => expect(still).toBe(false));
+  });
+
   it('asks before the library moves to another account', async () => {
     show({enable: vi.fn(async (mayMove: MayMove) => {await mayMove(FIRM);})});
     fireEvent.click(toggle());
@@ -169,6 +185,34 @@ describe('everyone signs in at the web address', () => {
     fireEvent.click(sign()!);
     expect(question()).toEqual([`Let people reach ${HOST} without signing in?`, 'Anyone with the link can open the 2 pages shared by link.', 'Connected apps can use this address.']);
     expect(set).not.toHaveBeenCalled();
+    go('Open web address');
+    await waitFor(() => expect(sign()!.getAttribute('aria-checked')).toBe('false'));
+    expect(set.mock.calls).toEqual([['published']]);
+  });
+
+  it('says that the address hasn’t confirmed it yet, and tries again', async () => {
+    const text = 'Nothing opens there without signing in. The web address hasn’t confirmed that it asks people to sign in, so they may see an error instead.';
+    const {set} = show({...on, siteVisibilityBehind: true}, {gate: 'restricted', tokens: 1});
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(sign()!.getAttribute('aria-checked')).toBe('true');
+    set.mockImplementation(async () => {
+      h.forwarding = {...h.forwarding, siteVisibilityBehind: false};
+      return 'restricted';
+    });
+    fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+    expect(set.mock.calls).toEqual([['restricted']]); // the apps don't work there already
+    cleanup();
+    show({...on, siteVisibilityBehind: true}, {gate: 'restricted', info: {ownerSubject: 'x', you: {kind: 'user', subject: 'o', verifiedVia: 'jws'}} as Partial<InstanceInfo>});
+    expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
+  });
+
+  it('opens when only entries in a form are new', async () => {
+    const {at, set} = show(on, {gate: 'restricted'});
+    const rows = (n: number) => ({...at.summary, accessVersion: 'a:1', pagesBy: {...at.summary.pagesBy!, public: {pages: 2, rows: n}}});
+    Object.assign(at.summary, rows(0));
+    fireEvent.click(sign()!);
+    at.summary = rows(3);
     go('Open web address');
     await waitFor(() => expect(sign()!.getAttribute('aria-checked')).toBe('false'));
     expect(set.mock.calls).toEqual([['published']]);

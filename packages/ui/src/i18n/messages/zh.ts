@@ -1933,7 +1933,7 @@ export const zh: PartialMessages = {
     appsTitle: '此地址仅供应用使用',
     apps: {mac: '如果它属于这台 Mac，请在资料库菜单中选择这台 Mac 的资料库。', computer: '如果它属于这台电脑，请在资料库菜单中选择这台电脑的资料库。'},
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {visitors: Record<'question' | 'nothing' | 'shared' | 'every' | 'nothingHint' | 'nothingAccounts' | 'nothingUnowned' | 'noLinks' | 'canRead' | 'now' | 'everyHint' | 'comment' | 'commentHint' | 'edit' | 'nothingAtAddress' | 'signInAt' | 'networkEvery' | 'networkShared' | 'accounts' | 'accountsHint' | 'checking' | 'unread' | 'elsewhere' | 'ownerOnly' | 'usual' | 'usualHint' | 'openTitle' | 'openAddress' | 'closeTitle' | 'closeLibrary' | 'linkAny' | 'linkOne' | 'linkMany' | 'followAny' | 'followOne' | 'followMany' | 'signedInAny' | 'signedInOne' | 'signedInMany' | 'thosePages' | 'everyAll' | 'everySome' | 'everyAny' | 'linkOpen' | 'addedOne' | 'addedMany' | 'addedAny' | 'membersReach' | 'appsReach' | 'accountsOpen' | 'allOpen' | 'allChange' | 'allLose' | 'lose' | 'loseToo' | 'loseComments' | 'accountsLose' | 'accountsLoseToo' | 'membersLose' | 'everybodyLoses' | 'membersOpen' | 'back' | 'saved' | 'changed' | 'notOffered' | 'stillClosed' | 'stillOpen' | 'gateUnknown' | 'failed' | 'signIn' | 'signInHint' | 'appsStopOne' | 'appsStopMany' | 'turnOn' | 'belongs' | 'addMember' | 'memberHint' | 'memberSend' | 'memberSendLater' | 'addFailed' | 'removeBody' | 'removePages' | 'needsKnown', string> & {openHere: {mac: string; computer: string}; addressIs: {mac: string; computer: string}}} : {visitors: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {visitors: Record<'question' | 'nothing' | 'shared' | 'every' | 'nothingHint' | 'nothingAccounts' | 'nothingUnowned' | 'noLinks' | 'canRead' | 'now' | 'everyHint' | 'comment' | 'commentHint' | 'edit' | 'nothingAtAddress' | 'signInAt' | 'networkEvery' | 'networkShared' | 'accounts' | 'accountsHint' | 'checking' | 'unread' | 'elsewhere' | 'ownerOnly' | 'usual' | 'usualHint' | 'openTitle' | 'openAddress' | 'closeTitle' | 'closeLibrary' | 'linkAny' | 'linkOne' | 'linkMany' | 'followAny' | 'followOne' | 'followMany' | 'signedInAny' | 'signedInOne' | 'signedInMany' | 'thosePages' | 'everyAll' | 'everySome' | 'everyAny' | 'linkOpen' | 'addedOne' | 'addedMany' | 'addedAny' | 'membersReach' | 'appsReach' | 'accountsOpen' | 'allOpen' | 'allChange' | 'allLose' | 'lose' | 'loseToo' | 'loseComments' | 'accountsLose' | 'accountsLoseToo' | 'membersLose' | 'everybodyLoses' | 'membersOpen' | 'back' | 'saved' | 'changed' | 'notOffered' | 'stillClosed' | 'stillOpen' | 'gateUnknown' | 'gateBehind' | 'failed' | 'signIn' | 'signInHint' | 'appsStopOne' | 'appsStopMany' | 'turnOn' | 'belongs' | 'addMember' | 'memberHint' | 'memberSend' | 'memberSendLater' | 'addFailed' | 'removeBody' | 'removePages' | 'needsKnown', string> & {openHere: {mac: string; computer: string}; addressIs: {mac: string; computer: string}}} : {visitors: {
     question: '未登录的人可以打开',
     nothing: '无',
     shared: '仅通过链接共享的页面',
@@ -2012,6 +2012,7 @@ export const zh: PartialMessages = {
     stillClosed: '网址仍要求所有人登录。请重试。',
     stillOpen: '网址仍允许无需登录访问。请重试。',
     gateUnknown: 'OpenBook 无法检查网址现在允许谁访问。',
+    gateBehind: '未登录的人在那里无法打开任何内容。但网址尚未确认会要求登录，因此可能会显示错误。',
     failed: 'OpenBook 无法保存。请查看当前设置后重试。',
     signIn: '通过网址访问时所有人都需要登录',
     signInHint: '未登录的人无法通过 {host} 访问此资料库。此时已连接的应用无法使用此网址。',
