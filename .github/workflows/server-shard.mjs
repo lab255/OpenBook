@@ -43,13 +43,17 @@ const normal = {
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
     'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance',
     'ai/resultBudget'],
-  // Who may open, change and share what.
-  people: [
-    'sharing', 'enforcement', 'listedEnforcement', 'authorize', 'formAccess', 'multiUserClient',
-    'forwardedAccess', 'invites', 'rosterSync', 'rosterMutationGate', 'ownerClaim',
-    'identityLifecycle', 'identityInAddress', 'lanUiGuestPosture', 'olderTextAccess',
+  // Who may open and change which pages, and how they are shared.
+  pages: [
+    'sharing', 'forwardedAccess', 'olderTextAccess', 'lanUiGuestPosture',
     'publicPageAudience', 'pageAccess', 'pageAccessRules', 'pagesUnder', 'pagesUnderRandom',
     'stillAllowed', 'visitorAccess',
+  ],
+  // Who belongs to the library, and what each of them may do.
+  people: [
+    'enforcement', 'listedEnforcement', 'authorize', 'formAccess', 'multiUserClient',
+    'invites', 'rosterSync', 'rosterMutationGate', 'ownerClaim',
+    'identityLifecycle', 'identityInAddress',
   ],
   // Who is asking: owners, keys, identities and requests from other origins or hosts.
   callers: [

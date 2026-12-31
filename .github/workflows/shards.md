@@ -96,8 +96,8 @@ shard first lists its tests to see whether WebKit is among them.
 
 ## Access and identity suites
 
-These 35 suites guard who may do what. The access workflow runs them in three groups of
-their own: `people`, `callers` and `credentials`. `ableOidc`, `agentTokens` and
+These 35 suites guard who may do what. The access workflow runs them in four groups of
+their own: `pages`, `people`, `callers` and `credentials`. `ableOidc`, `agentTokens` and
 `invitationNotice` moved there from `shapes` and `revisions`. The others ran only at
 night before.
 
@@ -106,3 +106,7 @@ night before.
 suites measured in both places, so a group should take 210 to 260 seconds plus about
 35 seconds of setup. The longest server group, `writes`, took 277 to 374 seconds in
 recent runs.
+
+`pages` was split from `people` when that group took 380 to 560 seconds and once passed
+its limit of 10 minutes with every test green. From the timings of main 52940206564, the
+two have about 230 and 200 seconds of tests.
