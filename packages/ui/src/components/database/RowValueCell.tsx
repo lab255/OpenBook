@@ -19,21 +19,35 @@ const typedValue = (type: DatabasePropertyType, text: string): unknown =>
   type === 'number' ? (text === '' ? null : Number(text)) : ['person', 'url', 'email', 'phone'].includes(type) ? text.trim() || null : text;
 
 /** A field goes on showing what was typed in it. So it is told when the value is another one, and
- *  saves what is in it when it is taken away: React reports no blur then. */
-function useTypedField(type: DatabasePropertyType, value: unknown, onChange: ((value: unknown) => void) | undefined): (field: HTMLInputElement | null) => void {
+ *  saves what is in it when it is taken away: React reports no blur then. `isVisit`: it is left as
+ *  it was found. The text it shows can be another way to write the value, like "3" for 3. */
+function useTypedField(type: DatabasePropertyType, value: unknown, onChange: ((value: unknown) => void) | undefined): {ref: (field: HTMLInputElement | null) => void; isVisit: (value: unknown) => boolean} {
   const text = value == null ? '' : String(value);
-  const now = useRef({field: null as HTMLInputElement | null, shown: text, type, onChange});
+  const now = useRef({field: null as HTMLInputElement | null, text, found: '', type, onChange});
+  const show = (): void => {
+    const {field, text} = now.current;
+    if (!field) return;
+    if (field.value !== text) field.value = text;
+    now.current.found = field.value;
+  };
   useLayoutEffect(() => {
-    const {field, shown} = now.current;
+    const {field, text: before, found} = now.current;
+    Object.assign(now.current, {text, type, onChange});
     // What is being typed stays.
-    if (field && text !== shown && (document.activeElement !== field || field.value === shown)) field.value = text;
-    Object.assign(now.current, {shown: text, type, onChange});
+    if (field && text !== before && (document.activeElement !== field || field.value === found || field.value === text)) show();
   });
-  return useCallback((field: HTMLInputElement | null) => {
-    const {field: before, shown, type: of, onChange: save} = now.current;
+  const ref = useCallback((field: HTMLInputElement | null) => {
+    const {field: before, found, type: of, onChange: save} = now.current;
     now.current.field = field;
-    if (!field && before && document.activeElement === before && before.value !== shown) save?.(typedValue(of, before.value));
+    if (field) now.current.found = field.value;
+    else if (before && document.activeElement === before && before.value !== found) save?.(typedValue(of, before.value));
   }, []);
+  return {ref, isVisit: (left) => {
+    const {field, found} = now.current;
+    if (!field || field.value !== found || left !== typedValue(type, field.value)) return false;
+    show(); // somebody else can have changed it meanwhile
+    return true;
+  }};
 }
 
 /** A row's value, to edit in place where that is possible. */
@@ -44,9 +58,9 @@ export const RowValueCell: React.FC<Omit<PropertyValueCellProps, 'controlProps'>
   const kept = useKeptValue(rowId, props.property.id);
   const {type} = props.property;
   const typed = !CLICKED.includes(type) && !LINKING.includes(type);
-  const ref = useTypedField(type, unsaved ? unsaved.value : props.value, viewOnly ? undefined : props.onChange);
+  const {ref, isVisit} = useTypedField(type, unsaved ? unsaved.value : props.value, viewOnly ? undefined : props.onChange);
   const field = {'data-cell': '', ref} as PropertyValueCellProps['controlProps'];
-  if (!client || (!viewOnly && !unsaved)) return <PropertyValueCell {...props} controlProps={typed ? {...field, 'aria-invalid': kept || undefined} : undefined} />;
+  if (!client || (!viewOnly && !unsaved)) return <PropertyValueCell {...props} onChange={(value) => { if (!typed || !isVisit(value)) props.onChange(value); }} controlProps={typed ? {...field, 'aria-invalid': kept || undefined} : undefined} />;
   // The database can be changed, but this was refused. Leaving the cell tries once more.
   if (!viewOnly) return (
     <div className="flex items-center">

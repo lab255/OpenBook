@@ -1,5 +1,6 @@
 import {ROW_LINKS_MAX, RowLinksError, syncInverseUpdates, type DataClient, type DatabaseRow, type RowLinksInput, type StoredDatabase} from '@book.dev/sdk';
 import {isRefused} from '@/components/settings/adminGate';
+import {isHere, originOf} from '@/lib/unsavedProperties';
 
 /** Where the rows are that a two-way property links to, and their property that links back. */
 export interface OtherEnd {
@@ -36,6 +37,13 @@ export function inTurn<T>(client: DataClient, work: () => Promise<T>): Promise<T
   return result;
 }
 
+/** The same for what saves something. It isn't sent if another library is open by then, or somebody
+ *  else is here. */
+function saveInTurn<T>(client: DataClient, work: () => Promise<T>): Promise<T> {
+  const from = originOf(client);
+  return inTurn(client, () => isHere(from) ? work() : Promise.reject(new Error('This was changed in another library, or by somebody else')));
+}
+
 /**
  * Save the values of a row that `changed`; `all` are those it shows. It may show links that aren't
  * saved, or not show those that are, so they are never sent along.
@@ -44,7 +52,7 @@ export function saveChanged(client: DataClient, database: StoredDatabase, rowId:
   const only = Object.fromEntries(changed.map((id) => [id, all[id]]));
   if (keepsTheRest(database)) return client.updateRow(database.id, rowId, {properties: only});
   if (!database.schema.properties.some(({id}) => otherEndOf(database, id))) return client.updateRow(database.id, rowId, {properties: all});
-  return inTurn(client, async () => {
+  return saveInTurn(client, async () => {
     const now = (await client.listRows(database.id)).find(({id}) => id === rowId)?.properties ?? all;
     return client.updateRow(database.id, rowId, {properties: {...now, ...only}});
   });
@@ -59,7 +67,7 @@ export function saveLinks(client: DataClient, database: StoredDatabase, row: Row
   const add = after.filter((id) => !before.includes(id));
   const remove = before.filter((id) => !after.includes(id));
   if (add.length + remove.length === 0) return Promise.resolve([]);
-  return inTurn(client, async () => {
+  return saveInTurn(client, async () => {
     const saved = new Map<string, DatabaseRow>();
     const sent: RowLinksInput[] = [];
     try {

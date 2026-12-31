@@ -9,6 +9,7 @@ import {
   type DatabaseView as DbView,
 } from '@book.dev/sdk';
 import {readPageIcon} from '@/lib/pageIcon';
+import {lastPerson} from '@/lib/person';
 import {PageIcon} from '@/components/PageIcon';
 import type {UseDatabase} from './useDatabase';
 import {RowName} from './unsavedCells';
@@ -159,10 +160,12 @@ const UnplacedRows: React.FC<{
     setBusy(true);
     setNote(null);
     let placed = 0;
+    const person = __OB_SAFE_EXPORT_VIEWER__ ? null : lastPerson();
     for (const row of rows) {
       const address = addressOf(row);
       if (!address) continue;
       const coords = await geocodeAddress(address); // serialised: respects OSM's rate policy
+      if (!__OB_SAFE_EXPORT_VIEWER__ && lastPerson() !== person) break; // somebody else didn't ask for this
       if (coords) {
         await db.setRowProperty(row.id, geoProp.id, locationFromGeocode(address, coords));
         placed += 1;

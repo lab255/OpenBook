@@ -1,6 +1,6 @@
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {HttpDataClient, setIdentityToken, type DatabaseProperty, type DatabaseRow} from '@book.dev/sdk';
+import {decodeIdentity, getIdentityCredential, getServerUrlOverride, HttpDataClient, setIdentityToken, setServerUrlOverride, type DatabaseProperty, type DatabaseRow} from '@book.dev/sdk';
 import {ToastHost} from '@/components/ui/toast';
 import {DataProvider} from '@/data';
 import {saveWhenPageCloses} from '@/lib/leaveBrowserPage';
@@ -28,35 +28,42 @@ const properties = [
   {id: 'text', name: 'Text', type: 'text'}, {id: 'number', name: 'Number', type: 'number'}, {id: 'url', name: 'Link', type: 'url'},
   {id: 'person', name: 'Person', type: 'person'}, {id: 'checkbox', name: 'Checkbox', type: 'checkbox'}, {id: 'rating', name: 'Rating', type: 'rating'},
   {id: 'select', name: 'Select', type: 'select', options}, {id: 'files', name: 'Files', type: 'files'},
-  {id: 'start', name: 'Start', type: 'date'}, {id: 'end', name: 'End', type: 'date'},
+  {id: 'start', name: 'Start', type: 'date'}, {id: 'end', name: 'End', type: 'date'}, {id: 'place', name: 'Place', type: 'location'},
   {id: 'before', name: 'Before', type: 'dependency', syncedPropertyId: 'after'}, {id: 'after', name: 'After', type: 'dependency', syncedPropertyId: 'before'},
 ] as DatabaseProperty[];
-const values = {text: 'Read', number: 3, url: 'https://a.example', select: 'a', files: ['https://a.example/one.pdf'], start: '2026-01-01', end: '2026-01-02'};
+const values = {text: 'Read', number: 3, url: 'https://a.example', select: 'a', files: ['https://a.example/one.pdf'], start: '2026-01-01', end: '2026-01-02', place: {lat: 1, lng: 2, label: 'Old'}};
 
 /** A library that answers over HTTP, kept in memory. */
 let answers: 'ok' | 'lost' | 'silent' | 'offline' | number;
 let rows: DatabaseRow[];
 /** Every change that was asked for. */
-let sent: {path: string; body: {name?: string | null; properties?: Record<string, unknown>}}[];
+let sent: {path: string; by?: string; body: {name?: string | null; properties?: Record<string, unknown>}}[];
+/** The same for another library, which has rows with the same ids, like one restored from a backup. */
+let sentElsewhere: string[];
 let silent: (() => void)[];
 let push: (next: DatabaseRow[]) => void;
 const row = (id: string, properties: Record<string, unknown>, name: string | null = id): DatabaseRow =>
   ({id, name, properties, exports: {}, parentId: null, createdAt: '', updatedAt: ''}) as unknown as DatabaseRow;
+const library = () => [row('row', values, 'Plan'), row('other', {}), row('third', {})];
+const there = () => rows;
 const has = (id = 'row') => rows.find((one) => one.id === id)!.properties;
 const put = (id: string, change: Record<string, unknown>) => {
   rows = rows.map((one) => one.id === id ? {...one, properties: {...one.properties, ...change}} : one);
 };
 const say = (status: number) => Response.json({error: 'no'}, {status, statusText: 'No'});
 const fetchImpl = async (input: string, init: RequestInit = {}): Promise<Response> => {
-  const path = new URL(input).pathname, id = path.split('/')[5];
+  const {pathname: path, host} = new URL(input), id = path.split('/')[5];
+  const elsewhere = host !== 'library.test';
+  if (elsewhere && (init.method ?? 'GET') !== 'GET') { sentElsewhere.push(path); return Response.json({}); }
   if ((init.method ?? 'GET') === 'GET') {
-    if (answers === 'offline') throw new TypeError('Failed to fetch');
+    const rows = elsewhere ? library() : there();
+    if (!elsewhere && answers === 'offline') throw new TypeError('Failed to fetch');
     if (path.endsWith('/rows')) return Response.json(rows);
     if (path.startsWith('/api/pages/')) return Response.json(rows.find((one) => one.id === path.split('/')[3]) ?? null);
     return Response.json({id: 'db', pageId: 'p', name: 'Tasks', schema: {properties, views: [{id: 'v', name: 'All', type: 'table', filters: [], sorts: []}]}, rev: 1, createdAt: '', updatedAt: ''});
   }
   const body = JSON.parse(String(init.body)) as {name?: string | null; properties?: Record<string, unknown>; propertyId: string; add?: string[]; remove?: string[]};
-  sent.push({path, body});
+  sent.push({path, by: decodeIdentity(new Headers(init.headers).get('X-OpenBook-Identity') ?? '')?.claims.sub, body});
   if (answers === 'offline') throw new TypeError('Failed to fetch');
   if (answers === 'silent') await new Promise<void>((done) => { silent.push(done); });
   if (typeof answers === 'number') return say(answers);
@@ -94,7 +101,7 @@ function Table() {
 let client: HttpDataClient;
 let view: ReturnType<typeof render>;
 const page = (what: 'table' | 'row' | 'nothing') => (
-  <DataProvider client={client}>{what === 'table' ? <Table /> : what === 'row' ? <DatabaseRowProperties pageId="row" databaseId="db" /> : null}<ToastHost /></DataProvider>
+  <DataProvider key={getServerUrlOverride()} client={client}>{what === 'table' ? <Table /> : what === 'row' ? <DatabaseRowProperties pageId="row" databaseId="db" /> : null}<ToastHost /></DataProvider>
 );
 const show = async (what: 'table' | 'row' | 'nothing') => {
   view.rerender(page(what));
@@ -114,15 +121,28 @@ const closing = () => [!window.dispatchEvent(new Event('beforeunload', {cancelab
 const stored = () => waitFor(() => expect(closing()).toBe('closes closes'));
 
 let stops: (() => void)[];
+const connect = (url: string) => {
+  client = new HttpDataClient(url, undefined, {fetchImpl: fetchImpl as never, getIdentity: () => getIdentityCredential(), createLiveSource: () => ({addEventListener: () => {}, close: () => {}})});
+  client.subscribeRows = (_id, listener) => { push = (next) => { rows = next; listener(next); }; return () => {}; };
+  stops.push(
+    openForProperties(client, true),
+    openForUnsaved({library: getServerUrlOverride(), client, show: () => true, name: (id) => rows.find((one) => one.id === id)?.name ?? 'Untitled', offer: () => {}}),
+  );
+};
+/** Another library opens in this window, or the first one again. */
+const open = async (url: string | null) => {
+  await act(async () => {
+    setServerUrlOverride(url);
+    stops.splice(1).forEach((stop) => stop());
+    connect(url ?? 'http://library.test');
+  });
+  await show('table');
+};
 beforeEach(async () => {
   localStorage.clear();
-  [answers, rows, sent, silent] = ['ok', [row('row', values, 'Plan'), row('other', {}), row('third', {})], [], []];
-  client = new HttpDataClient('http://library.test', undefined, {fetchImpl: fetchImpl as never, createLiveSource: () => ({addEventListener: () => {}, close: () => {}})});
-  client.subscribeRows = (_id, listener) => { push = (next) => { rows = next; listener(next); }; return () => {}; };
-  stops = [
-    saveWhenPageCloses(), openForProperties(client, true),
-    openForUnsaved({library: null, client, show: () => true, name: (id) => rows.find((one) => one.id === id)?.name ?? 'Untitled', offer: () => {}}),
-  ];
+  [answers, rows, sent, sentElsewhere, silent] = ['ok', library(), [], [], []];
+  stops = [saveWhenPageCloses()];
+  connect('http://library.test');
   view = render(page('table'));
   await screen.findByTestId('text');
 });
@@ -357,4 +377,107 @@ it('says that a row can’t be added, and doesn’t keep it, when that isn’t a
   await act(async () => { await db.addRow(); });
   await screen.findByText('You don’t have permission to do this here.');
   expect(closing()).toBe('closes closes');
+});
+
+const drag = {before: ['other'], start: '2026-02-01', end: '2026-02-02'};
+it.each<[string, () => void, Record<string, unknown>, 'ok' | 'silent' | number]>([
+  ['a text', () => typeAndLeave('text', 'Mine'), {text: 'Mine'}, 'ok'],
+  ['a link', () => void db.setRowProperty('row', 'before', ['other']), {before: ['other']}, 'silent'],
+  ['a drag', () => void db.setRowProperties('row', drag), drag, 'silent'],
+  ['a drag', () => void db.setRowProperties('row', drag), drag, 'ok'],
+  ['a drag', () => void db.setRowProperties('row', drag), drag, 403],
+])('keeps %s for the library it was made in, when another one opens meanwhile', async (_, change, expected, then) => {
+  const messages = () => [...document.querySelectorAll('[data-toast-id]')].map((one) => one.textContent);
+  const before = messages();
+  answers = 'silent';
+  act(change);
+  await settle(300);
+  await open('http://second.test');
+  if (then !== 'silent') {
+    answers = then;
+    silent.splice(0).forEach((done) => done());
+  }
+  await settle(then === 'silent' ? 2200 : 300);
+  expect(sentElsewhere).toEqual([]);
+  expect(db.rows).toEqual(library());
+  expect([kept(), screen.getByTestId('table').textContent, messages().filter((one) => !before.includes(one))]).toEqual([[], expect.not.stringContaining('Not saved'), []]);
+  answers = 'ok';
+  await open(null);
+  await again();
+  await stored();
+  expect(has()).toMatchObject(expected);
+  expect(sentElsewhere).toEqual([]);
+});
+
+it('keeps links and a drag for the person who made them, when somebody else signs in meanwhile', async () => {
+  stops.push(openForProperties(client, false));
+  await signIn('ana');
+  answers = 'silent';
+  act(() => { void db.setRowProperties('row', drag); void db.setRowProperty('third', 'after', ['other']); });
+  await settle(300);
+  expect(shown('before')).toEqual(['other']);
+  await signIn('ben');
+  expect([db.rows, kept()]).toEqual([library(), []]);
+  await again(); // the first link arrives now, and what waited for it could go
+  await settle(300);
+  expect(sent.map(({by}) => by)).toEqual(['ana']);
+  expect([shown('start'), shown('after', 'third'), kept()]).toEqual(['2026-01-01', undefined, []]);
+  await signIn('ana');
+  await stored();
+  expect([has(), has('third').after]).toEqual([expect.objectContaining(drag), ['other']]);
+  expect(new Set(sent.map(({by}) => by))).toEqual(new Set(['ana']));
+  await signIn(null);
+});
+
+it('shows a value that was refused only to who typed it', async () => {
+  stops.push(openForProperties(client, false));
+  await signIn('ana');
+  answers = 422;
+  typeAndLeave('text', 'Bad');
+  await waitFor(() => expect(cell('text').textContent).toContain('Not saved'));
+  await signIn('ben');
+  expect([field('text').value, cell('text').textContent]).toEqual(['Read', expect.not.stringContaining('Not saved')]);
+  await signIn('ana');
+  expect(field('text').value).toBe('Bad');
+  await signIn(null);
+});
+
+it('sends nothing for a cell that shows its value in another way and was only visited', async () => {
+  for (const change of [{text: 3, number: '3', url: ' https://a.example ', person: ' Jon '}, {text: ['a'], number: 'three'}]) {
+    act(() => push(rows.map((one) => one.id === 'row' ? {...one, properties: {...one.properties, ...change}} : one)));
+    for (const id of ['text', 'number', 'url', 'person']) { act(() => field(id).focus()); act(() => field(id).blur()); }
+  }
+  await settle();
+  expect(sent).toEqual([]);
+  typeAndLeave('text', 'b');
+  await waitFor(() => expect(has().text).toBe('b'));
+});
+
+it('shows the latest place, and sends nothing for one that was only looked at', async () => {
+  const place = (label: string) => ({lat: 3, lng: 4, label});
+  const input = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+  act(() => push(rows.map((one) => one.id === 'row' ? {...one, properties: {...one.properties, place: place('New')}} : one)));
+  fireEvent.click(cell('place').querySelector('button')!);
+  for (const name of ['Latitude', 'Longitude', 'Label', 'Address']) { act(() => input(name).focus()); act(() => input(name).blur()); }
+  act(() => push(rows.map((one) => one.id === 'row' ? {...one, properties: {...one.properties, place: place('Newer')}} : one)));
+  act(() => input('Latitude').focus());
+  act(() => input('Latitude').blur());
+  await settle();
+  expect([sent, input('Latitude').value, input('Label').value]).toEqual([[], '3', 'Newer']);
+  fireEvent.change(input('Address'), {target: {value: 'Here'}});
+  fireEvent.blur(input('Address'));
+  await waitFor(() => expect(has().place).toEqual({...place('Newer'), address: 'Here'}));
+});
+
+it('says once that a value can’t be saved when its row is gone from the table', async () => {
+  answers = 404;
+  typeAndLeave('text', 'Mine');
+  const message = await screen.findByText('A change to “Plan” couldn’t be saved');
+  expect(within(message.closest<HTMLElement>('[data-toast-id]')!).queryByRole('button', {name: 'Try again'})).toBeNull();
+  await stored();
+  const tries = sent.length;
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await settle(1200);
+  expect([sent.length, field('text').value, kept()]).toEqual([tries, 'Read', []]);
+  expect(screen.getAllByText('A change to “Plan” couldn’t be saved')).toHaveLength(1);
 });

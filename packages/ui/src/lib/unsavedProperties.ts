@@ -60,11 +60,22 @@ interface Offer extends Pick<Unsaved, 'pageId' | 'library' | 'by' | 'row'> {
 const pages: Unsaved[] = [];
 const offers: Offer[] = [];
 let here: {client: DataClient; own: boolean} | null = null;
-const isHere = (one: Pick<UnsavedPage, 'pageId' | 'library' | 'by'>, pageId = one.pageId): boolean =>
-  one.pageId === pageId && one.library === getServerUrlOverride() && isTheirs(one);
+
+/** Where a change belongs: the library it was made in, and who made it. It is noted as the change is
+ *  made. By the time an answer comes, another library can be open, or somebody else be signed in. */
+export type Origin = Pick<UnsavedPage, 'library' | 'by'>;
+const libraries = new WeakMap<object, {library: string | null; own: boolean}>();
+export const originOf = (client: object): Origin => {
+  const {library, own} = libraries.get(client) ?? {library: getServerUrlOverride(), own: false};
+  return {library, by: own ? undefined : lastPerson()};
+};
+/** Whether that library is open, for that person. Only then is the change sent, or shown. */
+export const isHere = (one: Origin): boolean => one.library === getServerUrlOverride() && isTheirs(one);
 
 /** Trying again won't change the answer: not allowed, not valid or too large. */
 export const isAnswer = (error: unknown): boolean => error instanceof RowLinksError || /\((400|403|413|422)\b/.test(error instanceof Error ? error.message : String(error));
+/** The row isn't in its table any more, or the table is gone. */
+const isGone = (error: unknown): boolean => /\(404\b/.test(error instanceof Error ? error.message : String(error));
 
 /** The database may give the parts of a value back in another order. */
 const same = (key: string, value: unknown): string => JSON.stringify(appearanceValue(key, value) ?? null, (_, part: unknown) =>
@@ -84,7 +95,8 @@ export function watchProperties(listener: Listener): () => void {
 function changed(page: Unsaved, confirmed?: Record<string, unknown>): void {
   page.values = page.changes.size ? Object.fromEntries([...page.changes].map(([key, {value}]) => [key, value])) : undefined;
   if (!page.values && pages.includes(page)) pages.splice(pages.indexOf(page), 1);
-  [...listeners].forEach((listener) => listener(page.pageId, confirmed));
+  // A row of another library can have the same id.
+  [...listeners].forEach((listener) => listener(page.pageId, page.library === getServerUrlOverride() ? confirmed : undefined));
 }
 
 /** Saving has failed, or takes too long. */
@@ -96,10 +108,11 @@ function fail(page: Unsaved): void {
 
 /** What the person here has chosen for a page, and the library doesn't have yet. */
 export const unsavedProperties = (pageId: string): Record<string, unknown> | undefined => find(pageId, false)?.values;
-const find = (pageId: string, row: boolean): Unsaved | undefined => pages.find((page) => !!page.row === row && isHere(page, pageId));
+const find = (pageId: string, row: boolean, from?: Origin): Unsaved | undefined => pages.find((page) => !!page.row === row && page.pageId === pageId
+  && (!from || isHere(from) ? isHere(page) : page.library === from.library && page.by === from.by));
 
 /** The same for a row. */
-export const unsavedValues = (rowId: string): Record<string, unknown> | undefined => find(rowId, true)?.values;
+export const unsavedValues = (rowId: string, from?: Origin): Record<string, unknown> | undefined => find(rowId, true, from)?.values;
 /** Whether saving one of them has failed, or takes too long. */
 export const isValueStuck = (rowId: string, key?: string): boolean => {
   const row = find(rowId, true);
@@ -226,7 +239,8 @@ async function store(client: DataClient, page: Unsaved, goesOn: () => boolean): 
         try {
           await send(client, page, valuesOf(part));
         } catch (error) {
-          if (!page.row || !isAnswer(error) || waits()) throw error;
+          if (!page.row || !(isAnswer(error) || isGone(error)) || waits()) throw error;
+          if (isGone(error)) { giveUp(page, [...changes], has, false); break; }
           refused(part, has, error);
           continue;
         }
@@ -247,9 +261,9 @@ async function store(client: DataClient, page: Unsaved, goesOn: () => boolean): 
   return 'stored';
 }
 
-function add(pageId: string, own: boolean): Unsaved {
+function add(pageId: string, {library, by}: Origin): Unsaved {
   const added: Unsaved = {
-    pageId, library: getServerUrlOverride(), by: own ? undefined : lastPerson(), name: '', properties: true, stuck: false, page: null,
+    pageId, library, by, name: '', properties: true, stuck: false, page: null,
     changes: new Map(), values: undefined, sent: new Set(), has: {},
     settled: () => Promise.all([...added.sent].map(({done}) => done)),
     isStored: () => !added.changes.size,
@@ -278,11 +292,11 @@ async function choose(client: DataClient, page: Unsaved, values: Record<string, 
   if (sent) { follow(page, values, sent).catch(() => undefined); fail(page); page.unreached = true; }
   if (page.tryNow) { page.tryNow(); return 'kept'; }
   // Without a connection it is asked about at once, and an older value has to be answered first.
-  if (sent || !navigator.onLine || mine.some(([key, {value}]) => canChange(page, key, value))) return keep();
+  if (sent || !navigator.onLine || !isHere(page) || mine.some(([key, {value}]) => canChange(page, key, value))) return keep();
   let failure: {error: unknown} | undefined;
   await waitForSave(send(client, page, values).then(() => mine.forEach(([key, change]) => confirm(page, key, change)), (error: unknown) => { failure = {error}; }), Date.now() + ANSWER_EXPECTED_MS);
   const left = mine.filter(([key, change]) => page.changes.get(key) === change);
-  if (failure && left.length && page.row && (isAnswer(failure.error) || isNetworkViewOnly(client))) {
+  if (failure && left.length && page.row && isHere(page) && (isAnswer(failure.error) || isNetworkViewOnly(client))) {
     for (const [key] of left) page.changes.delete(key);
     changed(page);
     return failure;
@@ -294,13 +308,13 @@ async function choose(client: DataClient, page: Unsaved, values: Record<string, 
 
 /** Saves a property that was just chosen. `was` is the value that the person saw before. */
 export function saveProperty(client: DataClient, {pageId, own, key, value, was}: {pageId: string; own: boolean; key: string; value: unknown; was: unknown}): void {
-  void choose(client, find(pageId, false) ?? add(pageId, own), {[key]: value}, {[key]: was});
+  void choose(client, find(pageId, false) ?? add(pageId, {library: getServerUrlOverride(), by: own ? undefined : lastPerson()}), {[key]: value}, {[key]: was});
 }
 
 /** Saves values of a row that were changed in one go. `was`: what the library had. The answer is
- *  the error if it doesn't take them. Then they aren't kept. */
-export function saveValues(client: DataClient, {rowId, values, was, has, row, sent}: {rowId: string; values: Record<string, unknown>; was: Record<string, unknown>; has: Record<string, unknown>; row: RowWay; sent?: Promise<unknown>}): Promise<'saved' | 'kept' | {error: unknown}> {
-  const page = find(rowId, true) ?? add(rowId, !!here?.own);
+ *  the error if it doesn't take them. Then they aren't kept. `from`: for those of an earlier change. */
+export function saveValues(client: DataClient, {rowId, values, was, has, row, sent, from = originOf(client)}: {rowId: string; values: Record<string, unknown>; was: Record<string, unknown>; has: Record<string, unknown>; row: RowWay; sent?: Promise<unknown>; from?: Origin}): Promise<'saved' | 'kept' | {error: unknown}> {
+  const page = find(rowId, true, from) ?? add(rowId, from);
   Object.assign(page, {row, has, name: row.name, on: row.on});
   return choose(client, page, values, was, sent);
 }
@@ -308,6 +322,7 @@ export function saveValues(client: DataClient, {rowId, values, was, has, row, se
 /** The window shows this library, to this person. Returns what to call when it doesn't any more. */
 export function openForProperties(client: DataClient, own: boolean): () => void {
   const now = here = {client, own};
+  libraries.set(client, {library: libraries.has(client) ? libraries.get(client)!.library : getServerUrlOverride(), own});
   // Somebody else sees what the library had.
   for (const page of pages) if (page.library === getServerUrlOverride()) {
     for (const [key, {value, were}] of page.changes) showAppearance(page.pageId, key, isTheirs(page) ? value : JSON.parse(were[0]));

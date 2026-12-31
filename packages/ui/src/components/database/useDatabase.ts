@@ -48,7 +48,8 @@ import {askPageAccess} from '@/lib/useCanWrite';
 import {sayRefused} from '@/lib/sayRefused';
 import {t as bareT} from '@/i18n';
 import {inTurn, otherEndOf, saveChanged, saveLinks} from './rowLinks';
-import {isAnswer, saveValues, unsavedValues, watchProperties, type RowWay} from '@/lib/unsavedProperties';
+import {watchPerson} from '@/lib/person';
+import {isAnswer, isHere, originOf, saveValues, unsavedValues, watchProperties, type Origin, type RowWay} from '@/lib/unsavedProperties';
 import {ANSWER_EXPECTED_MS, waitForSave} from '@/lib/saveDeadline';
 
 /** Rows with what was changed in this window and the library doesn't have yet. */
@@ -886,8 +887,10 @@ export function useDatabase(
         name: rowsRef.current.find((r) => r.id === rowId)?.name?.trim() ?? '',
         links: db.schema.properties.filter(({id}) => otherEndOf(db, id)).map(({id}) => id),
         save: async (to, values, has) => {
+          const from = originOf(to);
           const rest = Object.keys(values).filter((id) => !otherEndOf(db, id));
           for (const id of Object.keys(values)) if (!rest.includes(id)) await saveLinks(to, db, {id: rowId, properties: has}, id, values[id]);
+          if (rest.length < Object.keys(values).length && !isHere(from)) throw new Error('Somebody else is here now');
           if (rest.length) await saveChanged(to, db, rowId, {...has, ...values}, rest);
         },
         refused: (to, values, has, error) => markRefused(to, rowId, has, values, error),
@@ -897,11 +900,11 @@ export function useDatabase(
   );
 
   // Save values of a row. If the library can't be reached they are kept, and go on showing.
-  // The answer is the error if they are refused.
+  // The answer is the error if they are refused. `from`: for those of an earlier change.
   const saveCells = useCallback(
-    async (rowId: string, values: Record<string, unknown>, had: Record<string, unknown>): Promise<{error: unknown} | null> => {
-      for (const id of Object.keys(values)) dropUnsavedCell(client, rowId, id);
-      const outcome = await saveValues(client, {rowId, values, was: had, has: {...had, ...unsavedValues(rowId)}, row: wayOf(rowId)});
+    async (rowId: string, values: Record<string, unknown>, had: Record<string, unknown>, from = originOf(client)): Promise<{error: unknown} | null> => {
+      if (isHere(from)) for (const id of Object.keys(values)) dropUnsavedCell(client, rowId, id);
+      const outcome = await saveValues(client, {rowId, values, was: had, has: {...had, ...unsavedValues(rowId, from)}, row: wayOf(rowId), from});
       if (typeof outcome !== 'object') return null;
       markRefused(client, rowId, had, values, outcome.error);
       return outcome;
@@ -911,18 +914,28 @@ export function useDatabase(
 
   // Save a two-way link that the row already shows. The rows at the other end show it once the
   // library has it. It is kept if the library can't be reached. If it is refused, the row goes
-  // back, and the answer is whether it was `said` why.
+  // back, and the answer is whether it was `said` why. If another library is open by then, or
+  // somebody else is here, it is kept too, for when that library and person are back.
   const saveLink = useCallback(
-    async (rowId: string, propertyId: string, before: Record<string, unknown>, value: unknown): Promise<{said: boolean} | null> => {
+    async (rowId: string, propertyId: string, before: Record<string, unknown>, value: unknown, from: Origin): Promise<{said: boolean} | null> => {
       const end = otherEndOf(database!, propertyId)!;
       const show = (id: string, property: string, links: unknown) =>
         setRows((prev) => prev.map((r) => (r.id === id ? {...r, properties: {...r.properties, [property]: links}} : r)));
+      if (!isHere(from)) {
+        show(rowId, propertyId, before[propertyId]);
+        await saveCells(rowId, {[propertyId]: value ?? null}, before, from);
+        return null;
+      }
       changes.sent(rowId, propertyId, before[propertyId], value);
+      const stop = watchPerson(() => {
+        const {saved, latest} = changes.now(rowId, propertyId);
+        show(rowId, propertyId, isHere(from) ? latest : saved);
+      });
       const keep = (saved: unknown, latest: unknown, sent: Promise<unknown>): void => {
         rowsMutationVersion.current += 1;
         show(rowId, propertyId, saved);
-        dropUnsavedCell(client, rowId, propertyId);
-        void saveValues(client, {rowId, values: {[propertyId]: latest ?? null}, was: {[propertyId]: saved}, has: {...before, [propertyId]: saved}, row: wayOf(rowId), sent});
+        if (isHere(from)) dropUnsavedCell(client, rowId, propertyId);
+        void saveValues(client, {rowId, values: {[propertyId]: latest ?? null}, was: {[propertyId]: saved}, has: {...before, [propertyId]: saved}, row: wayOf(rowId), sent, from});
       };
       const answer = saveLinks(client, database!, {id: rowId, properties: before}, propertyId, value);
       try {
@@ -935,7 +948,9 @@ export function useDatabase(
         rowsMutationVersion.current += 1;
         const own = saved.find((r) => r.id === rowId);
         const links = own ? own.properties[propertyId] : value;
-        if (changes.accepted(rowId, propertyId, value)) {
+        const isLatest = changes.accepted(rowId, propertyId, value);
+        if (!isHere(from)) { void refetchRows(); return null; }
+        if (isLatest) {
           dropUnsavedCell(client, rowId, propertyId);
           show(rowId, propertyId, links);
         }
@@ -943,7 +958,7 @@ export function useDatabase(
         return null;
       } catch (error) {
         const {saved, latest} = changes.refused(rowId, propertyId);
-        if (!isAnswer(error) && !isNetworkViewOnly(client)) { keep(saved, latest, answer); return null; }
+        if ((!isAnswer(error) && !isNetworkViewOnly(client)) || !isHere(from)) { keep(saved, latest, answer); return null; }
         rowsMutationVersion.current += 1;
         show(rowId, propertyId, saved);
         void inTurn(client, refetchRows); // without an answer, it can have been saved
@@ -953,9 +968,9 @@ export function useDatabase(
         if (!why && isRefused(error)) return {said: false};
         sayRefused(why ?? bareT('rights.linkFailed'));
         return {said: true};
-      }
+      } finally { stop(); }
     },
-    [client, database, changes, isKept, refetchRows, wayOf],
+    [client, database, changes, isKept, refetchRows, wayOf, saveCells],
   );
 
   const setRowProperty = useCallback(
@@ -975,7 +990,7 @@ export function useDatabase(
       }
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, [propertyId]: value}} : r)));
-      await saveLink(rowId, propertyId, had, value);
+      await saveLink(rowId, propertyId, had, value, originOf(client));
     },
     [client, database, saveLink, saveCells],
   );
@@ -989,22 +1004,29 @@ export function useDatabase(
       const links = Object.keys(patch).filter((id) => otherEndOf(database, id));
       const rest = Object.fromEntries(Object.entries(patch).filter(([id]) => !links.includes(id)).map(([id, value]) => [id, value ?? null]));
       const show = (values: Record<string, unknown>) => setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...values}} : r)));
+      const had = Object.fromEntries(Object.keys(rest).map((one) => [one, before[one]]));
+      const from = originOf(client);
+      const waiting = new Set(Object.keys(patch));
+      let stop: (() => void) | undefined;
       if (links.length) {
         rowsMutationVersion.current += 1;
         show(patch);
+        stop = watchPerson(() => show(Object.fromEntries([...waiting].map((id) => [id, (isHere(from) ? patch : before)[id]]))));
       }
       // For cards and bars that are dragged: they go back, and don't show what was kept.
       await unlessRefused(rowId, async () => {
-        const had = Object.fromEntries(Object.keys(rest).map((one) => [one, before[one]]));
-        for (const id of links) {
-          const refused = await saveLink(rowId, id, before, patch[id]);
-          if (!refused) continue;
-          show(had); // it goes back whole
-          return refused.said;
-        }
+        try {
+          for (const id of links) {
+            waiting.delete(id);
+            const refused = await saveLink(rowId, id, before, patch[id], from);
+            if (!refused) continue;
+            show(had); // it goes back whole
+            return refused.said;
+          }
+        } finally { stop?.(); }
         if (!Object.keys(rest).length) return true;
         if (links.length) show(had);
-        const refused = await saveCells(rowId, rest, before);
+        const refused = await saveCells(rowId, rest, before, from);
         if (!refused) return true;
         if (isRefused(refused.error) || isNetworkViewOnly(client)) return false;
         sayRefused(bareT('unsaved.change', {name: rowsRef.current.find((r) => r.id === rowId)?.name?.trim() || bareT('common.untitled')}));
@@ -1379,6 +1401,7 @@ export function useDatabase(
       const existing = property.options ?? [];
       const match = existing.find((o) => o.label.toLowerCase() === trimmed.toLowerCase());
       if (match) return match;
+      const from = originOf(client);
       const option: DatabaseSelectOption = {
         id: shortId('opt'),
         label: trimmed,
@@ -1390,9 +1413,9 @@ export function useDatabase(
           p.id === propertyId ? {...p, options: [...existing, option]} : p,
         ),
       });
-      return saved ? option : null;
+      return saved && isHere(from) ? option : null; // nobody else chooses it for them
     },
-    [database, saveSchema],
+    [client, database, saveSchema],
   );
 
   const addPropertyGroup = useCallback(
