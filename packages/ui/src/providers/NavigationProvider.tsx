@@ -1,5 +1,5 @@
 import {conflictedPageIds, keptPageIds, hasPageLeaveGuard, confirmPageLeave, useCoveredPages, useHeldPages} from '@/lib/pageDocActions';
-import {registerPageSaver, setPageSaveStatus, trashAfterSaving} from '@/lib/pageSaveStatus';
+import {followPage, registerPageSaver, setPageSaveStatus, subscribePageSaveStatus, trashAfterSaving} from '@/lib/pageSaveStatus';
 import React, {
   createContext,
   PropsWithChildren,
@@ -18,9 +18,11 @@ import {isSigningIn, isSignInMissing, lastPerson, onArrival, present, signInSett
 import {canWriteFromInstance, useWriteAccess} from '@/lib/useCanWrite';
 import {isRefused, isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
-import {DEFAULT_PAGE_ICON, hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
+import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
-import {addNewPage, changeNewPage, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type StoreNewPage} from '@/lib/newPage';
+import {addNewPage, changeNewPage, chosenIcon, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type KeptPage, type StoreNewPage} from '@/lib/newPage';
+import {createDoc} from '@/blockeditor/model';
+import {openForUnsaved, showWanted, type PageCopy} from '@/lib/unsavedPages';
 import {forgetCursor} from '@/components/ui/cursor-return';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {PANE_TARGET_STORES, paneHasTarget} from '@/lib/paneTarget';
@@ -647,7 +649,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
    *  library. If that fails, the page stays open with what was typed, and can try again: it says so
    *  itself, so nobody has to wait for the answer. */
   const openNewPage = useMemo(() => {
-    const open = sayRefusal((go: (w: WindowState, id: string) => WindowState, {name = null, parentId = null, database = false}: {name?: string | null; parentId?: string | null; database?: boolean} = {}): Promise<string> => new Promise((resolve, reject) => {
+    const open = sayRefusal((go: (w: WindowState, id: string) => WindowState, {name = null, parentId = null, database = false, copy}: {name?: string | null; parentId?: string | null; database?: boolean; copy?: PageCopy & {by: string | null}} = {}): Promise<string> => new Promise((resolve, reject) => {
       const before = winRef.current && W.activeTab(winRef.current).split;
       // The window can show another library by the time something happens here.
       const at = (): Here | null => inWindow?.library === library ? inWindow : null;
@@ -662,10 +664,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         at()?.setWin((w) => w && (before && W.activeTab(w).split === id ? W.replacePage(w, id, before) : W.reconcile(w, (one) => one !== id, HOME_PAGE_ID)));
         drop();
       };
+      /** Its page in the library, from the moment that shows everything until it is stored there. */
+      let page: ReturnType<typeof followPage> = null;
+      const unsaved = (): boolean => { const now = newPage(id); return !!now && (page ? page.unsaved() : hasContent(now)); };
       // As long as there is something in it, also after it was left.
       const protect = (event: BeforeUnloadEvent): void => {
-        const now = newPage(id);
-        if (!now || !hasContent(now)) return;
+        if (!unsaved()) return;
         event.preventDefault();
         event.returnValue = '';
       };
@@ -687,10 +691,37 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         listed = typed;
         at()?.setPages((list) => list.map((page) => page.id === made && before.includes(page.name ?? '') ? {...page, name: typed} : page));
       };
-      const arrive = (): void => {
+      const takeOver = (): void => {
         showTitle();
         at()?.setWin((w) => w && W.replacePage(w, id, made!));
-        drop();
+      };
+      /** Nobody hears how the last save of a page went that was left. So what came from here stays
+       *  here as well until its page has stored it, and is offered again if it can't. */
+      const arrive = (kept: () => KeptPage): void => {
+        takeOver();
+        let following = true;
+        const look = (): void => {
+          if (!following) return;
+          const open = followPage(made!);
+          page = open ?? page;
+          const asks = conflictedPageIds().includes(made!); // by itself, before it is left
+          if (open && page?.unsaved() && !asks) return;
+          following = false;
+          stop();
+          if (asks || !page?.unsaved()) return drop();
+          const left = page;
+          const all = kept(), icon = readPageIcon(made!);
+          changeNewPage(id, {...all, icon, had: {icon}});
+          work = left.settled().then(() => {
+            if (!left.unsaved()) return drop();
+            page = null;
+            changeNewPage(id, {state: 'open', had: {icon, title: left.titleUnsaved() ? undefined : all.title}});
+            return store();
+          });
+        };
+        // A microtask later, when a page that closes has closed, or one that connects again has.
+        const stop = subscribePageSaveStatus(() => queueMicrotask(look));
+        look();
       };
       const fail = (error: unknown): void => {
         const now = newPage(id);
@@ -707,7 +738,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           if (at()) at()!.goToWaiting();
           else setServerUrlOverride(library);
         };
-        message = showToast({message: bareT('unsaved.newPage'), actionLabel: bareT('unsaved.showNewPage'), onAction: show, durationMs: Infinity, keep: true});
+        message = showToast({message: bareT(newPage(id)?.copyOf === undefined ? 'unsaved.newPage' : 'unsaved.copy'), actionLabel: bareT('unsaved.showNewPage'), onAction: show, durationMs: Infinity, keep: true});
       };
       /** It stays with who typed it. Who signs in after typing goes on with it. */
       const mine = (): void => {
@@ -722,8 +753,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         try {
           mine();
           await storeText(data(), now);
-          if (now.icon !== DEFAULT_PAGE_ICON) writePageIcon(made!, now.icon);
-          arrive();
+          const icon = chosenIcon(now);
+          if (icon) writePageIcon(made!, icon);
+          takeOver();
+          drop();
         } catch (error) { fail(error); }
       };
       /** The answer can be faster than the screen, and look as if they had left already. */
@@ -734,7 +767,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         const again = tried;
         tried = true;
         unsay();
-        changeNewPage(id, {state: 'making'});
+        changeNewPage(id, {state: 'making', copyOf: undefined});
         setPageSaveStatus(id, 'saving');
         try {
           mine();
@@ -783,9 +816,14 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         flush: () => work,
         resume: () => { if (newPage(id)?.state === 'failed') work = make(); },
         leave: () => {},
-        hasUnsavedEdits: () => { const now = newPage(id); return !!now && hasContent(now); },
+        hasUnsavedEdits: unsaved,
       });
       window.addEventListener('beforeunload', protect);
+      if (copy) {
+        changeNewPage(id, {state: 'failed', copyOf: copy.of, title: copy.title, doc: createDoc(copy.blocks), by: copy.by});
+        setPageSaveStatus(id, 'save failed');
+        return sayUnsaved();
+      }
       forgetCursor();
       update((w) => go(w, id), (accepted) => { if (accepted) work = make(); else drop(); });
     }));
@@ -795,6 +833,17 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       return made;
     };
   }, [client, library, update]);
+
+  const labelRef = useRef(pageLabel);
+  labelRef.current = pageLabel;
+  // Pages that were left before everything in them was saved.
+  useEffect(() => openForUnsaved({
+    library, client,
+    show: (id) => { if (winRef.current) update((w) => W.navigatePane(w, 'primary', id)); return !!winRef.current; },
+    name: (id) => labelRef.current(id),
+    offer: (copy, by) => void openNewPage((w) => w, {copy: {...copy, by}}),
+  }), [library, client, update, openNewPage]);
+  useEffect(showWanted, [win]);
 
   const createPage = useCallback((name: string | null = null, parentId: string | null = null) => openNewPage(W.navigateFocused, {name, parentId}), [openNewPage]);
   const createDatabasePage = useCallback((parentId: string | null = null) => openNewPage(W.navigateFocused, {parentId, database: true}), [openNewPage]);

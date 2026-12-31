@@ -10,8 +10,8 @@ const seconds = {
   'database-views': 34, 'local-pglite': 33, 'slash-polish': 32, 'card7-captures': 30,
   'ledger-corrections': 29, 'database-view-setup': 28, relations: 28,
   'database-context-menu': 25, 'database-form-publish': 25, onboarding: 24,
-  ai: 24, 'update-scheduler': 23,
-  'new-page': 90, // in Chromium and WebKit, with the installation of that
+  ai: 24, 'save-on-leave': 24, 'update-scheduler': 23,
+  'new-page': 100, // in Chromium and WebKit, with the installation of that
   'library-content': 60, // in both as well
 };
 const weight = file => seconds[file.replace(/\.spec\.ts$/, '')] ?? 8;

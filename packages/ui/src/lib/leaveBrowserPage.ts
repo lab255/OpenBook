@@ -2,7 +2,7 @@ import {useCallback} from 'react';
 import {sendSchemaSaves} from '@/components/database/saveDatabaseSchema';
 import {useConfirm, useTranslation} from '@/providers';
 import {conflictedPageIds} from './pageDocActions';
-import {flushPageSaves, openPageIds, pageHasUnsavedEdits, sendUnsavedEdits} from './pageSaveStatus';
+import {flushPageSaves, isPageStuck, openPageIds, pageHasUnsavedEdits, sendUnsavedEdits} from './pageSaveStatus';
 import {leaveField, saveBeforeLeaving} from './saveBeforeLeaving';
 
 /**
@@ -10,19 +10,28 @@ import {leaveField, saveBeforeLeaving} from './saveBeforeLeaving';
  * send something, and never tells whether it arrived. So send only what is unsaved, in
  * requests that outlive the page (see `sendTracked` in the SDK). A phone can drop a tab in
  * the background without a word, so save as soon as the tab is out of sight, too.
+ * It asks first only if that can't be trusted: a save failed or gets no answer, or there is no
+ * connection. Asked each time, people would learn to click it away.
  */
 export function saveWhenPageCloses(): () => void {
   let leaving = false;
   const leave = () => { leaving = true; leaveField(); sendUnsavedEdits(); sendSchemaSaves(); };
   const back = () => { leaving = false; };
-  const hide = () => {
-    if (leaving || document.visibilityState !== 'hidden') return;
-    for (const id of openPageIds()) if (pageHasUnsavedEdits(id)) void flushPageSaves(id).catch(() => undefined);
+  const unsaved = () => openPageIds().filter(pageHasUnsavedEdits);
+  const save = () => { for (const id of unsaved()) void flushPageSaves(id).catch(() => undefined); };
+  const hide = () => { if (!leaving && document.visibilityState === 'hidden') save(); };
+  const ask = (event: BeforeUnloadEvent) => {
+    if (!unsaved().some((id) => !navigator.onLine || isPageStuck(id))) return;
+    save(); // while they read the question
+    event.preventDefault();
+    event.returnValue = '';
   };
+  window.addEventListener('beforeunload', ask);
   window.addEventListener('pagehide', leave);
   window.addEventListener('pageshow', back);
   document.addEventListener('visibilitychange', hide);
   return () => {
+    window.removeEventListener('beforeunload', ask);
     window.removeEventListener('pagehide', leave);
     window.removeEventListener('pageshow', back);
     document.removeEventListener('visibilitychange', hide);

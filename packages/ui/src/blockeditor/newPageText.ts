@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import {PageRevisionConflictError, type DataClient, type StoredPage} from '@book.dev/sdk';
-import {changeNewPage, hasContent, nameFor, type NewPage} from '@/lib/newPage';
+import {changeNewPage, hasContent, placeTitle, type KeptPage, type NewPage} from '@/lib/newPage';
+import {sharesHistory} from './jsonSeed';
 import {openLegacyPage} from './legacyPage';
 import {TEXT_BLOCKS, blockChildren, blockId, blockText, blockType, decodeSnapshot, docToJSON, makeBlock, rootBlocks, turnInto, type BlockDocSnapshot, type NewBlock} from './model';
 import {projectBlockPageSnapshot} from './saveProjection';
@@ -8,19 +9,36 @@ import {projectBlockPageSnapshot} from './saveProjection';
 const written = (doc: Y.Doc): NewBlock[] => JSON.parse(JSON.stringify(docToJSON(doc))) as NewBlock[];
 const isEmpty = (block: NewBlock): boolean => block.type === 'paragraph' && !block.text?.length && !block.children?.length;
 
+/** What `writers` wrote in a document that holds text of others too: their part of a line that
+ *  several wrote in, and the whole of anything else they changed. */
+function writtenBy(doc: Y.Doc, writers: number[]): NewBlock[] {
+  const root = rootBlocks(doc);
+  const touched = new Set<unknown>();
+  for (const writer of writers) for (const item of doc.store.clients.get(writer) ?? []) {
+    if (!(item instanceof Y.Item) || item.deleted) continue;
+    let at: Y.Item | null = item;
+    while (at && at.parent !== root) at = (at.parent as Y.AbstractType<unknown>)._item;
+    if (at) touched.add((at.content as Y.ContentType).type);
+  }
+  const now = Y.snapshot(doc);
+  return written(doc).flatMap((block, i) => {
+    const line = root.get(i);
+    if (!touched.has(line)) return [];
+    if (!block.text?.length || block.children) return [block];
+    const runs = blockText(line)!.toDelta(now, Y.emptySnapshot, (type, {client}) => ({type, user: client})) as {insert: string; attributes: {ychange: {user: number}}}[];
+    const own = runs.filter(({attributes: {ychange}}) => writers.includes(ychange.user));
+    if (own.length === runs.length) return [block];
+    // Without the id, which stays with the line of the others.
+    return own.length ? [{...block, id: undefined, text: own.map(({insert: t, attributes}) => ({t, a: Object.fromEntries(Object.entries(attributes).filter(([key]) => key !== 'ychange'))}))}] : [];
+  });
+}
+
 /**
- * Puts what was written in `from` into `to`, before what that holds: it can have text already,
- * from a template or somebody else. Only an empty first line is written in, not replaced, so
- * that nothing typed there meanwhile is lost. Returns the block of `to` for each one of `from`.
- *
- * `lead` is a title that the page can't take, because somebody else gave it one.
+ * Puts `blocks`, at least one, into `to`, before what that holds: it can have text already, from a template or
+ * somebody else. Only an empty first line is written in, not replaced, so that nothing typed there
+ * meanwhile is lost. `moved` gets the block of `to` that took the first one.
  */
-export function bringText(from: Y.Doc, to: Y.Doc, lead = ''): Map<string, string> {
-  const own = written(from);
-  const text = own.length < 2 && own.every(isEmpty) ? [] : own;
-  const moved = new Map(text.map((block) => [block.id!, block.id!]));
-  const blocks: NewBlock[] = [...lead ? [{type: 'paragraph' as const, text: lead}] : [], ...text];
-  if (!blocks.length) return moved;
+function bringText(blocks: NewBlock[], to: Y.Doc, moved: Map<string, string>): void {
   to.transact(() => {
     const root = rootBlocks(to);
     const only = root.length === 1 ? root.get(0) : null;
@@ -35,19 +53,57 @@ export function bringText(from: Y.Doc, to: Y.Doc, lead = ''): Map<string, string
       if (first.id) moved.set(first.id, id);
     } else root.insert(0, blocks.map(makeBlock));
   }, 'local');
-  return moved;
 }
 
 /** Takes out of `to` what an earlier try brought there, if nobody changed it since. That try can
- *  have arrived although its answer didn't, and the text would be there twice. */
-export function takeBack(to: Y.Doc, {sent}: Pick<NewPage, 'sent'>): void {
-  const ours = written(to).flatMap((block, i) => sent?.blocks.includes(JSON.stringify(block)) ? [i] : []);
+ *  have arrived although its answer didn't, and the text would be there twice. `stays` names blocks
+ *  that aren't brought again. */
+export function takeBack(to: Y.Doc, {sent}: Pick<NewPage, 'sent'>, stays = new Set<string>()): void {
+  const ours = written(to).flatMap((block, i) => !stays.has(block.id!) && sent?.blocks.includes(JSON.stringify(block)) ? [i] : []);
   if (!ours.length) return;
   to.transact(() => {
     const root = rootBlocks(to);
     for (const i of ours.reverse()) root.delete(i, 1);
     if (!root.length) root.insert(0, [makeBlock({type: 'paragraph'})]);
   }, 'local');
+}
+
+/**
+ * Puts what was written in a new page into its page in the library, once. Returns the block of `to`
+ * for each one of the new page. `lead` is a title that the page can't take (`placeTitle`).
+ */
+export function bringPage(page: NewPage, to: Y.Doc, lead = ''): Map<string, string> {
+  const update = Y.encodeStateAsUpdate(page.doc);
+  const all = written(page.doc);
+  const moved = new Map(all.map(({id}) => [id!, id!]));
+  if (sharesHistory(to, update)) {
+    // It was in that page already, and wasn't stored. The two merge, whatever part of it arrived.
+    takeBack(to, page, new Set(moved.keys()));
+    Y.applyUpdate(to, update, 'local');
+  } else {
+    takeBack(to, page);
+    const own = page.writers ? writtenBy(page.doc, page.writers) : all;
+    if (own.length < 2 && own.every(isEmpty)) moved.clear();
+    else bringText(own, to, moved);
+  }
+  // The line has an id of its own, so that it is known also after somebody changed it.
+  const id = page.id.slice(page.id.indexOf(':') + 1);
+  const there = written(to).some((block) => block.id === id);
+  if (lead && !(there && page.sent?.names.includes(lead.trim()))) {
+    to.transact(() => rootBlocks(to).insert(0, [makeBlock({id: there ? undefined : id, type: 'paragraph', text: lead})]), 'local');
+  }
+  return moved;
+}
+
+/** Call it before `bringPage`. Afterwards it tells what `to` has from this new page, if it is left
+ *  before that is stored. What others wrote isn't ours to put away: then it is none of it. */
+export function keepPage({doc: from, sent, writers = []}: NewPage, to: Y.Doc): (title: string) => KeptPage {
+  const theirs = new Set(written(to).map((block) => JSON.stringify(block)));
+  const known = new Set([to.clientID, ...to.store.clients.keys(), ...from.store.clients.keys()]);
+  return (title) => {
+    const blocks = [...to.store.clients.keys()].every((client) => known.has(client)) ? written(to).map((block) => JSON.stringify(block)) : [];
+    return {doc: to, title, writers: [...writers, to.clientID], sent: {blocks: [...sent?.blocks ?? [], ...blocks.filter((block) => !theirs.has(block))], names: [...sent?.names ?? [], title.trim()]}};
+  };
 }
 
 /** What changes in `from` after its text moved changes in `to` as well, unless it was changed there:
@@ -79,7 +135,8 @@ export function followText(from: Y.Doc, to: Y.Doc, moved: Map<string, string>): 
   });
 }
 
-const docOf = async (client: DataClient, {id, data}: StoredPage): Promise<Y.Doc> => data.blockdoc
+/** The document of a page as it is stored. */
+export const docOf = async (client: DataClient, {id, data}: StoredPage): Promise<Y.Doc> => data.blockdoc
   ? decodeSnapshot(data.blockdoc as BlockDocSnapshot)
   : openLegacyPage(id, data, (linked) => client.getPage(linked));
 
@@ -92,10 +149,9 @@ export async function storeNewPage(client: DataClient, page: NewPage): Promise<v
   for (let attempt = 0; ; attempt++) {
     if (!stored) throw new Error('The page is gone');
     const doc = await docOf(client, stored);
-    takeBack(doc, {sent});
-    const name = nameFor({...page, sent}, stored.name ?? '');
+    const {name, lead} = placeTitle({...page, sent}, stored.name ?? '');
     const theirs = written(doc).map((block) => JSON.stringify(block));
-    bringText(page.doc, doc, name === undefined ? page.title : '');
+    bringPage({...page, sent}, doc, lead);
     const ours = written(doc).map((block) => JSON.stringify(block)).filter((block) => !theirs.includes(block));
     sent = {blocks: [...sent.blocks, ...ours], names: [...sent.names, page.title.trim()]};
     changeNewPage(page.id, {sent}); // before the answer, which can get lost

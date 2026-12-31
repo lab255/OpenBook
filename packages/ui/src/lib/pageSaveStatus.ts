@@ -68,6 +68,12 @@ export interface PageSaveLifecycle {
   leave(): void;
   /** Whether the server hasn't confirmed something typed here yet. */
   hasUnsavedEdits(): boolean;
+  /** The last save failed, or has had no answer for a while (`ANSWER_EXPECTED_MS`). */
+  isStuck?(): boolean;
+  /** It saves the title, not the text. */
+  title?: true;
+  /** What is on its way has arrived or failed, also after the page was left. */
+  settled?(): Promise<unknown>;
 }
 const savers = new Map<string, Set<PageSaveLifecycle>>();
 export function registerPageSaver(pageId: string, saver: PageSaveLifecycle): () => void {
@@ -91,6 +97,18 @@ export function sendUnsavedEdits(): void {
 export const openPageIds = (): string[] => [...savers.keys()];
 export const pageHasUnsavedEdits = (pageId: string): boolean =>
   [...(savers.get(pageId) ?? [])].some(saver => saver.hasUnsavedEdits());
+/** Something is unsaved, and a last request can't be trusted to save it. */
+export const isPageStuck = (pageId: string): boolean =>
+  [...(savers.get(pageId) ?? [])].some(saver => saver.hasUnsavedEdits() && saver.isStuck?.());
+/** Follows an open page beyond the moment it is left. Null if it isn't open. */
+export function followPage(pageId: string): {unsaved(): boolean; titleUnsaved(): boolean; settled(): Promise<unknown>} | null {
+  const all = [...(savers.get(pageId) ?? [])];
+  return all.length ? {
+    unsaved: () => all.some(saver => saver.hasUnsavedEdits()),
+    titleUnsaved: () => all.some(saver => saver.title && saver.hasUnsavedEdits()),
+    settled: () => Promise.all(all.map(saver => saver.settled?.())),
+  } : null;
+}
 export function resumePageSaves(pageId: string): void {
   for (const saver of savers.get(pageId) ?? []) saver.resume();
 }

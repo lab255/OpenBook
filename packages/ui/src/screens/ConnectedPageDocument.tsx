@@ -1,8 +1,9 @@
 import {decodeUpdate} from 'yjs';
+import type * as Y from 'yjs';
 import {rememberSnapshotRevision, snapshotRevision} from '@/blockeditor/jsonSeed';
-import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
+import {ANSWER_EXPECTED_MS, SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {isNetworkViewOnly, isPageTrashedError, PageTrashedError, PageRevisionConflictError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {getServerUrlOverride, isNetworkViewOnly, isPageTrashedError, PageTrashedError, PageRevisionConflictError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {clearLastPage, useConfirm, useNavigation, usePreferences, useTranslation} from '@/providers';
 import {ErrorBoundary, ErrorFallback} from '@/components/ErrorBoundary';
@@ -10,6 +11,10 @@ import {HOME_PAGE_ID} from '@/lib/homePage';
 import {markPageCrashed} from '@/lib/crashRecovery';
 import {hydratePageIcons, usePageIcon, writePageIcon} from '@/lib/pageIcon';
 import {conflictedPageIds, keptPageIds} from '@/lib/pageDocActions';
+import {isArriving} from '@/lib/newPage';
+import {keepUnsaved, offerCopy, unsavedPage} from '@/lib/unsavedPages';
+import {isReplaced, mergeUnsaved, sendUnsaved, storeUnsaved} from '@/blockeditor/unsavedText';
+import type {UnsavedOnPage} from './pageChrome';
 import {isOwnLibrary} from '@/lib/networkAudience';
 import {lastPerson, watchPerson} from '@/lib/person';
 import {isPageReadOnly, refusedPageWrite} from '@/lib/useCanWrite';
@@ -57,6 +62,13 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   const renameProbeAt = useRef(0);
   const renameError = useRef<unknown>(undefined);
   const renameFlight = useRef<Promise<void> | null>(null);
+  const renameSentAt = useRef(0);
+  /** The last try failed. Unlike `renameError`, this stays until one works. */
+  const renameFailed = useRef(false);
+  /** The library was away: a save failed, or the title came back meanwhile. The page can have a newer
+   *  name by now, so until that was looked up nothing that is sent carries the one here. */
+  const mustLook = useRef(false);
+  const renameStuck = useCallback(() => renameFailed.current || mustLook.current || (!!renameFlight.current && Date.now() - renameSentAt.current >= ANSWER_EXPECTED_MS), []);
   const sentName = useRef<string | null>(null);
   const renameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // True once this document unmounted or switched pages — gates the rename
@@ -90,6 +102,28 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   const mayRename = useCallback(() => own || titleBy.current === null || titleBy.current === lastPerson(), [own]);
   const readOnly = useCallback(() => isNetworkViewOnly(client) || isPageReadOnly(client, pageId), [client, pageId]);
   const versionRef = useRef(0);
+  /** What the page was called before the title was typed, and what was sent of it since. */
+  const names = useRef(new Set<string | null>());
+  const [library] = useState(getServerUrlOverride);
+  /** What wasn't saved when this page was left before. `whole`: all of it is on the page again. */
+  const back = useRef<{kept: NonNullable<ReturnType<typeof unsavedPage>>; whole: boolean} | null>(null);
+  const [unsaved] = useState<UnsavedOnPage>(() => ({
+    bringBack(doc: Y.Doc) {
+      loadedRef.current = true;
+      const {text, page} = back.current?.kept.page ?? {};
+      if (!text) return;
+      const latest = latestPageRef.current;
+      const merged = latest && isReplaced(latest, page ?? null) ? null : mergeUnsaved(doc, text);
+      if (!merged || merged.lost.length) back.current!.whole = false; // it offers the rest by itself
+    },
+    saves() {
+      if (!back.current?.whole) return;
+      back.current.kept.take();
+      back.current = null;
+    },
+  }));
+  const shownRef = useRef<string | null>(null);
+  const loadedRef = useRef(false);
 
   const applyPage = useCallback(
     (page: StoredPage) => {
@@ -152,11 +186,18 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       renameBlocked.current = false;
     }
     renameError.current = undefined;
-    sentName.current = nameRef.current;
+    renameSentAt.current = Date.now();
     const by = lastPerson();
-    const flight = client
-      .renamePage(pageId, nameRef.current)
+    const send = () => {
+      sentName.current = nameRef.current;
+      names.current.add(nameRef.current);
+      return client.renamePage(pageId, nameRef.current);
+    };
+    const mayGoOn = () => !disposedRef.current && hasPendingRenameRef.current && !mustLook.current;
+    const flight = (mustLook.current ? nameToSaveRef.current().then(() => mayGoOn() ? send() : null) : send())
       .then((saved) => {
+        if (!saved) return;
+        renameFailed.current = false;
         lastTitleUpdatedRef.current = saved.updatedAt;
         lastTitleRevisionRef.current = saved.rev;
         // Clear the guard only once the server matches our latest local name; a
@@ -168,7 +209,9 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       })
       .catch((error: unknown) => {
         renameError.current = error;
+        renameFailed.current = true;
         renameBlocked.current = isPageTrashedError(error);
+        mustLook.current ||= !renameBlocked.current;
         if (renameBlocked.current) renameProbeAt.current = Date.now() + TRASH_PROBE_MS;
         // Keep the unconfirmed title while trash blocks edits.
         // Surface it in the save-status pill and retry; the pending guard stays
@@ -189,6 +232,29 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     renameFlight.current = flight;
     return flight;
   }, [client, pageId, mayRename, readOnly]);
+
+  /** The name that a save of this page may carry. The server has no save without one: that would
+   *  clear it. If somebody else has given another name, that stays, and the typed one is offered. */
+  const nameToSaveRef = useRef<() => Promise<string | null>>(async () => null);
+  nameToSaveRef.current = async () => {
+    if (!mustLook.current) return nameRef.current;
+    const page = await client.getPage(pageId);
+    if (!page) throw new Error('The page is gone');
+    const now = page.name ?? null, typed = hasPendingRenameRef.current;
+    if (disposedRef.current || (typed && !mayRename())) return now; // whoever goes on with the title looks again
+    if (!mustLook.current) return nameRef.current; // another save has looked meanwhile
+    mustLook.current = false;
+    if (typed && (names.current.has(now) || now === nameRef.current)) return nameRef.current;
+    if (typed) {
+      if (nameRef.current) offerCopy({of: now ?? '', title: nameRef.current, blocks: []}, titleBy.current);
+      hasPendingRenameRef.current = renameFailed.current = false;
+      setPageSaveStatus(pageId, 'saved', 'title');
+    } else if (page.rev !== undefined && page.rev < (lastTitleRevisionRef.current ?? 0)) return nameRef.current; // it has changed since
+    nameRef.current = now;
+    setTitle(now ?? '');
+    applyPage(page);
+    return now;
+  };
 
   useEffect(() => watchPerson(() => {
     if (!hasPendingRenameRef.current) return;
@@ -215,11 +281,14 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       if (renameBlocked.current || (hasPendingRenameRef.current && !renameTimer.current && !renameFlight.current)) void commitRename();
     },
     leave() {
-      if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current || isNetworkViewOnly(client) || !mayRename()) return;
+      if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current || mustLook.current || isNetworkViewOnly(client) || !mayRename()) return;
       if (renameFlight.current && sentName.current === nameRef.current) return; // It arrives without us.
       void client.renamePage(pageId, nameRef.current).catch(() => undefined);
     },
+    title: true,
+    isStuck: renameStuck,
     hasUnsavedEdits: () => hasPendingRenameRef.current,
+    settled: () => Promise.resolve(renameFlight.current),
   }), [client, pageId, commitRename, mayRename]);
 
   // Seed title/icon and reset live state on every page switch.
@@ -227,10 +296,11 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     disposedRef.current = false;
     renameBlocked.current = false;
     renameError.current = undefined;
+    shownRef.current = pageId;
     const meta = pagesRef.current.find((p) => p.id === pageId);
     setTitle(meta?.name ?? '');
     nameRef.current = meta?.name ?? null;
-    hasPendingRenameRef.current = false;
+    hasPendingRenameRef.current = mustLook.current = false;
     setIncoming(undefined);
     // Seed from the nav-list meta when we have it; otherwise leave `undefined`
     // until getPage/subscribePage resolves it (don't carry the prior page's id).
@@ -247,15 +317,43 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       disposedRef.current = true;
       setPageSaveStatus(pageId, null, 'title');
       if (renameTimer.current) clearTimeout(renameTimer.current);
-      const depart = () => {
-        if (hasPendingRenameRef.current && !isNetworkViewOnly(client) && mayRename()) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
-      };
-      if (renameFlight.current || renameBlocked.current) depart();
+      shownRef.current = null;
+      let renamed: Promise<unknown> | null = renameFlight.current;
+      // Not after a failure: somebody else can have given a newer one since, and that has to be looked at first.
+      if ((renamed || renameBlocked.current || !renameFailed.current) && !mustLook.current && hasPendingRenameRef.current && !isNetworkViewOnly(client) && mayRename()) {
+        names.current.add(nameRef.current);
+        renamed = Promise.all([renamed, client.renamePage(pageId, nameRef.current).catch(() => undefined)]);
+      }
+      const left = unsaved.text?.(), stuck = !!left?.stuck || (hasPendingRenameRef.current && renameStuck());
+      const title = hasPendingRenameRef.current ? {typed: nameRef.current, names: names.current} : undefined;
+      // Until it was on the page again, or while another part looks after it, there is nothing more to keep.
+      if (left === null || !(left?.text || title) || back.current?.whole || isArriving(pageId)) return;
+      const known = latestPageRef.current, base = left?.base, at = base && snapshotRevision(base);
+      const name = (nameRef.current ?? known?.name)?.trim() || t('common.untitled');
+      // React can take a part away and put it back at once.
+      queueMicrotask(() => {
+        if (shownRef.current === pageId) return;
+        keepUnsaved({
+          pageId, library, name, title, text: left?.text, stuck,
+          by: own ? undefined : left?.text ? left.by : titleBy.current,
+          page: known && {...known, ...base && {data: base, rev: at?.revision ?? known.rev, contentEpoch: at?.epoch ?? known.contentEpoch}},
+          settled: () => Promise.all([left?.settled(), renamed]),
+          isStored: () => left?.isStored() ?? true,
+          store: storeUnsaved, send: sendUnsaved,
+        });
+      });
     };
   }, [pageId]);
 
+  const onTitleChangeRef = useRef<(next: string) => void>(() => {});
   const onLoad = useCallback(async (): Promise<PageSnapshot | null> => {
-    const fetched = await client.getPage(pageId);
+    const kept = unsavedPage(pageId, library);
+    let away = false;
+    const fetched = await client.getPage(pageId).catch((error: unknown) => {
+      if (!kept?.page.page || isRefused(error)) throw error;
+      away = true;
+      return kept.page.page; // It can't be reached. This is what it had when it was left.
+    });
     const latest = latestPageRef.current;
     const page = latest && (!fetched || (latest.rev !== undefined && latest.rev > (fetched.rev ?? 0))) ? latest : fetched;
     if (page) latestPageRef.current = page;
@@ -265,6 +363,17 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       nameRef.current = page?.name ?? null;
       setTitle(page?.name ?? '');
       setPageHint(pageId, page?.name ?? null);
+    }
+    if (kept && page && !back.current && !loadedRef.current && page.access?.edit !== false && unsavedPage(pageId, library)?.page === kept.page) {
+      const {title} = kept.page;
+      const whole = !title || title.typed === nameRef.current || title.names.has(nameRef.current);
+      back.current = {kept, whole};
+      if (title && whole && !hasPendingRenameRef.current && title.typed !== nameRef.current) {
+        onTitleChangeRef.current(title.typed ?? '');
+        names.current = title.names;
+        mustLook.current = away;
+        titleBy.current = kept.page.by ?? null;
+      }
     }
     if (page) {
       lastUpdatedRef.current = page.updatedAt;
@@ -308,12 +417,15 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         replacementRefetchRef.current = false;
       }
       checkCurrent();
-      const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, revisionAware: true, expectedRev, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
+      const name = await nameToSaveRef.current();
+      checkCurrent();
+      if (hasPendingRenameRef.current && name === nameRef.current) names.current.add(name); // not theirs
+      const saved = await client.savePage({id: pageId, name, data: snapshot, revisionAware: true, expectedRev, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
         if (error instanceof PageRevisionConflictError) {
           const update = (error.page.data.blockdoc as {update?:string} | undefined)?.update;
           if (update) try { decodeUpdate(Uint8Array.from(atob(update), c=>c.charCodeAt(0))); reseedRef.current = false; } catch { /* still requires repair */ }
           applyPage(error.page);
-        }
+        } else mustLook.current ||= !isPageTrashedError(error);
         throw error;
       });
       reseedRef.current = false;
@@ -331,6 +443,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
 
   const onTitleChange = useCallback(
     (next: string) => {
+      if (!hasPendingRenameRef.current) names.current = new Set([nameRef.current]);
       setTitle(next);
       nameRef.current = next.trim().length > 0 ? next : null;
       hasPendingRenameRef.current = true;
@@ -341,12 +454,13 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     },
     [pageId, setPageHint, commitRename],
   );
+  onTitleChangeRef.current = onTitleChange;
 
   const onDiscard = useCallback((page: StoredPage | null) => {
     if (renameTimer.current) clearTimeout(renameTimer.current);
     renameTimer.current = null;
     renameError.current = undefined;
-    hasPendingRenameRef.current = false;
+    hasPendingRenameRef.current = renameFailed.current = mustLook.current = false; // the library was just asked
     setPageSaveStatus(pageId, 'saved', 'title');
     if (!page) { closePage(pageId); return; }
     nameRef.current = page.name ?? null;
@@ -444,6 +558,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         onDelete={onDelete}
         onLoad={onLoad}
         onSave={onSave}
+        unsaved={unsaved}
         pageId={pageId}
         hasDatabase={!!databaseIdHint}
         footer={<DatabaseView pageId={pageId} databaseIdHint={databaseIdHint} />}

@@ -1,5 +1,5 @@
 import {isPageTrashedError, PageTrashedError, PageRevisionConflictError} from '@book.dev/sdk';
-import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
+import {ANSWER_EXPECTED_MS, SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import {isLocalEditOrigin} from './localHistoryOrigin';
 import * as Y from 'yjs';
 import type {Awareness} from 'y-protocols/awareness';
@@ -36,6 +36,10 @@ export const SAVER_BACKSTOP_MS = 8_000;
 /** Three stale-base attempts exhausted; retry only after a new edit. */
 export class SaveRetryLimitError extends Error {}
 
+/** `since`: from where on each author's part of the document is unsaved. `deleted`: what was taken
+ *  out of it, as author, start and length. */
+export interface UnsavedEdits { since: Map<number, number>; deleted: Array<[client: number, clock: number, length: number]> }
+
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
@@ -46,6 +50,10 @@ export interface SaverConnection {
   /** Work done here that the server hasn't confirmed. Opening a page is not work, and
    *  neither is what a peer typed: they save that themselves. */
   hasUnsavedEdits(): boolean;
+  /** Those edits, also after `disconnect` and while writing isn't possible. Null: there are none. */
+  unsavedEdits(): UnsavedEdits | null;
+  /** The last save failed, or nobody has confirmed those edits for a while. */
+  isStuck(): boolean;
   suspendConflict(error: PageRevisionConflictError): void;
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
@@ -55,6 +63,8 @@ export interface SaverConnection {
   /** The browser is about to drop this page: send what is unsaved now, without waiting. */
   leave(): void;
   releaseInitialEdits(): void;
+  /** Every save on its way has arrived or failed, also the last one after `disconnect`. */
+  settled(): Promise<void>;
   disconnect(): void;
 }
 
@@ -122,6 +132,18 @@ function contains(have: Y.Snapshot, want: Y.Snapshot): boolean {
   }
   return true;
 }
+type Range = {clock: number; len: number};
+/** The parts of `want` that `have` lacks. */
+const uncovered = (have: Range[], want: Range[]): Range[] => want.flatMap(({clock, len}) => {
+  const parts: Range[] = [];
+  let at = clock;
+  for (const known of have) {
+    if (known.clock + known.len <= at || known.clock >= clock + len) continue;
+    if (known.clock > at) parts.push({clock: at, len: known.clock - at});
+    at = known.clock + known.len;
+  }
+  return at < clock + len ? [...parts, {clock: at, len: clock + len - at}] : parts;
+});
 const empty = (): Y.Snapshot => Y.createSnapshot(Y.createDeleteSet(), new Map());
 function summary(update: Uint8Array, incremental = false): Y.Snapshot {
   const decoded = Y.decodeUpdate(update);
@@ -179,6 +201,7 @@ interface Flight {
   capture: Y.Snapshot;
   observation?: Y.Snapshot;
   promise: Promise<void>;
+  startedAt: number;
   ownerDisposed: () => boolean;
 }
 interface Checkpoint {
@@ -188,6 +211,7 @@ interface Checkpoint {
   lastOutgoing?: Y.Snapshot;
   ownChanges: Y.Snapshot;
   edits: Y.Snapshot;
+  editedAt: number;
   ownDeleteProofs: Array<{clock: number; deletions: Y.Snapshot['ds']}>;
   freshChanges: Y.Snapshot;
   ages: Array<{change: Y.Snapshot; at: number}>;
@@ -229,7 +253,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const loaded = opts.loadedSnapshot ?? (needsSeed ? current : durable);
     editedBeforeFirstBind = !contains(loaded, current);
     const seed = contains(durable, current) ? empty() : current;
-    stored = {current, durable, repairTarget: durable, ownChanges: seed, edits: editedBeforeFirstBind ? seed : empty(), ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, edits: editedBeforeFirstBind ? seed : empty(), editedAt: Date.now(), ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
       seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, mergeable: !!opts.initialSnapshot && !needsSeed, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
     stored.initialEditsHeld = editedBeforeFirstBind && opts.initialEditsWritable === false;
@@ -333,7 +357,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const trashEpoch = checkpoint.trashEpoch;
     const repairing = state.repair;
     const dispatched = checkpoint.current;
-    const flight: Flight = {capture: dispatched, promise: Promise.resolve(), ownerDisposed: () => disposed};
+    const flight: Flight = {capture: dispatched, promise: Promise.resolve(), startedAt: Date.now(), ownerDisposed: () => disposed};
     checkpoint.lastOutgoing = dispatched;
     checkpoint.flights.add(flight);
     flight.promise = Promise.resolve().then(() => {
@@ -418,6 +442,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       checkpoint.initialEditsHeld = false;
       checkpoint.ownChanges = union(checkpoint.ownChanges, change);
       checkpoint.edits = union(checkpoint.edits, change);
+      checkpoint.editedAt = Date.now();
       const clock = change.sv.get(doc.clientID);
       if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
     }
@@ -487,6 +512,18 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     hasUnsavedOwnChanges: () => derive().own,
     hasUnsavedChanges: () => derive().missing,
     hasUnsavedEdits: () => opts.canWrite && !contains(checkpoint.durable, checkpoint.edits),
+    // Another client can be the one that saves; then this one only sees that nobody has confirmed it.
+    isStuck: () => !!checkpoint.lastFailure || [...checkpoint.flights].some(({startedAt}) => Date.now() - startedAt >= ANSWER_EXPECTED_MS)
+      || (!saver && Date.now() - checkpoint.editedAt >= debounceMs + ANSWER_EXPECTED_MS),
+    unsavedEdits() {
+      const {durable, edits} = checkpoint;
+      if (contains(durable, edits)) return null;
+      const from = (client: number) => durable.sv.get(client) ?? 0;
+      return {
+        since: new Map([...edits.sv].filter(([client, clock]) => clock > from(client)).map(([client]) => [client, from(client)])),
+        deleted: [...edits.ds.clients].flatMap(([client, ranges]) => uncovered(durable.ds.clients.get(client) ?? [], ranges).map(({clock, len}): [number, number, number] => [client, clock, len])),
+      };
+    },
     suspendConflict(error) { checkpoint.conflict = error; checkpoint.lastFailure = error; cancel(); refreshStatus(); },
     observeServerSnapshot(update) {
       if (disposed || !opts.canWrite) return;
@@ -538,6 +575,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       if (disposed || !opts.canWrite || !checkpoint.initialEditsHeld) return;
       checkpoint.initialEditsHeld = false;
       schedule();
+    },
+    async settled() {
+      await Promise.resolve(); // the last save can start a moment after `disconnect`
+      while (checkpoint.flights.size) await Promise.all([...checkpoint.flights].map(({promise}) => promise));
     },
     disconnect() {
       if (disposed) return;

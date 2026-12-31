@@ -25,6 +25,9 @@ import {PersonChip, useIdentity} from '@/components/database/databaseCells';
 import {DatabaseRowProperties} from '@/components/database/DatabaseRowProperties';
 import {hydratePageIcons} from '@/lib/pageIcon';
 import {hydratePageAppearance} from '@/lib/pageAppearance';
+import {isOwnLibrary} from '@/lib/networkAudience';
+import {saveProperty, unsavedProperties, watchProperties} from '@/lib/unsavedProperties';
+import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 import {cn} from '@/lib/utils';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_LG} from '@/components/ui/menu-components';
 
@@ -33,7 +36,7 @@ export interface PagePropertiesState {
   properties: Record<string, unknown>;
   /** The database this page is a row of, or `null` for a standalone page. */
   databaseId: string | null;
-  /** Optimistically set a property and persist it. */
+  /** Shows a property at once, and keeps it until it is saved. */
   setProperty: (id: string, value: unknown) => void;
   /** Resolved owner name (`''` when unset) and verification value. */
   owner: string;
@@ -49,23 +52,26 @@ export interface PagePropertiesState {
  */
 export function usePageProperties(pageId: string): PagePropertiesState {
   const client = useData();
-  const [properties, setProperties] = React.useState<Record<string, unknown>>({});
+  const own = isOwnLibrary(client, !!usePlatformCapabilities().serverControls);
+  const [stored, setStored] = React.useState<Record<string, unknown>>({});
+  const [unsaved, setUnsaved] = React.useState(() => unsavedProperties(pageId));
+  const properties = React.useMemo(() => ({...stored, ...unsaved}), [stored, unsaved]);
   const [databaseId, setDatabaseId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let cancelled = false;
     setDatabaseId(null);
-    setProperties({});
+    setStored({});
     void client.getPage(pageId).then((p) => {
       if (cancelled || !p) return;
-      setProperties(p.properties ?? {});
+      setStored(p.properties ?? {});
       setDatabaseId(p.databaseId ?? null);
-      hydratePageAppearance(pageId, p.properties);
+      hydratePageAppearance(pageId, {...p.properties, ...unsavedProperties(pageId)});
     }).catch(() => undefined);
     const unsub = client.subscribePage(pageId, {
       onPage: (p) => {
-        setProperties(p.properties ?? {});
-        hydratePageAppearance(pageId, p.properties);
+        setStored(p.properties ?? {});
+        hydratePageAppearance(pageId, {...p.properties, ...unsavedProperties(pageId)});
       },
     });
     return () => {
@@ -74,12 +80,18 @@ export function usePageProperties(pageId: string): PagePropertiesState {
     };
   }, [client, pageId]);
 
+  React.useEffect(() => {
+    setUnsaved(unsavedProperties(pageId));
+    return watchProperties((id, confirmed) => {
+      if (id !== pageId) return;
+      if (confirmed) setStored((prev) => ({...prev, ...confirmed}));
+      setUnsaved(unsavedProperties(pageId));
+    });
+  }, [pageId]);
+
   const setProperty = React.useCallback(
-    (id: string, value: unknown) => {
-      setProperties((prev) => ({...prev, [id]: value})); // optimistic
-      void client.setPageProperties(pageId, {[id]: value}).catch(() => undefined);
-    },
-    [client, pageId],
+    (key: string, value: unknown) => saveProperty(client, {pageId, own, key, value, was: properties[key]}),
+    [client, pageId, own, properties],
   );
 
   const owner = typeof properties[OWNER_PROPERTY_ID] === 'string' ? (properties[OWNER_PROPERTY_ID] as string) : '';
