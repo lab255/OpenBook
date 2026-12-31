@@ -96,7 +96,7 @@ test('Back leads out of the first new page of a browser tab, not out of OpenBook
 test('a new page that can’t be stored stays within reach, and has its text once', {tag: ['@shell']}, async ({page, request}) => {
   await openPage(page, request, 'Before');
   const down = {POST: 'request', PUT: 'answer'} as Record<string, 'request' | 'answer'>;
-  let held: Promise<void> | undefined;
+  let held = Promise.resolve();
   await slow(page, 200, (method) => down[method] ?? null, () => held);
   await add(page).click();
   await page.keyboard.type('Plan\nmilk\neggs');
