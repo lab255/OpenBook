@@ -40,6 +40,15 @@ it.each([['was refused', {accounts: [{id: 'a', needsSignIn: true}]}], ['has no k
   expect(signIn).toHaveBeenCalledOnce();
 });
 
+it('says that they aren’t signed in here, and asks again, while they are a visitor', () => {
+  const askVisit = vi.fn();
+  using({visit: {server: 'https://books.example', who: 'a', declined: true}, askVisit});
+  render(<DocumentArea />);
+  expect(screen.getByRole('status').textContent).toContain('signInHere.titlesignInHere.textbooks.example');
+  fireEvent.click(screen.getByRole('button', {name: 'signInHere.signIn'}));
+  expect(askVisit).toHaveBeenCalledOnce();
+});
+
 it('leaves every other page alone, and the start page once nobody is waited for', () => {
   using({});
   nav.panes = [{id: 'primary', pageId: 'open-to-all'}];

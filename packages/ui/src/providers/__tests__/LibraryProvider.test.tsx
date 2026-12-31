@@ -2,6 +2,7 @@ import React from 'react';
 import {describe, it, expect, beforeEach, afterEach} from 'vitest';
 import {act, renderHook, cleanup} from '@testing-library/react';
 import {getServerToken, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
+import {answerSignIn, signInAnswer} from '@/lib/signInServers';
 import {LibraryProvider, useLibrary, LIBRARIES_KEY, LEGACY_LIBRARIES_KEY} from '../LibraryProvider';
 
 const wrapper = ({children}: {children: React.ReactNode}) => <LibraryProvider>{children}</LibraryProvider>;
@@ -67,7 +68,7 @@ describe('LibraryProvider — openbook.workspaces → openbook.libraries migrati
   });
 });
 
-describe('the access key of a library', () => {
+describe('the access key of a library, and whether people sign in there', () => {
   const [one, two] = ['https://one.example', 'https://two.example'];
   beforeEach(() => {
     localStorage.clear();
@@ -76,14 +77,19 @@ describe('the access key of a library', () => {
     ]));
     setServerToken(one, 'key of one');
     setServerToken(two, 'key of two');
+    for (const who of ['mira', 'firm']) for (const server of [one, two]) answerSignIn(who, server, true);
   });
   afterEach(() => {
     cleanup();
     localStorage.clear();
   });
-  const keys = () => [getServerToken(one), getServerToken(two)];
+  const keys = () => {
+    const stored = [getServerToken(one), getServerToken(two)];
+    for (const who of ['mira', 'firm']) expect([one, two].map((server) => signInAnswer(who, server) ?? null)).toEqual(stored.map((key) => key && true));
+    return stored;
+  };
 
-  it('is forgotten when the library is removed or gets another address', () => {
+  it('are forgotten when the library is removed or gets another address', () => {
     const {result} = renderHook(() => useLibrary(), {wrapper});
     act(() => result.current.removeLibrary('one'));
     expect(keys()).toEqual([null, 'key of two']);
@@ -94,7 +100,7 @@ describe('the access key of a library', () => {
     expect(getServerToken('https://three.example')).toBeNull();
   });
 
-  it('stays while the server is open or another library is there', () => {
+  it('stay while the server is open or another library is there', () => {
     setServerUrlOverride(two);
     const {result} = renderHook(() => useLibrary(), {wrapper});
     act(() => result.current.updateLibrary('two', {serverUrl: 'https://three.example'})); // typed, not yet connected

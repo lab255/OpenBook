@@ -103,14 +103,15 @@ function useWebClient(forwardedPrefix: string | null): {client: DataClient | nul
       setState({client, browserLocal: false, connKey: forwardedPrefix ? `fwd:${forwardedPrefix}` : 'same-origin'});
       return () => client.dispose();
     }
-    const override = getServerUrlOverride() ?? REMOTE_SERVER_URL;
+    const chosen = getServerUrlOverride();
+    const override = chosen ?? REMOTE_SERVER_URL;
     if (override) {
       // A published server requires its access token on every request; pass the
       // configured one (Connection settings) so a token-gated remote works.
       // `subscribeIdentity` rebuilds the live nav stream when the account identity
       // refreshes / lapses, so the streamed list can't out-rank content fetches
       // (cross-server "titles show, content blank").
-      const client = new HttpDataClient(override, getServerToken(override) ?? undefined, identityFor(override));
+      const client = new HttpDataClient(override, getServerToken(override) ?? undefined, identityFor(override, chosen !== null));
       // The browser tests stand their data server in for this browser's own library. Next
       // leaves this line out of every build but the development one.
       if (process.env.NODE_ENV === 'development' && localStorage.getItem('openbook.dev.ownServer') === override) markLocalLibrary(client);

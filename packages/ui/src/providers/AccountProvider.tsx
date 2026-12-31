@@ -8,17 +8,19 @@ import {
   getIdentityCredential,
   getIdentityServer,
   getServerUrlOverride,
+  isChosenServer,
   resolveAccountUrl,
   setIdentityToken,
 } from '@book.dev/sdk';
 import {audienceOf, keepsThisLibrary, servesThisPage, takesIdentity} from './identityTarget';
 import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabilitiesProvider';
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
-import {useLibrary, type Library} from './LibraryProvider';
+import {storedAddresses, useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
 import {answerWithin} from '@/lib/answerWithin';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
 import {forgetReturnPlace, rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
+import {answerSignIn, forgetPersonsAnswers, keepAnswersFor, onOtherAnswers, signInAnswer, trustSavedLibraries} from '@/lib/signInServers';
 import {accountIsHere, identityUnavailable, opensSignedIn, personLeft, signingOut, signInStarts, trackPerson} from '@/lib/person';
 
 /**
@@ -84,6 +86,16 @@ export interface ConnectedAccount {
   needsSignIn: boolean;
 }
 
+/** Somebody whose sign-in the open library doesn't get, because they haven't agreed to that. */
+export interface Visit {
+  /** The address of the library's server. */
+  server: string;
+  /** Who it is, as `issuer#subject`. */
+  who: string;
+  /** They said “Not now”, so they aren't asked again until they want to be. */
+  declined: boolean;
+}
+
 interface AccountContextValue {
   status: AccountStatus;
   connected: boolean;
@@ -118,6 +130,12 @@ interface AccountContextValue {
    * remain, switches to one. Name the account where a person was asked about it:
    * another one can come into use before they answer. */
   signOut: (id?: string) => void;
+  /** The person is only a visitor in the open library, and can change that. */
+  visit: Visit | null;
+  /** Whether to use the sign-in there. Counts only for the visit that they were asked about. */
+  answerVisit: (visit: Visit, yes: boolean) => void;
+  /** Ask them again. */
+  askVisit: () => void;
   /** Pull-then-push a reconciliation now (for the active account). */
   syncNow: () => void;
 
@@ -712,7 +730,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // recursion. A ref (not state) so toggling it triggers no extra render.
   const activatingDepth = useRef(0);
   useState(() => { // once, before anything below asks the library what this person may do
-    if (!__OB_SAFE_EXPORT_VIEWER__ && (readIndex().length > 0 || readLegacy())) opensSignedIn();
+    if (__OB_SAFE_EXPORT_VIEWER__) return;
+    if (readIndex().length > 0 || readLegacy()) opensSignedIn();
+    trustSavedLibraries(readIndexAtStart().map((row) => row.subject), storedAddresses());
   });
   const beginActivating = useCallback((): (() => void) => {
     activatingDepth.current += 1;
@@ -846,6 +866,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const incoming = readIncomingLibraries(settings);
       if (incoming) {
         libraries = replaceLibraries(incoming);
+        const who = !__OB_SAFE_EXPORT_VIEWER__ && !arriving.current && indexRef.current.find((row) => row.id === activeIdRef.current)?.subject;
+        if (who) keepAnswersFor(who, libraries.map((lib) => lib.serverUrl));
       }
       return makeSyncBlob(preferences, libraries);
     },
@@ -947,6 +969,18 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // The key the identity in use was made with.
   const identityOf = useRef<string | null>(null);
   const rejectedRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
+  const [visit, setVisit] = useState<Visit | null>(null);
+  const visitRef = useRef(visit);
+  visitRef.current = visit;
+  /** Only a visitor from here on, until they agree to use their sign-in on that server. */
+  const visits = useCallback((server: string, who: string): void => {
+    setIdentityToken(null);
+    identityUnavailable(true);
+    identityExpiryRef.current = null;
+    setIdentityIssuance('ok');
+    setIdentityExpired(false);
+    setVisit({server, who, declined: signInAnswer(who, server) === false});
+  }, []);
   const refreshIdentity = useCallback(
     async (tok: string): Promise<Persona | null> => {
       try {
@@ -956,8 +990,20 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const server = getIdentityServer();
         // A page that came from a web address is at that address without choosing a server.
         const given = takesIdentity(server) && !(forwardedHost && !server);
-        let res = await client.getIdentityToken(tok, given ? audienceOf(server) : undefined);
+        const name = given ? audienceOf(server) : undefined;
+        // A sign-in without a name is good at every library. Only the person can say that they
+        // trust whoever runs a server they chose by its address.
+        const mayGoUnnamed = (who: string | null | undefined): boolean =>
+          __OB_SAFE_EXPORT_VIEWER__ || !server || !isChosenServer() || (!!who && signInAnswer(who, server) === true);
+        let res = await client.getIdentityToken(tok, name);
         if (res.status === 'audRejected') {
+          const who = __OB_SAFE_EXPORT_VIEWER__ ? null : indexRef.current.find((row) => tokensRef.current.get(row.id) === tok)?.subject;
+          if (who && server && !mayGoUnnamed(who)) {
+            if (!running.current || !inUse(tok) || getIdentityServer() !== server) return null;
+            if (identityTimer.current) clearTimeout(identityTimer.current);
+            visits(server, who);
+            return null;
+          }
           // The issuer refused the AUDIENCE, not the user (no allowlist configured
           // — the account default — or an allowlist miss). An unscoped token keeps
           // the user verified on their own instance, and audience scoping is a
@@ -966,6 +1012,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           // than let a rejected audience demote the owner to guest — the failure
           // mode that cascaded into "no write access" 403s on the user's own
           // claimed instance.
+          // Somebody the app doesn't know yet is named by it too, before they are asked.
           res = await client.getIdentityToken(tok);
         }
         if (!running.current || !inUse(tok) || getIdentityServer() !== server) return null;
@@ -984,9 +1031,17 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setIdentityExpired(res.status !== 'unconfigured');
           return null;
         }
+        const persona = personaOf(res.identity);
+        // The service can also leave the name out without a word.
+        const asVisitor = !__OB_SAFE_EXPORT_VIEWER__ && given && !(name && persona?.aud === name) && !mayGoUnnamed(persona?.subject);
         setIdentityIssuance('ok');
-        setIdentityToken(given ? res.identity : null);
-        if (!given && !__OB_SAFE_EXPORT_VIEWER__) identityUnavailable();
+        if (asVisitor && server && persona) {
+          visits(server, persona.subject);
+        } else {
+          setIdentityToken(given && !asVisitor ? res.identity : null);
+          if ((!given || asVisitor) && !__OB_SAFE_EXPORT_VIEWER__) identityUnavailable();
+          setVisit(null);
+        }
         identityOf.current = tok;
         setIdentityExpired(false); // a verified identity is live again
         const expiryMs = new Date(res.expiresAt).getTime();
@@ -994,7 +1049,6 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // Refresh a minute before expiry (but at least 30s out).
         const ms = Math.max(30_000, expiryMs - Date.now() - 60_000);
         identityTimer.current = setTimeout(() => void refreshRef.current(tok), ms);
-        const persona = personaOf(res.identity);
         if (!__OB_SAFE_EXPORT_VIEWER__ && persona) {
           // Signed in while nobody could say who this is: the same key says it now.
           const row = indexRef.current.find((candidate) => !candidate.subject && tokensRef.current.get(candidate.id) === tok);
@@ -1037,10 +1091,33 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return null;
       }
     },
-    [client, inUse, patchRow, forwardedHost],
+    [client, inUse, patchRow, forwardedHost, visits],
   );
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;
+
+  /** They agreed, here or in another window. */
+  const endVisit = useCallback((): void => {
+    const key = activeIdRef.current && tokensRef.current.get(activeIdRef.current);
+    if (!key) return;
+    setVisit(null);
+    const ready = signInStarts();
+    void refreshRef.current(key).finally(ready);
+  }, []);
+  const answerVisit = useCallback((asked: Visit, yes: boolean): void => {
+    if (visitRef.current?.who !== asked.who || visitRef.current.server !== asked.server) return;
+    answerSignIn(asked.who, asked.server, yes);
+    if (yes) endVisit();
+    else setVisit({...asked, declined: true});
+  }, [endVisit]);
+  const askVisit = useCallback((): void => setVisit((now) => now && {...now, declined: false}), []);
+  useEffect(() => {
+    if (__OB_SAFE_EXPORT_VIEWER__) return;
+    return onOtherAnswers(() => {
+      const now = visitRef.current;
+      if (now && signInAnswer(now.who, now.server)) endVisit();
+    });
+  }, [endVisit]);
 
   useEffect(() => { if (!__OB_SAFE_EXPORT_VIEWER__) trackPerson(); }, []);
   const hadAccount = useRef(false); // an earlier one isn't on the list before it is moved there
@@ -1059,6 +1136,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     if (!__OB_SAFE_EXPORT_VIEWER__) personLeft();
     identityExpiryRef.current = null;
     identityOf.current = null;
+    setVisit(null);
     // A deliberate sign-out/switch is not a lapse — drop any re-auth prompt.
     setIdentityExpired(false);
     // Issuance is a fact about the ACTIVE account's service; a sign-out/switch
@@ -1083,6 +1161,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     identityTimer.current = null;
     hereRef.current = null;
     setIdentityToken(null);
+    setVisit(null);
     identityExpiryRef.current = null;
     setIdentityExpired(true);
     setIdentityIssuance('unknown');
@@ -1306,6 +1385,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     async (id: string, removed = false): Promise<void> => {
       const leaver = indexRef.current.find((candidate) => candidate.id === id);
       noteUndeleted(id, leaver?.identityOnly === true); // from here on it is gone, even if the app quits
+      if (!__OB_SAFE_EXPORT_VIEWER__ && leaver?.subject) forgetPersonsAnswers(leaver.subject);
       for (const listener of leaveListeners.current) listener(id, removed);
       if (forwarding) rememberId(leaver); // elsewhere it has no web address to find again
       // When forgetting the ACTIVE account, drop its live identity JWS (and refresh
@@ -1992,6 +2072,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       cancel,
       signInPending,
       signOut,
+      visit,
+      answerVisit,
+      askVisit,
       syncNow,
       accounts: exposedAccounts,
       activeAccountId,
@@ -2021,6 +2104,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       cancel,
       signInPending,
       signOut,
+      visit,
+      answerVisit,
+      askVisit,
       syncNow,
       exposedAccounts,
       activeAccountId,

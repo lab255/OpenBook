@@ -15,15 +15,17 @@ export default function SelfLine({avatar}: {avatar: string}) {
   const active = account?.accounts.find((candidate) => candidate.id === account.activeAccountId);
   const person = active && accountPerson(active, t);
   const title = source ? name : here;
+  const visits = !!account?.visit;
   const detail = person
     ? personLine(active, person.label === title ? person.detail : person.label, t)
     : source === 'profile' ? here : null;
+  const line = visits ? [t('signInHere.detail'), detail].filter(Boolean).join(' · ') : detail;
   return (
     <>
       <ProfileAvatar profile={profile} seed={seed} className={avatar} />
       <span className={PERSON_TEXT}>
         <span className={PERSON_NAME} title={title}>{title}</span>
-        {detail && <span className={PERSON_DETAIL} title={detail}>{detail}</span>}
+        {line && <span className={PERSON_DETAIL} title={line}>{line}</span>}
       </span>
     </>
   );

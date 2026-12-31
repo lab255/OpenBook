@@ -17,6 +17,7 @@ import {
 import {Button} from '@/components/ui/button';
 import AboutDialog from '@/components/AboutDialog';
 import SelfLine from '@/components/account/SelfLine';
+import {useVisits} from '@/components/account/SignInHere';
 import {accountPerson, personLine, useSignOut} from '@/components/account/accountPerson';
 import {Monogram, ProfileAvatar} from '@/components/ProfileAvatar';
 import {MENU_WIDTH_SM} from '@/components/ui/menu-components';
@@ -34,7 +35,8 @@ export default function ProfileMenu() {
   const {t} = useTranslation();
   const {setHud} = useHud();
   const {mode, setMode} = useTheme();
-  const {accounts, activeAccountId, setActiveAccount, signIn, signInPending} = useAccount();
+  const {accounts, activeAccountId, setActiveAccount, signIn, signInPending, askVisit} = useAccount();
+  const visits = useVisits();
   const {profile} = usePreferences().preferences;
   const signOut = useSignOut();
   const {servedSameOrigin} = usePlatformCapabilities();
@@ -120,6 +122,12 @@ export default function ProfileMenu() {
               </DropdownMenuGroup>
               {/* A list that scrolls is cut through a row, so it needs an edge. */}
               {accounts.length > 5 && <DropdownMenuSeparator />}
+              {visits && (
+                <DropdownMenuItem onSelectAfterClose={askVisit}>
+                  <LogIn className="mr-2 h-4 w-4" />
+                  {t('signInHere.menu')}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={startSignIn} onSelectAfterClose={() => openSettings('signin')}>
                 <Plus className="mr-2 h-4 w-4" />
                 {t('account.switcher.addAnother')}

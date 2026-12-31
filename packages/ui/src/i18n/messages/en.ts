@@ -1632,6 +1632,17 @@ export const en = {
     transcribed: 'Transcribed',
     retryTranscription: 'Retry transcription',
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {signInHere: Record<'question' | 'trust' | 'unencrypted' | 'signIn' | 'notNow' | 'menu' | 'detail' | 'title' | 'text', string>} : {signInHere: {
+    question: 'Sign in to this library as {name}?',
+    trust: 'Only do this if you trust whoever runs it. They could use your sign-in at your other libraries for a short time.',
+    unencrypted: 'This address isn’t encrypted, so others on the network could read your sign-in too.',
+    signIn: 'Sign in',
+    notNow: 'Not now',
+    menu: 'Sign in to this library…',
+    detail: 'Not signed in here',
+    title: 'You’re not signed in here',
+    text: 'You see what this library shows without a sign-in. Sign in to see your own pages.',
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {signInWait: {title: string; text: string; outTitle: string; outText: string}} : {signInWait: {
     title: 'Waiting for your sign-in',
     text: 'Your page opens when it arrives.',

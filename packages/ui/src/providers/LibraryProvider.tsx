@@ -108,6 +108,9 @@ const readLibraries = (): Library[] => {
   return list;
 };
 
+/** The addresses of the libraries that are stored on this device, and of the open one. */
+export const storedAddresses = (): Array<string | null> => readLibraries().map((l) => l.serverUrl);
+
 const writeLibraries = (list: Library[]): void => {
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(LIBRARIES_KEY, JSON.stringify(list));

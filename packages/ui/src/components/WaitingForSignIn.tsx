@@ -6,11 +6,19 @@ import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
 
 /** Stands in for the start page while the sign-in the app opened with isn't there: what a
  *  visitor sees says nothing about the person's own pages. The page opens by itself when the
- *  sign-in arrives. Where none will come by itself, it says that they are signed out. */
+ *  sign-in arrives. Where none will come by itself, it says that they are signed out, or that
+ *  they are only a visitor until they agree to sign in here. */
 export default function WaitingForSignIn() {
   const {t} = useTranslation();
   const {library} = useLibrary();
   const account = useOptionalAccount();
+  if (account?.visit) {
+    return (
+      <CentredNotice icon={<UserRound className="h-6 w-6" aria-hidden />} title={t('signInHere.title')} text={t('signInHere.text')} detail={libraryHostLabel(account.visit.server)}>
+        <Button variant="outline" onClick={account.askVisit}>{t('signInHere.signIn')}</Button>
+      </CentredNotice>
+    );
+  }
   const refused = account?.accounts.some((one) => one.id === account.activeAccountId && one.needsSignIn);
   const again = refused || !account?.token; // else the sign-in is good, and only the answer is missing
 

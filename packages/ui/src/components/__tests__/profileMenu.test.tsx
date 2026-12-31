@@ -37,6 +37,15 @@ const open = (): HTMLElement => {
 };
 
 describe('ProfileMenu', () => {
+  it('lets a visitor sign in to the open library, and says that they aren’t yet', async () => {
+    const askVisit = vi.fn();
+    h.account = {accounts: [account('mira')], activeAccountId: 'mira', visit: {server: 'https://books.example', who: 'x', declined: true}, askVisit};
+    show();
+    expect(foot().textContent).toContain('Not signed in here · mira@example.com');
+    fireEvent.click(within(open()).getByRole('menuitem', {name: 'Sign in to this library…'}));
+    await waitFor(() => expect(askVisit).toHaveBeenCalledOnce());
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     h.profile = {name: '', displayName: '', avatar: '', avatarImage: '', bio: ''};

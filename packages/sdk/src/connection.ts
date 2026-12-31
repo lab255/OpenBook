@@ -174,6 +174,8 @@ let identityServer: string | null = null;
 /** The server of the library this window has open. Not read from the shared storage once a
  *  client was built: another window may have opened another library since. */
 let openServer: string | null | undefined;
+/** Somebody chose that server by its address, and it isn't the one this app comes with. */
+let openChosen = true;
 let guestName: string | null = null;
 const GUEST_NAME_KEY = 'openbook.guestName';
 
@@ -182,13 +184,19 @@ export function getIdentityServer(): string | null {
   return openServer === undefined ? getServerUrlOverride() : openServer;
 }
 
+/** Whether that server was chosen by its address: anybody can run one, so it isn't trusted as
+ *  the app's own is. */
+export const isChosenServer = (): boolean => getIdentityServer() !== null && openChosen;
+
 /**
  * What a client of `server` presents. Each library gets its own identity: a client never
  * presents the one made for another server, also not while the window goes from one
  * library to the next. Call this when building the client of the library that opens.
+ * `chosen` is false for a server that whoever built the app has set.
  */
-export function identityFor(server: string | null): {getIdentity: () => IdentityCredential; subscribeIdentity: typeof onIdentityChange} {
+export function identityFor(server: string | null, chosen = true): {getIdentity: () => IdentityCredential; subscribeIdentity: typeof onIdentityChange} {
   openServer = server;
+  openChosen = chosen;
   return {getIdentity: () => credentialFor(server), subscribeIdentity: onIdentityChange};
 }
 

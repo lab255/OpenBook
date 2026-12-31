@@ -1871,6 +1871,17 @@ export const ja: PartialMessages = {
     transcribed: '文字起こし済み',
     retryTranscription: '文字起こしを再試行'
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInHere: {
+    question: 'このライブラリに{name}としてサインインしますか？',
+    trust: '運営している人を信頼できる場合だけにしてください。その人は短い間、あなたのサインインをほかのライブラリでも使えます。',
+    unencrypted: 'このアドレスは暗号化されていないため、ネットワーク上のほかの人にもサインインを読み取られるおそれがあります。',
+    signIn: 'サインイン',
+    notNow: '今はしない',
+    menu: 'このライブラリにサインイン…',
+    detail: 'ここではサインインしていません',
+    title: 'ここではサインインしていません',
+    text: 'サインインなしで見られる内容が表示されています。自分のページを見るには、サインインしてください。',
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInWait: {
     title: 'サインインを待っています',
     text: 'サインインが済むと、ページが開きます。',

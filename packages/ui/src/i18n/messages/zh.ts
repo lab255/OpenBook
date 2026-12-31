@@ -1870,6 +1870,17 @@ export const zh: PartialMessages = {
     transcribed: '已转写',
     retryTranscription: '重试转写'
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInHere: {
+    question: '要以{name}的身份登录此资料库吗？',
+    trust: '仅在你信任其运营者时才这样做。对方可能在短时间内用你的登录访问你的其他资料库。',
+    unencrypted: '此地址未加密，因此网络上的其他人也可能读取你的登录。',
+    signIn: '登录',
+    notNow: '暂不',
+    menu: '登录此资料库…',
+    detail: '未在此处登录',
+    title: '你未在此处登录',
+    text: '你看到的是此资料库无需登录即可显示的内容。登录后可查看你自己的页面。',
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInWait: {
     title: '正在等待登录',
     text: '登录完成后，你的页面会打开。',
