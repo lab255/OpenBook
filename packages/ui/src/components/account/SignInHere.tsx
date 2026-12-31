@@ -1,5 +1,4 @@
 import {useEffect, useState} from 'react';
-import {isThisComputer} from '@book.dev/sdk';
 import {accountPerson} from './accountPerson';
 import {isSignedOut} from '@/components/settings/adminGate';
 import {Button} from '@/components/ui/button';
@@ -7,14 +6,9 @@ import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, Di
 import {useData} from '@/data';
 import {useLibraryClosed} from '@/lib/libraryClosed';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {isReadableOnTheWay} from '@/lib/signInServers';
 import {useAccount, useTranslation} from '@/providers';
 import {libraryHostLabel} from '@/providers/LibraryProvider';
-
-/** Without encryption, and not only inside this computer. */
-function isReadableOnTheWay(server: string): boolean {
-  const {protocol, hostname} = new URL(server);
-  return protocol === 'http:' && !isThisComputer(hostname);
-}
 
 /** Whether the person is only a visitor here and can change that. False where the library
  *  takes no sign-in at all. */

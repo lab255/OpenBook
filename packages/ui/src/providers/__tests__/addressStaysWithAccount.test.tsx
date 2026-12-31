@@ -1472,6 +1472,24 @@ describe('a sign-in without a name is only for servers that the person trusts', 
     expect(await sent()).toEqual([]);
   });
 
+  it('but one of them without encryption is asked about once, except on this computer', async () => {
+    const [NETWORK, HERE] = ['http://books.example:4319', 'http://127.0.0.1:4319'];
+    app = openApp();
+    await signIn(app, 'mira-1');
+    localStorage.removeItem('openbook.signInServers');
+    listed = [NETWORK, HERE].map((serverUrl, at) => ({id: `library-${at}`, icon: '', name: 'Books', serverUrl}));
+    localStorage.setItem('openbook.libraries', JSON.stringify([...listed, {id: 'odd', icon: '', name: 'Odd', serverUrl: 'books:4319'}]));
+    app = await restart(app);
+    await goTo(HERE);
+    expect(await sent()).toEqual(['mira']);
+    await goTo(NETWORK);
+    expect(await sent()).toEqual([]);
+    expect(account().visit).toMatchObject({server: NETWORK, declined: false});
+    await answerIt(true);
+    app = await restart(app);
+    expect(await sent()).toEqual(['mira']);
+  });
+
   it('and an answer in another window counts here too', async () => {
     app = openApp();
     await signIn(app, 'mira-1');

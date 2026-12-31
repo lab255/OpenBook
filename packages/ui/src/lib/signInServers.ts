@@ -1,4 +1,4 @@
-import {isSameServer} from '@book.dev/sdk';
+import {isSameServer, isThisComputer} from '@book.dev/sdk';
 
 /**
  * On which servers somebody uses a sign-in that names no library. The account service names
@@ -15,7 +15,8 @@ let unstored: Answers | null = null;
 
 const originOf = (server: string): string | null => {
   try {
-    return new URL(server).origin;
+    const {origin} = new URL(server);
+    return origin === 'null' ? null : origin; // no web address
   } catch {
     return null;
   }
@@ -78,11 +79,19 @@ export function keepAnswersFor(who: string, libraries: Array<string | null>): vo
   write({...answers, [who]: without(answers[who], (origin) => !libraries.some((server) => isSameServer(origin, server)))});
 }
 
+/** Whether what is sent to the server goes there without encryption, and not only inside this
+ *  computer. */
+export function isReadableOnTheWay(server: string): boolean {
+  const {protocol, hostname} = new URL(server);
+  return protocol === 'http:' && !isThisComputer(hostname);
+}
+
 /** Once, after an update: whoever is signed in here goes on using their sign-in in the
- *  libraries that are on this device already. */
+ *  libraries that are on this device already. Where it goes there without encryption, they
+ *  are asked once: that address can also be another computer in another network. */
 export function trustSavedLibraries(people: Array<string | null>, libraries: Array<string | null>): void {
   if (localStorage.getItem(KEY) !== null || unstored) return;
-  const origins = libraries.map((server) => server && originOf(server)).filter((origin) => !!origin);
+  const origins = libraries.map((server) => server && originOf(server)).filter((origin) => !!origin && !isReadableOnTheWay(origin));
   const servers = Object.fromEntries(origins.map((origin) => [origin, true]));
   write(Object.fromEntries(people.filter((who) => who !== null).map((who) => [who, servers])));
 }
