@@ -757,8 +757,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [signInPending, setSignInPending] = useState(false);
   // The active account's synced library list (LM-4). Tracked separately from the
   // live LibraryProvider list so the switcher can label which libraries are
-  // account-backed and offer to connect ones from another device. Reset on
-  // sign-out; refreshed on every reconcile/push of the active account.
+  // account-backed. Reset on sign-out; refreshed on every reconcile/push of the
+  // active account.
   const [heardLibraries, setHeardLibraries] = useState<Library[]>([]);
   // One that was removed here is gone at once, whenever the server hears of it.
   const syncedLibraries = useMemo(

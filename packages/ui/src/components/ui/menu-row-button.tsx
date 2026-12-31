@@ -6,18 +6,33 @@ const stop = (event: Event): void => event.stopPropagation();
 
 /** A press that begins on the button and ends beside it is one somebody thought better of. */
 const press = (event: PointerEvent<HTMLButtonElement>): void => {
+  if (event.button !== 0) return;
   event.stopPropagation();
   const button = event.currentTarget;
+  const listening = new AbortController();
+  const options = {capture: true, signal: listening.signal};
   const ended = (up: Event): void => {
-    window.removeEventListener('pointerup', ended, true);
-    window.removeEventListener('pointercancel', ended, true);
+    listening.abort();
     if (button.contains(up.target as Node)) return;
-    up.stopPropagation();
-    window.addEventListener('click', stop, true); // on what holds both places, right after this
+    window.addEventListener('click', stop, true); // the row's own, and the one on what holds both places
     setTimeout(() => window.removeEventListener('click', stop, true));
   };
-  window.addEventListener('pointerup', ended, true);
-  window.addEventListener('pointercancel', ended, true);
+  window.addEventListener('pointerup', ended, options);
+  window.addEventListener('pointercancel', ended, options);
+  // The release never came.
+  window.addEventListener('pointerdown', () => listening.abort(), options);
+};
+
+/** Not every browser counts the taps of a double tap. Nobody aims at something else this fast. */
+const FOLLOW_UP_MS = 400;
+let usedAt = 0;
+/** Using the button moves the rows. The rest of a double click would be on whatever is under
+ *  the pointer then, so it does nothing. The next click, or a key, ends that. */
+const skipFollowUp = (event: MouseEvent): void => {
+  if (event.detail > 1 || (event.detail === 1 && event.timeStamp - usedAt < FOLLOW_UP_MS)) {
+    event.preventDefault();
+    event.stopPropagation();
+  } else window.removeEventListener('click', skipFollowUp, true);
 };
 
 // It shows with its row, and can only be pressed while it shows.
@@ -45,8 +60,11 @@ export function MenuRowButton({onClick, className, ...props}: ComponentPropsWith
       }}
       onClick={(event) => {
         event.stopPropagation();
-        // The second click of a double click would be on the row that has moved up.
-        if (event.detail < 2) onClick?.(event);
+        if (event.detail > 0) { // a pointer, not a key
+          usedAt = event.timeStamp;
+          window.addEventListener('click', skipFollowUp, true);
+        }
+        onClick?.(event);
       }}
     />
   );

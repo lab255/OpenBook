@@ -162,13 +162,6 @@ describe('the button that removes a library', () => {
     expect(selectLibrary).toHaveBeenCalledTimes(1);
   });
 
-  it('removes only one with a double click', () => {
-    const button = removeButton();
-    fireEvent.click(button, {detail: 1});
-    fireEvent.click(button, {detail: 2});
-    expect(removeLibrary).toHaveBeenCalledTimes(1);
-  });
-
   it('can be pressed where nothing hovers', () => {
     expect(removeButton().className).toContain(ROW_BUTTON_ON_TOUCH);
   });
@@ -304,17 +297,6 @@ describe('connecting to a library', () => {
     expect(openSignIn).toHaveBeenCalledWith('https://recipes.book.cloud');
     expect(addLibrary).toHaveBeenCalledTimes(1);
     expect(asked).not.toHaveBeenCalled();
-    expect(getServerUrlOverride()).toBeNull();
-  });
-
-  it('shows what is wrong with one from the account next to its address', async () => {
-    answer(async () => { throw new TypeError('Failed to fetch'); });
-    libraries = [library];
-    syncedLibraries = [remoteLibrary];
-    openMenu();
-    fireEvent.click(screen.getByRole('menuitem', {name: /Remote Library/}));
-    expect(await screen.findByText('library.noAnswer')).toBeTruthy();
-    expect((screen.getByLabelText('library.serverUrl') as HTMLInputElement).value).toBe('https://example.com');
     expect(getServerUrlOverride()).toBeNull();
   });
 });

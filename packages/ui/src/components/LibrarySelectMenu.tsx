@@ -51,8 +51,7 @@ import {
  * address this app can't sign in to is added and opened in the browser instead.
  *
  * Discovery (LM-4): when signed in, the libraries synced to the account are shown
- * under a "From your account" group — including ones configured on another device
- * that aren't local here yet, which connect with a single click.
+ * under a "From your account" group, also those that were added on another device.
  */
 export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sidebar' | 'titlebar'}) {
   const {libraries, library, selectLibrary, addLibrary, removeLibrary} = useLibrary();
@@ -96,11 +95,11 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   };
   useEffect(() => () => asking.current?.abort(), []);
 
-  const openForm = (from?: Library) => {
+  const openForm = () => {
     stopAsking();
-    setName(from?.name ?? '');
-    setServerUrl(from?.serverUrl ?? '');
-    setIcon(from?.icon ?? '');
+    setName('');
+    setServerUrl('');
+    setIcon('');
     setError(null);
     setAddOpen(true);
   };
@@ -168,39 +167,22 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   // device library (serverUrl null) is always "on this device", never surfaced as
   // an account library even though the sync blob carries it.
   const synced = account?.syncedLibraries ?? [];
-  const accountRemotes = synced.filter((l) => l.serverUrl !== null && isSafeServerUrl(l.serverUrl));
-  const accountUrls = new Set(accountRemotes.map((l) => l.serverUrl));
-  const hasAccountGroup = accountRemotes.length > 0;
+  const accountUrls = new Set(synced.map((l) => l.serverUrl).filter((url) => url !== null && isSafeServerUrl(url)));
+  const isSynced = (l: Library): boolean => accountUrls.has(l.serverUrl);
+  const hasAccountGroup = libraries.some(isSynced);
   // One library needs nothing to tell it from others.
   const single = libraries.length === 1 && !hasAccountGroup;
-  // "On this device" when grouped: the device library + any remote added locally
-  // that the account doesn't (yet) know about.
-  const localOnly = libraries.filter((l) => l.serverUrl === null || !accountUrls.has(l.serverUrl));
-  // The account group: prefer the matching local entry (so its id/icon/status are
-  // the live ones) and fall back to the synced entry, which then connects on click.
-  const accountRows = accountRemotes.map((s) => {
-    const local = libraries.find((l) => l.serverUrl === s.serverUrl);
-    return {lib: local ?? s, local: Boolean(local), synced: true};
-  });
 
-  const renderRow = (row: {lib: Library; local: boolean; synced?: boolean}) => {
-    const ws = row.lib;
-    const active = row.local && ws.id === library.id;
-    const canRemove = row.local && !active && libraries.length > 1;
+  const renderRow = (ws: Library) => {
+    const active = ws.id === library.id;
+    const canRemove = !active && libraries.length > 1;
     const outside = !active && ws.serverUrl !== null && opensInBrowser(ws.serverUrl);
-    // A synced library that's already connected here would otherwise read as a
-    // plain local row — mark it so its account provenance stays legible per-row.
-    const showSyncedCue = Boolean(row.synced) && row.local;
     return (
       <DropdownMenuItem
-        key={`${row.local ? 'local' : 'acct'}:${ws.id}`}
+        key={ws.id}
         onSelect={() => {
           if (outside) openOutside(ws.serverUrl!);
-          else if (row.local) selectLibrary(ws.id);
-        }}
-        onSelectAfterClose={outside || row.local ? undefined : () => {
-          openForm(ws);
-          void connectTo(ws.serverUrl!, ws);
+          else selectLibrary(ws.id);
         }}
         onKeyDown={(e) => {
           if (canRemove && (e.key === 'Delete' || e.key === 'Backspace')) {
@@ -215,7 +197,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex items-center gap-1.5">
             <span className="truncate text-sm">{nameFor(ws)}</span>
-            {showSyncedCue && (
+            {isSynced(ws) && (
               <span
                 className="flex shrink-0 items-center text-muted-foreground"
                 title={t('library.accountSyncedHint')}
@@ -233,11 +215,8 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
         </span>
         {active ? (
           <CheckIcon className="h-4 w-4 shrink-0" />
-        ) : outside ? null : row.local ? (
+        ) : outside ? null : (
           <LibraryStatusDot serverUrl={ws.serverUrl} active={false} className="mr-1" />
-        ) : (
-          // A synced library not connected here yet — a one-click connect.
-          <span className="shrink-0 text-xs font-medium">{t('library.connectFromAccount')}</span>
         )}
         {canRemove && (
           // Keep the flex reservation on a non-interactive shell. The button's
@@ -297,17 +276,17 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           {hasAccountGroup ? (
             <>
               <DropdownMenuLabel>{t('library.onThisDevice')}</DropdownMenuLabel>
-              {localOnly.map((lib) => renderRow({lib, local: true}))}
+              {libraries.filter((l) => !isSynced(l)).map(renderRow)}
               <DropdownMenuSeparator />
               <DropdownMenuLabel>{t('library.fromAccount')}</DropdownMenuLabel>
-              {accountRows.map(renderRow)}
+              {libraries.filter(isSynced).map(renderRow)}
             </>
           ) : (
-            libraries.map((lib) => renderRow({lib, local: true}))
+            libraries.map(renderRow)
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onSelectAfterClose={() => openForm()}
+            onSelectAfterClose={openForm}
           >
             <PlusIcon className="ml-1 mr-3 h-4 w-4" />
             {t('library.connectAction')}
