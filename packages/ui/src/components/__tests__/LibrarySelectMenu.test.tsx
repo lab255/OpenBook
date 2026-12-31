@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
-import {REMOVE_ON_TOUCH} from '@/components/ui/menu-app-classes';
+import {ROW_BUTTON_ON_TOUCH} from '@/components/ui/menu-app-classes';
 import LibrarySelectMenu from '../LibrarySelectMenu';
 
 const library = {id: 'local', name: 'My Library', serverUrl: null, icon: '📚'};
@@ -170,7 +170,7 @@ describe('the button that removes a library', () => {
   });
 
   it('can be pressed where nothing hovers', () => {
-    expect(removeButton().classList.contains(REMOVE_ON_TOUCH)).toBe(true);
+    expect(removeButton().className).toContain(ROW_BUTTON_ON_TOUCH);
   });
 
   it('leaves the rest of the row to open it', () => {

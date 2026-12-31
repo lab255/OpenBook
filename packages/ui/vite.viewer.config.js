@@ -70,6 +70,7 @@ const APP_ONLY_CLASSES = [
   "components/ui/dialog-app-classes.ts",
   "components/share",
   "components/ui/menu-app-classes.ts",
+  "components/ui/menu-row-button.tsx",
   "components/ui/toast-app-classes.ts",
   "components/account",
   "components/ui/key-cap.tsx",
@@ -90,7 +91,7 @@ const PINNED_CLASSES = [
   "left-3", "mt-auto", "pl-7", "pt-8", "pr-16", "pb-4", "rounded-t-lg", "hover:bg-secondary", "hover:bg-transparent",
   "sm:max-h-none", "sm:w-[210px]", "sm:rounded-l-lg", "sm:rounded-tr-none", "sm:pr-3", "grid-cols-[repeat(auto-fit,minmax(0,1fr))]",
   // Databases
-  "min-h-[52px]", "pt-5",
+  "min-h-[52px]", "pt-5", "group-hover/tmpl:opacity-100",
   // Navigation arrow
   "rounded-tl-sm",
   // Dialogs

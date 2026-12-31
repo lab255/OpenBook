@@ -19,8 +19,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {MenuRowButton} from '@/components/ui/menu-row-button';
-import {REMOVE_ON_TOUCH} from '@/components/ui/menu-app-classes';
-import {cn} from '@/lib/utils';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
@@ -249,7 +247,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
             <MenuRowButton
               aria-label={t('library.removeLibrary', {name: ws.name})}
               title={t('common.remove')}
-              className={cn('pointer-events-none absolute inset-0 flex items-center justify-center rounded-md border border-transparent text-muted-foreground opacity-0 transition-[color,background-color,border-color,opacity] hover:bg-hover hover:text-destructive focus-visible:border-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100', REMOVE_ON_TOUCH)}
+              className="absolute inset-0"
               onClick={() => removeLibrary(ws.id)}
             >
               <Trash2 className="h-3.5 w-3.5" />
