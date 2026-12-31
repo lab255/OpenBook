@@ -24,10 +24,12 @@ export function onServerOverrideChange(listener: ConnectionChangeListener): () =
   return () => void connectionListeners.delete(listener);
 }
 
-function notifyConnectionChange(): void {
+const notifyConnectionChange = (): void => notify(connectionListeners);
+
+function notify(listeners: Set<() => void>): void {
   // Copy first: a listener that (un)subscribes in its own handler must not
   // perturb the fan-out, and one throwing must not starve the others.
-  for (const listener of [...connectionListeners]) {
+  for (const listener of [...listeners]) {
     try {
       listener();
     } catch {
@@ -200,12 +202,24 @@ export const isChosenServer = (): boolean => getIdentityServer() !== null && ope
  * What a client of `server` presents. Each library gets its own identity: a client never
  * presents the one made for another server, also not while the window goes from one
  * library to the next. Call this when building the client of the library that opens.
- * `chosen` is false for a server that whoever built the app has set.
+ * `chosen` is false for a server that whoever built the app has set. If that is another
+ * library than before, {@link onLibraryOpen} subscribers hear of it.
  */
 export function identityFor(server: string | null, chosen = true): {getIdentity: () => IdentityCredential; subscribeIdentity: typeof onIdentityChange} {
+  const another = server !== getIdentityServer() || chosen !== openChosen;
   openServer = server;
   openChosen = chosen;
+  if (another) notify(libraryListeners);
   return {getIdentity: () => credentialFor(server), subscribeIdentity: onIdentityChange};
+}
+
+const libraryListeners = new Set<() => void>();
+
+/** Hears when this window goes on to another library, once that one is the one identities are
+ *  for. The address it is chosen by ({@link onServerOverrideChange}) changes before that. */
+export function onLibraryOpen(listener: () => void): () => void {
+  libraryListeners.add(listener);
+  return () => void libraryListeners.delete(listener);
 }
 
 /** The identity for the library this window has open (verified JWS + guest label). */
@@ -247,17 +261,7 @@ export function onIdentityChange(listener: IdentityChangeListener): () => void {
   return () => void identityListeners.delete(listener);
 }
 
-function notifyIdentityChange(): void {
-  // Copy first: a listener that (un)subscribes during its own handler must not
-  // perturb the fan-out, and one throwing must not starve the others.
-  for (const listener of [...identityListeners]) {
-    try {
-      listener();
-    } catch {
-      /* a listener's own failure is its own problem */
-    }
-  }
-}
+const notifyIdentityChange = (): void => notify(identityListeners);
 
 /** Set the verified identity assertion (JWS) for the library this window has open, or
  *  `null` to act as a guest, whichever one it is. */

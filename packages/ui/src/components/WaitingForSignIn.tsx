@@ -1,6 +1,7 @@
 import {UserRound} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import CentredNotice from '@/components/CentredNotice';
+import {useVisitHere} from '@/components/account/visits';
 import {useOptionalAccount, useTranslation} from '@/providers';
 import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
 
@@ -12,9 +13,10 @@ export default function WaitingForSignIn() {
   const {t} = useTranslation();
   const {library} = useLibrary();
   const account = useOptionalAccount();
-  if (account?.visit) {
+  const visit = useVisitHere();
+  if (account && visit) {
     return (
-      <CentredNotice icon={<UserRound className="h-6 w-6" aria-hidden />} title={t('signInHere.title')} text={t('signInHere.text')} detail={libraryHostLabel(account.visit.server)}>
+      <CentredNotice icon={<UserRound className="h-6 w-6" aria-hidden />} title={t('signInHere.title')} text={t('signInHere.text')} detail={libraryHostLabel(visit.server)}>
         <Button variant="outline" onClick={account.askVisit}>{t('signInHere.signIn')}</Button>
       </CentredNotice>
     );

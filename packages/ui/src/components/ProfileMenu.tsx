@@ -17,7 +17,7 @@ import {
 import {Button} from '@/components/ui/button';
 import AboutDialog from '@/components/AboutDialog';
 import SelfLine from '@/components/account/SelfLine';
-import {useVisits} from '@/components/account/SignInHere';
+import {useVisits} from '@/components/account/visits';
 import {accountPerson, personLine, useSignOut} from '@/components/account/accountPerson';
 import {Monogram, ProfileAvatar} from '@/components/ProfileAvatar';
 import {MENU_WIDTH_SM} from '@/components/ui/menu-components';

@@ -8,7 +8,7 @@
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
-  getForwardingAudience, getIdentityCredential, getIdentityServer, getServerToken, identityFor, isSameServer, onIdentityChange, onServerOverrideChange,
+  getForwardingAudience, getIdentityCredential, getIdentityServer, getServerToken, identityFor, isSameServer, onIdentityChange, onLibraryOpen, onServerOverrideChange,
   getServerTokenOverride, setForwardingAudience, setIdentityToken, setServerToken, setServerTokenOverride, setServerUrlOverride,
 } from './connection';
 
@@ -101,6 +101,21 @@ describe('each library gets its own identity', () => {
     expect(getIdentityServer()).toBe('https://one.example');
     setIdentityToken('for one');
     expect(jws(one)).toBe('for one');
+  });
+
+  it('and the app hears when another one is open, once identities are for that one', () => {
+    identityFor('https://one.example');
+    const heard: Array<string | null> = [];
+    const stop = onLibraryOpen(() => heard.push(getIdentityServer()));
+    identityFor('https://one.example'); // the same again, for a new key say
+    setServerUrlOverride('https://two.example'); // chosen, but not open yet
+    expect(heard).toEqual([]);
+    identityFor('https://two.example');
+    identityFor(null);
+    expect(heard).toEqual(['https://two.example', null]);
+    stop();
+    identityFor('https://one.example');
+    expect(heard).toHaveLength(2);
   });
 });
 

@@ -9,6 +9,7 @@ vi.mock('@/providers', () => ({
   useOptionalAccount: () => account.current,
   useTranslation: () => ({t: (key: string) => key}),
 }));
+vi.mock('@/data/DataProvider', () => ({useOptionalData: () => ({connectionBaseUrl: 'https://books.example/'})}));
 vi.mock('@/providers/LibraryProvider', () => ({
   useLibrary: () => ({library: {name: 'Books', serverUrl: 'https://books.example'}}),
   libraryHostLabel: (url: string) => new URL(url).host,
@@ -47,6 +48,13 @@ it('says that they aren’t signed in here, and asks again, while they are a vis
   expect(screen.getByRole('status').textContent).toContain('signInHere.titlesignInHere.textbooks.example');
   fireEvent.click(screen.getByRole('button', {name: 'signInHere.signIn'}));
   expect(askVisit).toHaveBeenCalledOnce();
+});
+
+it('but not while they are one in another library', () => {
+  using({visit: {server: 'https://other.example', who: 'a', declined: true}});
+  render(<DocumentArea />);
+  expect(screen.getByRole('status').textContent).toContain('signInWait.title');
+  expect(screen.getByRole('status').textContent).not.toContain('other.example');
 });
 
 it('leaves every other page alone, and the start page once nobody is waited for', () => {

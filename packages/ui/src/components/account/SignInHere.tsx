@@ -1,24 +1,16 @@
 import {useEffect, useState} from 'react';
 import type {DataClient} from '@book.dev/sdk';
 import {accountPerson} from './accountPerson';
+import {useVisitHere, useVisits} from './visits';
 import {isSignedOut} from '@/components/settings/adminGate';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {useData} from '@/data';
 import {useLibraryClosed} from '@/lib/libraryClosed';
-import {useNetworkViewOnly} from '@/lib/networkView';
 import {isReadableOnTheWay} from '@/lib/signInServers';
 import {useAccount, useHud, useNavigation, useTranslation} from '@/providers';
 import type {Visit} from '@/providers/AccountProvider';
 import {libraryHostLabel} from '@/providers/LibraryProvider';
-
-/** Whether the person is only a visitor here and can change that. False where the library
- *  takes no sign-in at all. */
-export function useVisits(): boolean {
-  const {visit} = useAccount();
-  const viewOnly = useNetworkViewOnly();
-  return visit !== null && !viewOnly;
-}
 
 /** What the library said when it was asked without a sign-in: that somebody can sign in, that
  *  it wants an access token first, or neither. */
@@ -39,13 +31,14 @@ export default function SignInHere() {
   const client = useData();
   const {setHud} = useHud();
   const {loading, error, retryInitialLoad} = useNavigation();
-  const {visit, answerVisit, accounts, activeAccountId} = useAccount();
+  const {answerVisit, accounts, activeAccountId} = useAccount();
+  const visit = useVisitHere();
   const visits = useVisits();
   const {refusal} = useLibraryClosed();
   const [said, setSaid] = useState<{client: DataClient; wants: Wants} | null>(null);
   const [leftAt, setLeftAt] = useState<Visit | null>(null);
   // A server that can't be reached, or is no library, needs nobody's sign-in. It is asked
-  // again when the library loads again, and each time the person asks: `visit` is new then.
+  // again when the library loads again, and each time the person asks: only then `visit` is new.
   useEffect(() => {
     if (!visit || visit.declined || loading) return;
     let over = false;

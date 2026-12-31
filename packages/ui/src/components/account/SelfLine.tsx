@@ -1,4 +1,5 @@
 import {accountPerson, personLine, useHere} from './accountPerson';
+import {useVisits} from './visits';
 import {ProfileAvatar} from '@/components/ProfileAvatar';
 import {PERSON_TEXT, PERSON_NAME, PERSON_DETAIL} from '@/components/ui/menu-app-classes';
 import {useOptionalAccount, useSelfIdentity, useTranslation} from '@/providers';
@@ -15,7 +16,7 @@ export default function SelfLine({avatar}: {avatar: string}) {
   const active = account?.accounts.find((candidate) => candidate.id === account.activeAccountId);
   const person = active && accountPerson(active, t);
   const title = source ? name : here;
-  const visits = !!account?.visit;
+  const visits = useVisits();
   const detail = person
     ? personLine(active, person.label === title ? person.detail : person.label, t)
     : source === 'profile' ? here : null;

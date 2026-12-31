@@ -7,7 +7,7 @@ import SignInHere from '../SignInHere';
 
 const h = vi.hoisted(() => ({account: {} as Record<string, unknown>, refusal: null as string | null, nav: {} as Record<string, unknown>, hud: {settings: {open: false, tab: ''}}}));
 vi.mock('@/providers', async (original) => ({
-  ...await original<object>(), useAccount: () => h.account, useNavigation: () => h.nav,
+  ...await original<object>(), useAccount: () => h.account, useOptionalAccount: () => h.account, useNavigation: () => h.nav,
   useHud: () => ({setHud: (change: (draft: typeof h.hud) => unknown) => change(h.hud)}),
 }));
 vi.mock('@/lib/libraryClosed', () => ({useLibraryClosed: () => ({refusal: h.refusal})}));
@@ -21,8 +21,8 @@ const visits = (server: string, declined = false) => {
   };
   return visit;
 };
-const show = async (info: () => Promise<unknown> = async () => ({you: {}})) => {
-  const client = {connectionBaseUrl: 'https://books.example', getInstanceInfo: info} as unknown as DataClient;
+const show = async (info: () => Promise<unknown> = async () => ({you: {}}), server = (h.account.visit as {server: string} | null)?.server) => {
+  const client = {connectionBaseUrl: server, getInstanceInfo: info} as unknown as DataClient;
   const view = () => <I18nProvider><DataProvider client={client}><SignInHere /></DataProvider></I18nProvider>;
   const {rerender} = render(view());
   await act(async () => undefined);
@@ -135,6 +135,12 @@ it.each<[string, () => unknown, (() => Promise<unknown>)?]>([
 ])('doesn’t ask %s', async (_when, given, info) => {
   given();
   await show(info);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('doesn’t ask about another library than the one on screen', async () => {
+  visits('https://books.example');
+  await show(undefined, 'https://other.example');
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 

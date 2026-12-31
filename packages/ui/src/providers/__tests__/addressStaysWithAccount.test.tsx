@@ -25,8 +25,10 @@ const h = vi.hoisted(() => ({
   data: {getInstanceInfo: vi.fn(), setInstancePolicy: vi.fn()} as {getInstanceInfo: Mock; setInstancePolicy: Mock; connectionBaseUrl?: string},
   /** A real client in its place. */
   client: null as object | null,
+  /** As in the web app: the accounts stay while the library changes. Else they start anew. */
+  accountsStay: false,
 }));
-vi.mock('@/data/DataProvider', () => ({useData: () => h.client ?? h.data}));
+vi.mock('@/data/DataProvider', () => ({useData: () => h.client ?? h.data, useOptionalData: () => (h.accountsStay ? null : h.client ?? h.data)}));
 vi.mock('@/components/ui/toast', () => ({showToast: vi.fn()}));
 vi.mock('../HudProvider', () => ({useHud: () => ({setHud: vi.fn()})}));
 
@@ -202,7 +204,9 @@ function openApp(more: PlatformCapabilities = {}) {
       <PreferencesProvider>
         <PlatformCapabilitiesProvider value={platform}>
           <LibraryProvider>
-            <Shell><AccountProvider><ForwardingProvider>{children}</ForwardingProvider></AccountProvider></Shell>
+            {h.accountsStay
+              ? <AccountProvider><Shell><ForwardingProvider>{children}</ForwardingProvider></Shell></AccountProvider>
+              : <Shell><AccountProvider><ForwardingProvider>{children}</ForwardingProvider></AccountProvider></Shell>}
           </LibraryProvider>
         </PlatformCapabilitiesProvider>
       </PreferencesProvider>
@@ -1299,7 +1303,7 @@ describe('each library gets its own identity', () => {
   });
 });
 
-describe('a sign-in without a name is only for servers that the person trusts', () => {
+describe.each([['anew', false], ['on', true]])('a sign-in without a name is only for servers that the person trusts (accounts go %s with another library)', (_how, stay) => {
   const [ONE, TWO] = ['https://one.example', 'https://two.example'];
   const who = (sub: string) => `${ISSUER}#${sub}`;
   let client: HttpDataClient;
@@ -1337,8 +1341,12 @@ describe('a sign-in without a name is only for servers that the person trusts', 
   };
   const answerIt = (yes: boolean) => act(async () => account().answerVisit(account().visit!, yes));
 
-  beforeEach(() => { open(ONE); });
+  beforeEach(() => {
+    h.accountsStay = stay;
+    open(ONE);
+  });
   afterEach(() => {
+    h.accountsStay = false;
     closeLive();
     closeLive = () => undefined;
     client.dispose();

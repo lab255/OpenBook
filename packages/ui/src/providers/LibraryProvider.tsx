@@ -7,7 +7,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
+import {getServerUrlOverride, onServerOverrideChange, setServerUrlOverride} from '@book.dev/sdk';
 import {forgetServer} from '@/lib/forgetServer';
 
 /**
@@ -173,6 +173,21 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setCurrentId(currentIdFor(list));
     writeLibraries(list);
   }, []);
+
+  // In the web app this provider stays while another library opens, also one that nobody
+  // selected here: go along with it.
+  const [opened, setOpened] = useState(0);
+  useEffect(() => onServerOverrideChange(() => setOpened((count) => count + 1)), []);
+  useEffect(() => {
+    if (opened === 0) return;
+    const isOpen = (l: Library) => sameTarget(l.serverUrl, getServerUrlOverride());
+    const list = libraries.some(isOpen) ? libraries : readLibraries();
+    if (list !== libraries) {
+      setLibraries(list);
+      writeLibraries(list);
+    }
+    setCurrentId((id) => (list.some((l) => l.id === id && isOpen(l)) ? id : currentIdFor(list)));
+  }, [opened]);
 
   const library = useMemo(
     () => libraries.find((l) => l.id === currentId) ?? libraries[0] ?? LOCAL_LIBRARY,

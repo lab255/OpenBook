@@ -9,6 +9,8 @@ import {
   getIdentityServer,
   getServerUrlOverride,
   isChosenServer,
+  isSameServer,
+  onLibraryOpen,
   resolveAccountUrl,
   setIdentityToken,
 } from '@book.dev/sdk';
@@ -16,6 +18,7 @@ import {audienceOf, keepsThisLibrary, servesThisPage, takesIdentity} from './ide
 import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabilitiesProvider';
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
 import {storedAddresses, useLibrary, type Library} from './LibraryProvider';
+import {useOptionalData} from '@/data/DataProvider';
 import {t} from '@/i18n';
 import {answerWithin} from '@/lib/answerWithin';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
@@ -754,7 +757,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const ableProbeRef = useRef<Promise<boolean> | null>(null);
   const probeAbleMode = useCallback((): Promise<boolean> => {
     if (ableProbeRef.current) return ableProbeRef.current;
-    ableProbeRef.current = (async () => {
+    const probing = (async () => {
       if (platform?.redirectUri || typeof window === 'undefined') return false;
       try {
         const serverOverride = getServerUrlOverride();
@@ -768,10 +771,11 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return false;
       }
     })().then((delegated) => {
-      setAbleMode(delegated);
+      if (ableProbeRef.current === probing) setAbleMode(delegated); // else another library is open
       return delegated;
     });
-    return ableProbeRef.current;
+    ableProbeRef.current = probing;
+    return probing;
   }, [platform]);
 
   useEffect(() => {
@@ -979,15 +983,16 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     identityExpiryRef.current = null;
     setIdentityIssuance('ok');
     setIdentityExpired(false);
-    setVisit({server, who, declined: signInAnswer(who, server) === false});
+    // Learned again at every renewal: only the person's own wish makes it a new one.
+    setVisit((now) => now?.server === server && now.who === who ? now : {server, who, declined: signInAnswer(who, server) === false});
   }, []);
   const refreshIdentity = useCallback(
     async (tok: string): Promise<Persona | null> => {
+      // Made out to the server of the open library, so that no other one takes it
+      // (OB-177). For this device's library that is its web address, if it has one
+      // (OB-202).
+      const server = getIdentityServer();
       try {
-        // Made out to the server of the open library, so that no other one takes it
-        // (OB-177). For this device's library that is its web address, if it has one
-        // (OB-202).
-        const server = getIdentityServer();
         // A page that came from a web address is at that address without choosing a server.
         const given = takesIdentity(server) && !(forwardedHost && !server);
         const name = given ? audienceOf(server) : undefined;
@@ -1062,7 +1067,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // content fetch 401s — while the already-open `/api/live` SSE (its identity
         // baked into the URL at open) keeps streaming the stale nav list. That is
         // the cross-server "titles show, content blank" divergence.
-        if (!running.current || !inUse(tok)) return null; // another account's loop runs now
+        // Another account's loop runs now, or that of another library.
+        if (!running.current || !inUse(tok) || getIdentityServer() !== server) return null;
         if (identityTimer.current) clearTimeout(identityTimer.current);
         const revoked = err instanceof AccountError && (err.status === 401 || err.status === 403);
         const expiry = identityExpiryRef.current;
@@ -1105,7 +1111,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     void refreshRef.current(key).finally(ready);
   }, []);
   const answerVisit = useCallback((asked: Visit, yes: boolean): void => {
-    if (visitRef.current?.who !== asked.who || visitRef.current.server !== asked.server) return;
+    if (visitRef.current?.who !== asked.who || visitRef.current.server !== asked.server || !isSameServer(asked.server, getIdentityServer())) return;
     answerSignIn(asked.who, asked.server, yes);
     if (yes) endVisit();
     else setVisit({...asked, declined: true});
@@ -1289,6 +1295,33 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     [patchRow, presentBridgedIdentity, inUse, t],
   );
   ableRefreshRef.current = refreshAbleIdentity;
+
+  // In the web app this provider stays while the library changes; elsewhere it is rebuilt with
+  // it. So there nothing learned at the last library may stay, and the new one gets its own.
+  const staysOpen = useOptionalData() === null;
+  useEffect(() => {
+    if (__OB_SAFE_EXPORT_VIEWER__ || !staysOpen) return;
+    return onLibraryOpen(() => {
+      setVisit(null);
+      ableProbeRef.current = null;
+      void probeAbleMode();
+      const row = indexRef.current.find((candidate) => candidate.id === activeIdRef.current);
+      const key = arriving.current ?? (row && !row.needsSignIn && tokensRef.current.get(row.id));
+      if (!key) return;
+      if (identityTimer.current) clearTimeout(identityTimer.current);
+      identityTimer.current = null;
+      identityExpiryRef.current = null;
+      setIdentityExpired(false);
+      setIdentityIssuance('unknown');
+      const askAgain = async (): Promise<void> => {
+        if (!row?.identityOnly || arriving.current) return void await refreshRef.current(key);
+        const bridged = bridgedIdentity(key);
+        if (bridged) presentBridgedIdentity(row.id, key, bridged.expiresAt);
+        else await ableRefreshRef.current(row.id, key);
+      };
+      void askAgain().finally(signInStarts());
+    });
+  }, [staysOpen, probeAbleMode, presentBridgedIdentity]);
 
   // Never leak the identity-refresh timer past unmount: a queued retry that fired
   // after teardown would call a stale refresh (and, in tests, a torn-down fetch).
