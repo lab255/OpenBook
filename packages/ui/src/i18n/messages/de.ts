@@ -1116,6 +1116,7 @@ export const de: PartialMessages = {
       nameOptional: 'Name (optional)',
       noAnswer: 'Unter dieser Adresse antwortet keine Bibliothek. Prüfe die Adresse und ob OpenBook auf dem anderen Computer geöffnet ist.',
       cantTell: 'OpenBook kann nicht feststellen, ob unter dieser Adresse eine Bibliothek antwortet. Du kannst sie stattdessen im Browser öffnen.',
+      notStored: 'Deine Bibliotheksliste konnte nicht gespeichert werden: Dieser Browser oder dieses Gerät hat keinen Platz mehr. Es wurde nichts geändert.',
       opensInBrowser: 'Wird im Browser geöffnet',
       openInBrowser: 'Im Browser öffnen',
       webAddress: 'Bei dieser Bibliothek meldest du dich im Browser an. Sie wird deshalb dort geöffnet.',

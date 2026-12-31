@@ -16,10 +16,30 @@ export interface LibraryRecord {
   heardAt?: string | null;
   /** What was sent, until the answer is here. */
   sendingLibraries?: SentList[];
+  /** Which ones came on the server's list a short while ago, by id, and when. */
+  newLibraries?: Record<string, number>;
 }
 
 /** Only the record of `from`, whatever else that holds. */
-export const recordIn = ({libraries, heardLibraries, heardAt, sendingLibraries}: LibraryRecord): LibraryRecord => ({libraries, heardLibraries, heardAt, sendingLibraries});
+export const recordIn = ({libraries, heardLibraries, heardAt, sendingLibraries, newLibraries}: LibraryRecord): LibraryRecord =>
+  ({libraries, heardLibraries, heardAt, sendingLibraries, newLibraries});
+
+const isObject = (found: unknown): found is Record<string, unknown> => !!found && typeof found === 'object';
+/** The libraries in `found`, if it is a list. Whatever else was stored there is left out. */
+export const librariesIn = (found: unknown): Library[] | undefined => (Array.isArray(found) ? found.filter(isLibrary) : undefined);
+/** The record in something that was stored, whatever shape that has. */
+export function storedRecord(found: unknown): LibraryRecord {
+  const {libraries, heardLibraries, heardAt, sendingLibraries, newLibraries} = isObject(found) ? found : {};
+  return {
+    libraries: librariesIn(libraries),
+    heardLibraries: Array.isArray(heardLibraries) ? heardLibraries.filter((lib) => isObject(lib) && typeof lib.id === 'string') : undefined,
+    heardAt: typeof heardAt === 'string' || heardAt === null ? heardAt : undefined,
+    sendingLibraries: Array.isArray(sendingLibraries)
+      ? sendingLibraries.filter((sent) => isObject(sent) && typeof sent.at === 'number').map((sent) => ({...sent, libraries: librariesIn(sent.libraries) ?? []}))
+      : undefined,
+    newLibraries: isObject(newLibraries) ? Object.fromEntries(Object.entries(newLibraries).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : undefined,
+  };
+}
 
 export interface SentList {
   key: string;
@@ -29,6 +49,9 @@ export interface SentList {
 
 /** For this long a list on the server that is exactly one sent from here is taken for that one. */
 const ANSWER_EXPECTED_MS = 60_000;
+/** For this long a library is new to the account: an earlier version that was open all the
+ *  while may not know it yet. */
+const NEW_FOR_MS = 7 * 24 * 60 * 60_000;
 
 const isLocal = (lib: Partial<Library>): boolean => lib.serverUrl === null;
 const facts = (lib: Partial<Library>): string => JSON.stringify([lib.id, lib.name, lib.icon, lib.serverUrl]);
@@ -64,12 +87,24 @@ export function hasUnsent(record: LibraryRecord): boolean {
 /** Whether the server has to be asked: it may also have one that was sent and then removed here. */
 export const mayDiffer = (record: LibraryRecord): boolean => hasUnsent(record) || unsentIn(record).removed.length > 0;
 
+/** Which libraries are new, now that the server has `listed`. On a first list, none is. */
+function newOnes({heardLibraries, newLibraries = {}}: LibraryRecord, listed: Library[], now: number): Record<string, number> | undefined {
+  if (!heardLibraries) return undefined;
+  const still = Object.entries(newLibraries).filter(([, since]) => now - since < NEW_FOR_MS);
+  const added = listed.filter((lib) => !isLocal(lib) && newLibraries[lib.id] === undefined && !heardLibraries.some((other) => other.id === lib.id));
+  const all = [...still, ...added.map((lib): [string, number] => [lib.id, now])];
+  return all.length > 0 ? Object.fromEntries(all) : undefined;
+}
+
 /** The record once the server's list is heard: that list, with what was done here on top.
- *  `incoming` is null when the server has no list at all, which removes nothing here. */
-export function hear(record: LibraryRecord, incoming: Library[] | null, at: string | null, now = Date.now()): LibraryRecord {
+ *  `incoming` is null when the server has no list at all, which removes nothing here. An
+ *  earlier version sends its list as it last saw it: if it saved this one (`byEarlier`), a
+ *  new library that is missing wasn't removed, and is sent again. */
+export function hear(record: LibraryRecord, incoming: Library[] | null, at: string | null, now = Date.now(), byEarlier = false): LibraryRecord {
   const {libraries, heardLibraries = [], sendingLibraries = []} = record;
   const waiting = sendingLibraries.filter((sent) => now - sent.at < ANSWER_EXPECTED_MS);
-  const heard = {heardLibraries: incoming ?? [], heardAt: at, sendingLibraries: waiting.length > 0 ? waiting : undefined};
+  const newLibraries = newOnes(record, incoming ?? [], now);
+  const heard = {heardLibraries: incoming ?? [], heardAt: at, sendingLibraries: waiting.length > 0 ? waiting : undefined, newLibraries};
   if (!incoming) return {...heard, libraries};
   if (!libraries) return {...heard, libraries: incoming};
   // Two saves crossed, and the older one came last. What it lacks nobody removed.
@@ -78,7 +113,8 @@ export function hear(record: LibraryRecord, incoming: Library[] | null, at: stri
   const listed = incoming.filter((lib) => !removed.includes(lib.id)).map((lib) => [...edited, ...added].find((mine) => mine.id === lib.id) ?? lib);
   const isOn = (list: Library[], lib: Library): boolean => list.some((other) => other.id === lib.id || other.serverUrl === lib.serverUrl);
   const next = [...listed];
-  for (const lib of [...added, ...libraries.filter((mine) => mine.onlyHere)]) if (!isOn(next, lib)) next.push(lib);
+  const missing = byEarlier ? libraries.filter((lib) => newLibraries?.[lib.id] !== undefined) : [];
+  for (const lib of [...added, ...missing, ...libraries.filter((mine) => mine.onlyHere)]) if (!isOn(next, lib)) next.push(lib);
   if (!next.some(isLocal)) next.unshift(...libraries.filter(isLocal).slice(0, 1));
   return {...heard, libraries: next};
 }
@@ -88,10 +124,10 @@ export const isOlder = (at: string | null, record: LibraryRecord): boolean =>
   !!record.heardAt && (at === null || Date.parse(at) < Date.parse(record.heardAt));
 
 /** The record once the server has answered that it has `sent`. */
-export function answered(record: LibraryRecord, sent: SentList, at: string): LibraryRecord {
+export function answered(record: LibraryRecord, sent: SentList, at: string, now = Date.now()): LibraryRecord {
   const waiting = (record.sendingLibraries ?? []).filter((other) => other.key !== sent.key);
   const sendingLibraries = waiting.length > 0 ? waiting : undefined;
-  return isOlder(at, record) ? {...record, sendingLibraries} : {...record, sendingLibraries, heardLibraries: sent.libraries, heardAt: at};
+  return isOlder(at, record) ? {...record, sendingLibraries} : {...record, sendingLibraries, heardLibraries: sent.libraries, heardAt: at, newLibraries: newOnes(record, sent.libraries, now)};
 }
 
 /** Two records that turn out to be one person's: `record` with what `other` hasn't sent yet. */
@@ -138,20 +174,25 @@ let unstored: DeviceLibraries | null = null; // what couldn't be stored (private
 export function readDevice(): DeviceLibraries | null {
   if (unstored) return unstored;
   try {
-    const found = JSON.parse(localStorage.getItem(DEVICE_LIBRARIES_KEY) ?? 'null') as Partial<DeviceLibraries> | null;
-    return found && typeof found === 'object' ? {own: Array.isArray(found.own) ? found.own.filter(isLibrary) : [], former: found.former ?? {}} : null;
+    const found = JSON.parse(localStorage.getItem(DEVICE_LIBRARIES_KEY) ?? 'null') as unknown;
+    if (!isObject(found)) return null;
+    const former = Object.entries(isObject(found.former) ? found.former : {}).map(([who, list]): [string, FormerList] =>
+      [who, {...storedRecord(list), shown: librariesIn(isObject(list) ? list.shown : null) ?? []}]);
+    return {own: librariesIn(found.own) ?? [], former: Object.fromEntries(former)};
   } catch {
     return null;
   }
 }
 
-export function writeDevice(device: DeviceLibraries): void {
+/** Stores them, and says whether that worked. */
+export function writeDevice(device: DeviceLibraries): boolean {
   try {
     localStorage.setItem(DEVICE_LIBRARIES_KEY, JSON.stringify(device));
     unstored = null;
   } catch {
     unstored = device;
   }
+  return unstored === null;
 }
 
 /** What people see while nobody is signed in: each address once. */

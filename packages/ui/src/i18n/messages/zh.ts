@@ -1115,6 +1115,7 @@ export const zh: PartialMessages = {
       nameOptional: '名称（可选）',
       noAnswer: '此地址没有资料库响应。请检查地址，并确认那台电脑上已打开 OpenBook。',
       cantTell: 'OpenBook 无法确定此地址是否有资料库响应。你可以改为在浏览器中打开。',
+      notStored: '无法保存资料库列表：此浏览器或设备已没有可用空间。未做任何更改。',
       opensInBrowser: '在浏览器中打开',
       openInBrowser: '在浏览器中打开',
       webAddress: '你需要在浏览器中登录此资料库，因此会在浏览器中打开。',

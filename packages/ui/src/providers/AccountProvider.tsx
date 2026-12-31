@@ -21,7 +21,8 @@ import {usePreferences, mergePreferences, type Preferences, type DeepPartial} fr
 import {isLibrary, readList, storedAddresses, useLibrary, writeLibraries, type Library} from './LibraryProvider';
 import {
   NOTHING_HERE, answered, editOnDevice, forServer, fromEarlier, hasUnsent, hear, isOlder, mayDiffer, onDevice, oneAtATime, readDevice,
-  foundIn, inRow, joined, ofUnknown, recordIn, sinceEarlier, startAccount, unsentIn, writeDevice, type EarlierNotes, type LibraryRecord, type SentList,
+  foundIn, inRow, joined, librariesIn, ofUnknown, recordIn, sinceEarlier, startAccount, storedRecord, unsentIn, writeDevice,
+  type EarlierNotes, type LibraryRecord, type SentList,
 } from './accountLibraries';
 import {useOptionalData} from '@/data/DataProvider';
 import {t} from '@/i18n';
@@ -483,7 +484,12 @@ function readStoredIndex(): StoredIndexRow[] | null {
   try {
     const v = JSON.parse(localStorage.getItem(INDEX_KEY) ?? '[]') as unknown;
     if (!Array.isArray(v)) return null;
-    return v.filter((r): r is StoredIndexRow => !!r && typeof (r as StoredIndexRow).id === 'string');
+    return v.filter((r): r is StoredIndexRow => !!r && typeof (r as StoredIndexRow).id === 'string').map((r) => ({
+      ...r,
+      ...storedRecord(r),
+      unsentLibraries: librariesIn(r.unsentLibraries),
+      sentLibraryIds: Array.isArray(r.sentLibraryIds) ? r.sentLibraryIds : undefined,
+    }));
   } catch {
     return null;
   }
@@ -647,6 +653,9 @@ interface SyncBlob {
    * `workspaces`-only. Use {@link SyncBlob.libraries}.
    */
   workspaces: Library[];
+  /** Says that a version saved this which hears the server's list before it sends its own.
+   *  Earlier ones leave it out, and may have sent a list from long before. */
+  librariesHeard: true;
 }
 
 /** The library list carried by an incoming (possibly old- or new-keyed) blob:
@@ -671,7 +680,12 @@ function readIncomingLibraries(settings: Record<string, unknown>): Library[] | n
 }
 
 /** The library list under both wire keys (dual-write, LIB-6). */
-const libraryKeys = (libraries: Library[]): Pick<SyncBlob, 'libraries' | 'workspaces'> => ({libraries, workspaces: libraries});
+const libraryKeys = (libraries: Library[]): Omit<SyncBlob, 'preferences'> => ({libraries, workspaces: libraries, librariesHeard: true});
+
+/** After a save that failed, the next one that nobody asked for waits this long, and twice as
+ *  long after each further one. Whatever sets it off, a failing service gets few. */
+const SAVE_PAUSE_MS = 5_000;
+const LONGEST_SAVE_PAUSE_MS = 5 * 60_000;
 
 /** Whom a list on this device belongs to, also after that account was signed out. Two windows
  *  can each have signed the same person in, which makes two rows with one list. An account
@@ -681,6 +695,15 @@ const personOf = (row: StoredIndexRow): string => `${row.identityOnly ? 'here:' 
 /** Whether this window's account is the one in use on this device. Another window can have
  *  gone on to another one, or signed out. */
 const isInUseHere = (id: string | null): boolean => readActiveId() === id;
+
+/** The copy of the list in use that earlier versions read. This one works without it. */
+function copyForEarlier(list: Library[]): void {
+  try {
+    writeLibraries(list);
+  } catch {
+    /* ignore */
+  }
+}
 
 /** Before anything reads a list: earlier versions stored one for the whole device. It goes to
  *  the account in use. If nobody can tell whose it is, it stays with nobody's. */
@@ -755,6 +778,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // made here is sent. And the account they are of: until that one's are here, none are sent.
   const syncedPreferences = useRef<string | null>(null);
   const preferencesOf = useRef<string | null | undefined>(undefined);
+  /** The accounts whose last save failed: how many in a row, and how long to pause. */
+  const failedSaves = useRef(new Map<string, {times: number; until: number}>());
   // In-memory token cache for this session, so switching accounts is instant and
   // the sync effect can read the active token without an async round-trip.
   const tokensRef = useRef<Map<string, string>>(new Map());
@@ -762,11 +787,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    *  any more, and signing in to one of them again waits, so that the new key stays. */
   const leavingRef = useRef(new Map<string, Promise<void>>());
   // >0 while an account is being activated (settings reconcile + identity mint in
-  // flight). During that window `token` has already flipped to the new account but
-  // the live blob may still be the previous account's, so the debounced push must
-  // hold off — else it uploads A's blob under B's token (OB-194 switch-race). A
-  // depth counter (not a boolean) stays correct across the activate ⇄ forget
-  // recursion. A ref (not state) so toggling it triggers no extra render.
+  // flight). That syncs anyway, so the push of changes holds off meanwhile. A depth
+  // counter (not a boolean) stays correct across the activate ⇄ forget recursion. A
+  // ref (not state) so toggling it triggers no extra render.
   const activatingDepth = useRef(0);
   useState(() => { // once, before anything below asks the library what this person may do
     if (__OB_SAFE_EXPORT_VIEWER__) return;
@@ -902,6 +925,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     const mine = indexRef.current.find((row) => row.id === id);
     return storedRow(id) ?? (mine && readDevice()?.former[personOf(mine)]) ?? mine ?? {};
   }, [storedRow]);
+  /** What it leaves here when it is signed out. Nothing if another window has done that and
+   *  kept nothing: all of it had been sent, and this window can know an older list. */
+  const leftBy = useCallback((id: string): LibraryRecord => {
+    const mine = indexRef.current.find((row) => row.id === id);
+    return indexStored.current && mine && !storedRow(id) && !readDevice()?.former[personOf(mine)] ? {} : recordOf(id);
+  }, [recordOf, storedRow]);
   const putRecord = useCallback((id: string, next: LibraryRecord): void => {
     const record = recordIn(next);
     const mine = indexRef.current.find((row) => row.id === id);
@@ -917,24 +946,38 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     if (known && known !== here) writeDevice(known);
     changeIndex((rows) => rows.map((other) => (theirs(other) ? {...other, ...inRow(record)} : other)));
     const inUseHere = indexRef.current.find((other) => isInUseHere(other.id));
-    if (inUseHere && theirs(inUseHere) && record.libraries) writeLibraries(record.libraries);
+    if (inUseHere && theirs(inUseHere) && record.libraries) copyForEarlier(record.libraries);
   }, [changeIndex, storedRow]);
   /** The list this window shows: its account's, or the device's. */
   const listHere = useCallback((): Library[] | null => {
     const id = activeIdRef.current;
     return id ? recordOf(id).libraries ?? null : onDevice(readDevice() ?? NOTHING_HERE);
   }, [recordOf]);
-  const changeDevice = useCallback((device: Parameters<typeof writeDevice>[0]): void => {
-    writeDevice(device);
-    if (readActiveId() === null) writeLibraries(onDevice(device));
-  }, []);
   if (keeper) {
     keeper.current = {
       read: listHere,
       write: (list) => {
         const id = activeIdRef.current;
-        if (id) putRecord(id, {...recordOf(id), libraries: list});
-        else changeDevice(editOnDevice(readDevice() ?? NOTHING_HERE, list));
+        const cantKeep = (): never => {
+          if (!__OB_SAFE_EXPORT_VIEWER__) void import('@/components/ui/toast').then(({showToast}) => showToast({message: t('library.notStored')}));
+          throw new Error('the library list could not be stored');
+        };
+        if (!id) {
+          const before = readDevice() ?? NOTHING_HERE;
+          const device = editOnDevice(before, list);
+          if (!writeDevice(device)) {
+            writeDevice(before);
+            cantKeep();
+          }
+          if (readActiveId() === null) copyForEarlier(onDevice(device));
+          return;
+        }
+        const before = recordOf(id);
+        putRecord(id, {...before, libraries: list});
+        // What can't be stored is still sent, but this one has no list on a server.
+        if (indexStored.current || !indexRef.current.find((row) => row.id === id)?.identityOnly) return;
+        putRecord(id, before);
+        cantKeep();
       },
       addresses: () => {
         const device = readDevice();
@@ -955,7 +998,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     else setActiveAccountId(activeIdRef.current = id);
     if (id && moves) patchRow(id, {awaitsSettings: true});
     const list = listHere();
-    if (isInUseHere(id) && list) writeLibraries(list);
+    if (isInUseHere(id) && list) copyForEarlier(list);
     replaceLibraries(list ?? []);
     const heard = id ? recordOf(id).heardLibraries : undefined;
     setSyncedLibraries((heard ?? []).filter(isLibrary));
@@ -1018,7 +1061,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const changedHere = preferencesOf.current === id && syncedPreferences.current !== null && JSON.stringify(mine) !== syncedPreferences.current;
       if (theirs && !changedHere) mine = mergePreferences(mine, theirs);
       if (mounted.current && !changedHere) {
-        if (theirs) updatePreferences(theirs);
+        if (theirs && JSON.stringify(mine) !== JSON.stringify(preferencesRef.current)) updatePreferences(theirs);
         preferencesRef.current = mine; // drawn a moment later
         syncedPreferences.current = JSON.stringify(mine);
         preferencesOf.current = id;
@@ -1026,7 +1069,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // Dual-read the library list: prefer the new `libraries` key, fall back to the legacy
       // `workspaces` key (LIB-6).
       const listed = updatedAt === null ? null : readIncomingLibraries(settings)?.filter(isLibrary) ?? null;
-      const record = hear(recordOf(id), listed, updatedAt);
+      const record = hear(recordOf(id), listed, updatedAt, Date.now(), settings.librariesHeard !== true);
       const isEmpty = updatedAt === null || (!theirs && !settings.workspaces && !settings.libraries);
       const isNew = hasUnsent(record) || changedHere || (seed && isEmpty);
       const sending: SentList = {key: rand(), at: Date.now(), libraries: forServer(record)};
@@ -1045,8 +1088,11 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       try {
         answer = (await client.putSettings(tok, {...(sent ? {preferences: sent} : {}), ...libraryKeys(sending.libraries)})).updatedAt;
       } catch (failed) {
+        const times = (failedSaves.current.get(id)?.times ?? 0) + 1;
+        failedSaves.current.set(id, {times, until: Date.now() + Math.min(SAVE_PAUSE_MS * 2 ** (times - 1), LONGEST_SAVE_PAUSE_MS)});
         return current() ? {updatedAt, failed} : undefined;
       }
+      failedSaves.current.delete(id);
       putRecord(id, answered(recordOf(id), sending, answer));
       patchRow(id, {lastServerUpdatedAt: answer});
       if (changedHere && mounted.current && preferencesOf.current === id) syncedPreferences.current = JSON.stringify(mine);
@@ -1061,7 +1107,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   useEffect(() => () => {
     const id = activeIdRef.current;
     const tok = id && tokensRef.current.get(id);
-    if (!id || !tok || arriving.current || isInUseHere(id) || !mayDiffer(recordOf(id))) return;
+    // An account without a list on a server has its sign-in from another service.
+    const hasServer = !indexRef.current.find((row) => row.id === id)?.identityOnly;
+    if (!id || !tok || !hasServer || arriving.current || isInUseHere(id) || !mayDiffer(recordOf(id))) return;
     void sync(id, tok, () => true).catch(() => undefined); // it stays the difference
   }, [recordOf, sync]);
 
@@ -1545,10 +1593,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         tokensRef.current.delete(id);
         if (erased) {
           if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
-          left = recordOf(id);
+          left = leftBy(id);
           changeIndex((rows) => rows.filter((r) => r.id !== id));
         } else {
-          left = recordOf(id);
+          left = leftBy(id);
           // Another window may have signed in to it again, so it only leaves this one.
           indexRef.current = indexRef.current.filter((r) => r.id !== id);
           setAccounts(indexRef.current);
@@ -1557,7 +1605,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const back = (): boolean => indexRef.current.some((r) => r.id === id); // signed in anew
       if (back()) return;
       // What it hasn't sent yet waits for it to come back, or all if it has no list on a server.
-      if (leaver && !removed && (leaver.identityOnly || mayDiffer(left) || readDevice()?.former[personOf(leaver)])) keepFormer(leaver, left, false);
+      // Signed out twice at once, the second time finds nothing, and the first has kept it.
+      if (leaver && !removed && left.libraries && (leaver.identityOnly || mayDiffer(left) || readDevice()?.former[personOf(leaver)])) keepFormer(leaver, left, false);
       dropIdentity(); // it may have come into use, or been used, during the waits
       // It isn't the one in use, or another one is about to be: that one stays.
       const stays = (): boolean => activeIdRef.current !== id || !!arriving.current || back();
@@ -1586,7 +1635,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       goOnAs(null);
       setStatus('disconnected');
     },
-    [changeIndex, goOnAs, recordOf, clearIdentity, refuse, forwarding, whileLeaving, eraseKey],
+    [changeIndex, goOnAs, leftBy, keepFormer, clearIdentity, refuse, forwarding, whileLeaving, eraseKey],
   );
   forgetRef.current = forgetAccount;
 
@@ -1922,10 +1971,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // ── Push the ACTIVE account's local changes (debounced, skipped when unchanged).
   useEffect(() => {
     if (!token) return;
-    // Hold off while an activation is in flight: `token` has switched to the new
-    // account but the live blob may still be the previous account's, so a push now
-    // would upload A's blob under B's token (OB-194 switch-race). The reconcile
-    // records the new account's synced baseline; the next real edit pushes cleanly.
+    // An activation syncs by itself. What changes during it is sent after it.
     if (activatingDepth.current > 0) return;
     const id = activeIdRef.current;
     const changed = (): boolean => !!id
@@ -1953,7 +1999,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setStatus('error');
           setError(t('account.error.syncFailed'));
         });
-    }, 1200);
+    }, Math.max(1200, (failedSaves.current.get(id)?.until ?? 0) - Date.now()));
     return () => clearTimeout(timer);
   }, [token, preferences, libraries, activations, recordOf, sync, inUse]);
 

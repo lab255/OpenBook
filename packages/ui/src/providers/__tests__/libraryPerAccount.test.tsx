@@ -4,9 +4,10 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {getServerUrlOverride, onServerOverrideChange, setIdentityToken, setServerUrlOverride} from '@book.dev/sdk';
 import {AccountProvider, useAccount} from '../AccountProvider';
 import {LibraryProvider, useLibrary, type Library} from '../LibraryProvider';
-import {unsentIn, type EarlierNotes, type LibraryRecord} from '../accountLibraries';
+import {NOTHING_HERE, unsentIn, writeDevice, type EarlierNotes, type LibraryRecord} from '../accountLibraries';
 import {PreferencesProvider, usePreferences} from '../PreferencesProvider';
 import {PlatformCapabilitiesProvider} from '../PlatformCapabilitiesProvider';
+import * as toasts from '@/components/ui/toast';
 
 // Two windows, two accounts, and a server that can be slow or away. Whatever happens in
 // between: a change reaches the account of the window it was made in, and no other.
@@ -18,6 +19,11 @@ const lib = (name: string): Library => ({id: `id-${name}`, icon: '📚', name, s
 let server: Record<Who, {libraries: Library[]; updatedAt: string}>;
 let clock = 0;
 const away = new Set<Who>();
+/** What the server answers to a save instead of storing it. */
+const refusesSaves = new Map<Who, number>();
+let asked: Array<[method: string, authorization: string | undefined]>;
+/** Whatever else was saved with the libraries. */
+let others: Record<Who, Record<string, unknown>>;
 /** The account service answers, but doesn't say who it is. */
 let nobodyNamed = false;
 /** Requests wait here while the server of that account is slow. */
@@ -28,6 +34,7 @@ const stamp = (): string => new Date(Date.UTC(2026, 0, 1) + ++clock * 1000).toIS
 const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = String(input);
   const who = (init?.headers as Record<string, string> | undefined)?.authorization?.replace('Bearer tok-', '') as Who | undefined;
+  if (url.includes('/api/settings')) asked.push([init?.method ?? 'GET', (init?.headers as Record<string, string> | undefined)?.authorization]);
   if (!who || !server[who]) return json(404, {});
   if (url.includes('/api/identity/token')) {
     if (nobodyNamed) return json(501, {});
@@ -39,10 +46,14 @@ const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (line) await new Promise<void>((go) => void line.push(go));
   if (away.has(who)) return json(503, {});
   if (init?.method === 'PUT') {
-    server[who] = {libraries: (JSON.parse(String(init.body)) as {settings: {libraries: Library[]}}).settings.libraries, updatedAt: stamp()};
+    const refusal = refusesSaves.get(who);
+    if (refusal) return json(refusal, {});
+    const {libraries, ...rest} = (JSON.parse(String(init.body)) as {settings: {libraries: Library[]}}).settings;
+    others[who] = rest;
+    server[who] = {libraries, updatedAt: stamp()};
     return json(200, {updatedAt: server[who].updatedAt});
   }
-  return json(200, {settings: {libraries: server[who].libraries}, updatedAt: server[who].updatedAt});
+  return json(200, {settings: {...others[who], libraries: server[who].libraries}, updatedAt: server[who].updatedAt});
 };
 
 const Providers = ({children}: {children: React.ReactNode}) => (
@@ -88,6 +99,9 @@ beforeEach(() => {
   slow = new Map();
   away.clear();
   nobodyNamed = false;
+  refusesSaves.clear();
+  asked = [];
+  others = {work: {librariesHeard: true}, home: {librariesHeard: true}};
   vi.stubGlobal('fetch', vi.fn(answer));
 });
 afterEach(async () => {
@@ -96,6 +110,7 @@ afterEach(async () => {
   setServerUrlOverride(null);
   setIdentityToken(null);
   vi.unstubAllGlobals();
+  writeDevice(NOTHING_HERE); // one page keeps in memory what it couldn't store
   vi.useRealTimers();
   localStorage.clear();
   sessionStorage.clear();
@@ -238,6 +253,233 @@ describe.each([['on the web, where the providers stay', true], ['on the desktop,
     expect(shown(one)).toEqual(['My Library', 'h1', 'h2']);
     expect(one.result.current.library.libraries).toHaveLength(3);
     expect([onServer('work'), onServer('home')]).toEqual([['My Library', 'w1', 'w2'], ['My Library', 'h1', 'h2']]);
+  });
+
+  // In small steps: what is drawn in between is what could set off the next save.
+  const inSteps = async (ms: number): Promise<void> => { for (let left = ms; left > 0; left -= 300) await pass(300); };
+  const count = (method: string): number => asked.filter(([one]) => one === method).length;
+
+  it.each([['too large', 413], ['broken', 500], ['refused', 401]])('is sent once if the save is answered with “%s”', async (_what, status) => {
+    const one = openWindow(stays);
+    others.work = {librariesHeard: true, preferences: {profile: {displayName: 'Mira'}}};
+    await signIn(one, 'work');
+    await inSteps(3_000);
+    asked = [];
+    refusesSaves.set('work', status);
+    second.adds[0](one);
+    await inSteps(10 * 60_000);
+    expect([count('GET'), count('PUT')]).toEqual([1, 1]);
+    expect(one.result.current.account.status).toBe('error');
+    expect(shown(one)).toEqual(['My Library', 'w1', 'w2', 'new']);
+    // Once it is stored again, everything arrives.
+    refusesSaves.clear();
+    if (status === 401) await signIn(one, 'work');
+    else second.renames[0](one);
+    await inSteps(3_000);
+    expect(onServer('work')).toEqual(status === 401 ? ['My Library', 'w1', 'w2', 'new'] : ['My Library', 'renamed', 'w2', 'new']);
+    expect(one.result.current.account.status).toBe('connected');
+  });
+
+  it('waits longer after each save that failed, whatever sets off the next one', async () => {
+    const one = openWindow(stays);
+    await signIn(one, 'work');
+    await inSteps(3_000);
+    asked = [];
+    refusesSaves.set('work', 500);
+    const change = (icon: string): void => act(() => one.result.current.library.updateLibrary(idOf(one, 'My Library'), {icon}));
+    const during = async (ms: number): Promise<number> => {
+      const before = count('PUT');
+      for (let left = ms, i = 0; left > 0; left -= 3_000) { change(`${++i}`); await inSteps(3_000); }
+      return count('PUT') - before;
+    };
+    expect(await during(60_000)).toBeLessThanOrEqual(5);
+    await during(10 * 60_000);
+    expect(await during(10 * 60_000)).toBeLessThanOrEqual(3);
+    refusesSaves.clear();
+    change('🎈');
+    await inSteps(5 * 60_000);
+    expect(server.work.libraries[0].icon).toBe('🎈');
+    change('🎉'); // and the next one goes at once again
+    await inSteps(3_000);
+    expect(server.work.libraries[0].icon).toBe('🎉');
+  });
+
+  it('keeps what wasn’t sent when somebody signs out twice at once', async () => {
+    let answers: Array<() => void> | null = null;
+    const later = <T,>(get: () => T): Promise<T> => new Promise((resolve) => { if (answers) answers.push(() => resolve(get())); else resolve(get()); });
+    const key = (id: string): string => `openbook.account.token.${id}`;
+    const secretStore = {
+      get: (id: string) => later(() => localStorage.getItem(key(id))),
+      set: (id: string, value: string) => later(() => localStorage.setItem(key(id), value)),
+      delete: (id: string) => later(() => localStorage.removeItem(key(id))),
+    };
+    const wrapper = ({children}: {children: React.ReactNode}) => (
+      <PlatformCapabilitiesProvider value={{account: {secretStore}} as never}>
+        <PreferencesProvider><LibraryProvider><AccountProvider>{children}</AccountProvider></LibraryProvider></PreferencesProvider>
+      </PlatformCapabilitiesProvider>
+    );
+    const one: Win = renderHook(() => ({account: useAccount(), library: useLibrary(), preferences: usePreferences()}), {wrapper});
+    await signIn(one, 'work');
+    second.adds[0](one);
+    answers = [];
+    const id = one.result.current.account.activeAccountId!;
+    act(() => one.result.current.account.signOut(id));
+    await pass(10);
+    act(() => one.result.current.account.signOut(id));
+    await pass(10);
+    for (const go of answers) { go(); await pass(10); }
+    answers = null;
+    await pass(50);
+    expect([whoIn(one), shown(one)]).toEqual([null, ['My Library', 'w1', 'w2', 'new']]);
+    await signIn(one, 'work');
+    await inSteps(3_000);
+    expect(onServer('work')).toEqual(['My Library', 'w1', 'w2', 'new']);
+  });
+
+  it('sends the sign-in of an account without a list on a server nowhere', async () => {
+    const [one, two] = [openWindow(stays), openWindow(stays)];
+    const able = `${b64u({alg: 'EdDSA'})}.${b64u({iss: 'https://able.example', sub: 'able', email: 'able@example.test', exp: Math.floor(Date.now() / 1000) + 36_000})}.sig`;
+    act(() => two.result.current.account.submitCode(able));
+    await pass(50);
+    second.adds[0](two);
+    await signIn(one, 'work');
+    openAddress('https://new.example');
+    await inSteps(3_000);
+    cleanup();
+    await inSteps(3_000);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.map(([, authorization]) => authorization).filter((sent) => sent !== 'Bearer tok-work')).toEqual([]);
+  });
+
+  describe('where the storage has something else', () => {
+    const rows = (change: (row: Record<string, unknown>) => void) => (): void => {
+      const list = JSON.parse(localStorage.getItem('openbook.accounts')!) as Array<Record<string, unknown>>;
+      list.forEach(change);
+      localStorage.setItem('openbook.accounts', JSON.stringify(list));
+    };
+    const device = (value: unknown) => (): void => localStorage.setItem('openbook.libraries.device', JSON.stringify(value));
+    it.each<[string, () => void]>([
+      ['no JSON', () => ['openbook.libraries', 'openbook.libraries.device'].forEach((key) => localStorage.setItem(key, '{nope'))],
+      ['no entries in the list', () => localStorage.setItem('openbook.libraries', JSON.stringify([LOCAL, null, 7, {id: 3}]))],
+      ['no list in an account', rows((row) => { row.libraries = {}; row.heardLibraries = 'x'; row.sendingLibraries = 5; row.newLibraries = []; })],
+      ['no entries in an account', rows((row) => { for (const name of ['libraries', 'heardLibraries', 'sendingLibraries', 'unsentLibraries', 'sentLibraryIds']) row[name] = [null]; row.newLibraries = {x: null}; })],
+      ['no lists on the device', device({own: 1, former: 2})],
+      ['nothing in a former account', device({own: [null], former: {x: null, y: {}, z: {shown: [null], libraries: [null]}}})],
+    ])('starts all the same: %s', async (_what, damage) => {
+      const before = openWindow(stays);
+      await signIn(before, 'home');
+      await signIn(before, 'work');
+      await inSteps(1_500);
+      cleanup();
+      damage();
+      const one = openWindow(stays);
+      await inSteps(3_000);
+      expect([whoIn(one), shown(one), onServer('work')]).toEqual(['work', ['My Library', 'w1', 'w2'], ['My Library', 'w1', 'w2']]);
+      for (let i = 0; i < 2; i++) { act(() => one.result.current.account.signOut()); await pass(50); }
+      expect(shown(one)).toEqual(['My Library', 'h1', 'h2']);
+    });
+  });
+
+  describe('where nothing more can be stored', () => {
+    const fill = (): void => {
+      const store = localStorage;
+      const setItem = (key: string, value: string): void => {
+        if (key.startsWith('openbook.libraries') || key === 'openbook.accounts') throw new DOMException('full', 'QuotaExceededError');
+        store.setItem(key, value);
+      };
+      vi.stubGlobal('localStorage', new Proxy(store, {get: (_, name) => {
+        const value = name === 'setItem' ? setItem : Reflect.get(store, name) as unknown;
+        return typeof value === 'function' ? (value.bind(store) as unknown) : value;
+      }}));
+    };
+    it('a change still goes to the account', async () => {
+      const one = openWindow(stays);
+      await signIn(one, 'work');
+      fill();
+      second.adds[0](one);
+      second.removes[0](one);
+      expect(shown(one)).toEqual(['My Library', 'w2', 'new']);
+      await inSteps(3_000);
+      expect([onServer('work'), shown(one)]).toEqual([['My Library', 'w2', 'new'], ['My Library', 'w2', 'new']]);
+    });
+    it('a change that no account gets isn’t made, and the person hears of it', async () => {
+      const one = openWindow(stays);
+      const toast = vi.spyOn(toasts, 'showToast').mockReturnValue(0);
+      second.adds[0](one);
+      fill();
+      const before = [shown(one), localStorage.getItem('openbook.libraries.device'), localStorage.getItem('openbook.libraries')];
+      expect(() => act(() => one.result.current.library.removeLibrary(idOf(one, 'new')))).toThrow();
+      expect(() => act(() => void one.result.current.library.addLibrary({name: 'more', serverUrl: 'https://more.example'}))).toThrow();
+      expect([shown(one), localStorage.getItem('openbook.libraries.device'), localStorage.getItem('openbook.libraries')]).toEqual(before);
+      await pass(50);
+      expect(toast).toHaveBeenCalledTimes(2);
+      vi.unstubAllGlobals();
+      vi.stubGlobal('fetch', vi.fn(answer));
+      toast.mockRestore();
+      await signIn(one, 'work');
+      await inSteps(3_000);
+      expect(onServer('work')).toEqual(['My Library', 'w1', 'w2', 'new']);
+    });
+  });
+
+  describe('with an earlier version on another device', () => {
+    /** That one sends its list as it last saw it, with one of its own. */
+    const saves = (libraries: Library[]): void => {
+      others.work = {};
+      server.work = {libraries, updatedAt: stamp()};
+    };
+    it('keeps a library that was added since that one looked', async () => {
+      const one = openWindow(stays);
+      await signIn(one, 'work');
+      const seen = server.work.libraries;
+      second.adds[0](one);
+      await inSteps(3_000);
+      saves([...seen, lib('theirs')]);
+      act(() => one.result.current.account.syncNow());
+      await inSteps(3_000);
+      expect([onServer('work'), shown(one)]).toEqual([['My Library', 'w1', 'w2', 'theirs', 'new'], ['My Library', 'w1', 'w2', 'theirs', 'new']]);
+      // Removed by a version that heard the list first, it is gone.
+      server.work = {libraries: [...seen], updatedAt: stamp()};
+      act(() => one.result.current.account.syncNow());
+      await inSteps(3_000);
+      expect([onServer('work'), shown(one)]).toEqual([['My Library', 'w1', 'w2'], ['My Library', 'w1', 'w2']]);
+    });
+    it('lets it remove one that has been there for long', async () => {
+      const one = openWindow(stays);
+      await signIn(one, 'work');
+      second.adds[0](one);
+      await inSteps(3_000);
+      saves(server.work.libraries.filter(({name}) => name !== 'w1'));
+      act(() => one.result.current.account.syncNow());
+      await inSteps(3_000);
+      expect([onServer('work'), shown(one)]).toEqual([['My Library', 'w2', 'new'], ['My Library', 'w2', 'new']]);
+      vi.setSystemTime(Date.now() + 8 * 24 * 60 * 60_000);
+      saves(server.work.libraries.filter(({name}) => name !== 'new'));
+      act(() => one.result.current.account.syncNow());
+      await inSteps(3_000);
+      expect([onServer('work'), shown(one)]).toEqual([['My Library', 'w2'], ['My Library', 'w2']]);
+    });
+  });
+
+  it('is not kept as an older one by a window that signs out after another one has', async () => {
+    const one = openWindow(stays);
+    await signIn(one, 'work');
+    await signIn(one, 'home');
+    away.add('home');
+    second.adds[0](one);
+    const two = openWindow(stays);
+    await pass(50);
+    away.clear();
+    const id = one.result.current.account.activeAccountId!;
+    act(() => one.result.current.library.removeLibrary(idOf(one, 'new')));
+    act(() => one.result.current.account.signOut(id));
+    await pass(50);
+    expect(shown(two)).toContain('new'); // it hasn't heard of either
+    act(() => two.result.current.account.signOut(id));
+    await inSteps(20_000);
+    await signIn(one, 'home');
+    await inSteps(3_000);
+    expect([onServer('home'), shown(one)]).toEqual([['My Library', 'h1', 'h2'], ['My Library', 'h1', 'h2']]);
   });
 
   it('is one list for two windows that each signed the same person in', async () => {

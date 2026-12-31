@@ -1787,7 +1787,7 @@ describe('AccountProvider — signing in again', () => {
       act(() => result.current.library.selectLibrary(result.current.library.libraries.find((lib) => lib.name === name)!.id));
     const onServer = (): Listed[] => serverBlobs.get('tok-work')!.settings.libraries as Listed[];
     const elsewhere = (libraries: Listed[]): void =>
-      void serverBlobs.set('tok-work', {settings: {libraries}, updatedAt: new Date().toISOString()});
+      void serverBlobs.set('tok-work', {settings: {libraries, librariesHeard: true}, updatedAt: new Date().toISOString()});
     const names = (list: Array<{name: string}>): string[] => list.map((lib) => lib.name);
     beforeEach(() => {
       keepSettings = true;

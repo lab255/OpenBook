@@ -54,6 +54,7 @@ export interface LibraryContext {
 export interface ListKeeper {
   /** Null while there is none yet. */
   read: () => Library[] | null;
+  /** Throws if the list can't be kept. Then nothing has changed. */
   write: (list: Library[]) => void;
   /** The addresses on all lists that are stored on this device. */
   addresses: () => Array<string | null>;
@@ -120,8 +121,9 @@ export const readList = (): Library[] => {
         localStorage.removeItem(LEGACY_LIBRARIES_KEY);
       }
     }
-    const parsed = raw ? (JSON.parse(raw) as Library[]) : null;
-    if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    const libraries = Array.isArray(parsed) ? parsed.filter(isLibrary) : [];
+    if (libraries.length > 0) list = libraries;
   } catch {
     // Corrupt storage (incl. a malformed migrated value); fall back to the
     // default local library.
@@ -200,7 +202,9 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     const list = keeper.current.read() ?? [];
     return withOpen(list.some((l) => l.serverUrl === null) ? list : [LOCAL_LIBRARY, ...list], listRef.current);
   }, []);
+  /** The same list again is no change: whoever sends changes would take it for one. */
   const show = useCallback((list: Library[]): void => {
+    if (JSON.stringify(list) === JSON.stringify(listRef.current)) return;
     listRef.current = list;
     setLibraries(list);
   }, []);
@@ -232,7 +236,7 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   useEffect(() => {
     if (opened === 0) return;
     const list = latest();
-    if (JSON.stringify(list) !== JSON.stringify(listRef.current)) show(list);
+    show(list);
     const isOpen = (l: Library) => sameTarget(l.serverUrl, getServerUrlOverride());
     setCurrentId((id) => (list.some((l) => l.id === id && isOpen(l)) ? id : currentIdFor(list)));
   }, [opened, latest, show]);
