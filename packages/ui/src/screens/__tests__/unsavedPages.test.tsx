@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import {act, cleanup, configure, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {COVER_PROPERTY_ID, getServerUrlOverride, OWNER_PROPERTY_ID, PageRevisionConflictError, setIdentityToken, setServerUrlOverride, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {sharesHistory} from '@/blockeditor/jsonSeed';
 import {blockText, createDoc, decodeSnapshot, docToJSON, encodeSnapshot, rootBlocks, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
 import {PageAppearanceHost} from '@/components/PageAppearanceHost';
 import {ToastHost} from '@/components/ui/toast';
@@ -21,7 +22,7 @@ configure({asyncUtilTimeout: 8000});
 
 const docOf = (page: StoredPage) => decodeSnapshot(page.data.blockdoc as BlockDocSnapshot);
 
-/** A library in memory that merges what it gets, as the server does. */
+/** A library in memory that takes and refuses changes as the server does (`store.ts`: upsertPageTx, applyPageUpdate). */
 function library() {
   const pages = new Map<string, StoredPage>();
   /** What it answers to a change, and when page `a` is read. */
@@ -35,7 +36,7 @@ function library() {
   const say = (status: number) => { throw Object.assign(new Error(`OpenBook request failed (${status})`), {status}); };
   const snapshot = (doc: Y.Doc) => ({editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: encodeSnapshot(doc)}) as unknown as PageSnapshot;
   const put = (id: string, name: string | null, blocks: NewBlock[]) => {
-    const page = {id, name, data: snapshot(createDoc(blocks)), rev: 1, contentEpoch: 0, updatedAt: '2026-01-01', properties: {}, parentId: null, hostedDatabaseId: null} as unknown as StoredPage;
+    const page = {id, name, data: snapshot(createDoc(blocks)), rev: 1, contentEpoch: 1, updatedAt: '2026-01-01', properties: {}, parentId: null, hostedDatabaseId: null} as unknown as StoredPage;
     pages.set(id, page);
     return page;
   };
@@ -59,11 +60,11 @@ function library() {
     if (writes === 'lost') { writes = 'ok'; say(502); }
     return answer;
   };
-  const merge = (id: string, update: Uint8Array) => {
-    const known = Y.decodeStateVector(Y.encodeStateVector(docOf(pages.get(id)!)));
-    if (![...Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update)).keys()].some((author) => known.has(author)) && Y.decodeUpdate(update).structs.some(({id: {client, clock}}) => clock > 0 && !known.has(client))) say(409);
-    return change(id, (doc) => Y.applyUpdate(doc, update));
-  };
+  /** One change to the text. It is refused if it builds on something that the page doesn't have. */
+  const merge = (id: string, update: Uint8Array) => change(id, (doc) => {
+    Y.applyUpdate(doc, update);
+    if (doc.store.pendingStructs || doc.store.pendingDs) say(409);
+  });
   const bytes = (update: string) => Uint8Array.from(atob(update), (c) => c.charCodeAt(0));
   let count = 0;
   const methods: Partial<Record<keyof DataClient, unknown>> = {
@@ -87,9 +88,12 @@ function library() {
     savePage: async (input: PageInput & {expectedRev?: number}) => write(input.id ? 'page' : 'new', input.id, () => {
       if (!input.id) { const id = `p${++count}`; put(id, input.name ?? null, [text('')]); return pages.get(id)!; }
       const page = pages.get(input.id)!;
-      if (input.expectedRev !== undefined && input.expectedRev !== page.rev) throw new PageRevisionConflictError(page, 'stale-base');
+      const {update} = input.data.blockdoc as {update: string};
+      // An older revision is merged, but not one from before the page was replaced.
+      if (input.expectedRev !== undefined && input.expectedRev < page.contentEpoch!) throw new PageRevisionConflictError(page);
+      if (!sharesHistory(docOf(page), bytes(update))) throw new PageRevisionConflictError(page, 'foreign-history');
       names.push(input.name ?? null);
-      merge(input.id, bytes((input.data.blockdoc as BlockDocSnapshot).update!));
+      merge(input.id, bytes(update));
       pages.set(input.id, {...pages.get(input.id)!, name: input.name ?? null});
       return pages.get(input.id)!;
     }),
@@ -204,6 +208,16 @@ it('sends only what is missing, once, also if the answer was lost', async () => 
   expect(books.sent).toEqual(['text']);
   expect(books.lines('a')).toEqual(['their first', 'my second']);
   expect(books.pages.get('a')!.name).toBe('Theirs');
+});
+
+it('stores what was typed in several places at once', async () => {
+  books.answers(503);
+  await type('second', 'my ');
+  await type('first', 'very ');
+  await go('b');
+  await again();
+  await allStored();
+  expect(books.lines('a')).toEqual(['very first', 'my second']);
 });
 
 it.each([['can’t be reached', 503 as const], ['can be read', 'ok' as const]])('shows it when the page is opened again while the library %s', async (_, reads) => {
@@ -322,7 +336,7 @@ it('sends the text but not the title when the window closes anyway', async () =>
   expect(books.sent).not.toContain('title');
 });
 
-const replaced = () => books.pages.set('a', {...books.put('a', 'A', [books.text('all new')]), rev: 9, contentEpoch: 1});
+const replaced = () => books.pages.set('a', {...books.put('a', 'A', [books.text('all new')]), rev: 9, contentEpoch: 9});
 it.each<[string, () => unknown]>([
   ['the line was deleted', () => books.change('a', (doc) => rootBlocks(doc).delete(1, 1))],
   ['the page was replaced', replaced],
