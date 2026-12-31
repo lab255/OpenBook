@@ -1935,11 +1935,6 @@ export const de: PartialMessages = {
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {otherAddress: {
     title: 'Diese Bibliothek nimmt deine Anmeldung nicht an',
-    offer: 'Sie nimmt nur Anmeldungen für eine andere Webadresse an. Wenn du deine annimmst, entfällt diese Regel für alle.',
-    accept: 'Meine Anmeldung annehmen',
-    accepted: 'Die Bibliothek nimmt deine Anmeldung jetzt an.',
-    refused: 'Ändern kann das nur, wem sie gehört, und zwar auf dem Computer, auf dem die Bibliothek liegt.',
-    failed: 'Das hat nicht geklappt. Prüfe deine Verbindung und versuch es noch einmal.',
     stays: 'Sie nimmt nur Anmeldungen für eine andere Webadresse an, und das lässt sich nur auf dem Computer ändern, auf dem die Bibliothek liegt.',
     appsTitle: 'Diese Adresse ist nur für Apps',
     apps: {mac: 'Wenn sie zu diesem Mac gehört, wähle die Bibliothek dieses Macs im Bibliotheksmenü.', computer: 'Wenn sie zu diesem Computer gehört, wähle die Bibliothek dieses Computers im Bibliotheksmenü.'},

@@ -1693,13 +1693,8 @@ export const en = {
     changes: 'Unsaved changes',
     discardConfirm: 'Discard',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {otherAddress: {title: string; offer: string; accept: string; accepted: string; refused: string; failed: string; stays: string; appsTitle: string; apps: {mac: string; computer: string}}} : {otherAddress: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {otherAddress: {title: string; stays: string; appsTitle: string; apps: {mac: string; computer: string}}} : {otherAddress: {
     title: 'This library isn’t accepting your sign-in',
-    offer: 'It only accepts sign-ins for a different web address. Accepting yours turns that rule off for everyone.',
-    accept: 'Accept my sign-in',
-    accepted: 'The library accepts your sign-in now.',
-    refused: 'Only its owner can change that, on the computer that holds the library.',
-    failed: 'That didn’t work. Check your connection and try again.',
     stays: 'It only accepts sign-ins for a different web address, and that can only be changed on the computer that holds the library.',
     appsTitle: 'This address is only for apps',
     apps: {mac: 'If it belongs to this Mac, choose this Mac’s library in the library menu.', computer: 'If it belongs to this computer, choose this computer’s library in the library menu.'},

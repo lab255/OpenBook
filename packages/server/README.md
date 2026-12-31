@@ -128,10 +128,18 @@ Config (flags or env):
 | `--host` `--port`     | —                                         | Listen host / port (default `127.0.0.1:4319`) |
 | `--ledger-export-root`| `OPENBOOK_LEDGER_EXPORT_ROOTS`            | Extra dirs the ledger auto-export may write into |
 | `--verify-ledger`     | —                                         | Run the ledger verifier and exit (0 clean / 1 findings / 2 error) |
+| `--no-require-audience` | —                                       | Let the library take sign-ins that don't name it again, and exit (0 done / 2 error) |
 
 It prints `OPENBOOK_READY <url>` as soon as it is listening, before it has brought the library
 folder up to date. If another program holds its port, it prints `OPENBOOK_PORT_TAKEN <port>`
 on stderr. The desktop host parses both lines.
+
+### When the library refuses its owner's sign-in
+
+A library can insist that a sign-in names its own address (`requireAudience`). If the owner's
+sign-in doesn't, nobody can lift that over the network, the owner included. In the desktop app the
+owner always gets into the library on that computer. On other servers, stop the server and run it
+once with the same settings and `--no-require-audience`, then start it as usual.
 
 ### Ledger auto-export roots
 

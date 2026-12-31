@@ -1933,11 +1933,6 @@ export const zh: PartialMessages = {
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {otherAddress: {
     title: '此资料库不接受你的登录',
-    offer: '它只接受针对另一个网址的登录。接受你的登录后，此限制将对所有人取消。',
-    accept: '接受我的登录',
-    accepted: '资料库现在接受你的登录了。',
-    refused: '只有其所有者可以在存放该资料库的电脑上更改。',
-    failed: '操作未成功。请检查网络连接后重试。',
     stays: '它只接受针对另一个网址的登录，并且只能在存放该资料库的电脑上更改。',
     appsTitle: '此地址仅供应用使用',
     apps: {mac: '如果它属于这台 Mac，请在资料库菜单中选择这台 Mac 的资料库。', computer: '如果它属于这台电脑，请在资料库菜单中选择这台电脑的资料库。'},

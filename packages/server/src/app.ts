@@ -118,7 +118,7 @@ import {ServerAuthoritativePersister} from './collabPersist';
 import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwareness';
 import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
-import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
+import {guestGate, isLocalOwnerRequest, resolvePrincipal, type IdentityProvider} from './principal';
 import {accessSummary} from './accessSummary';
 import {canEditPage, isAuthenticatedPrincipal, readableAs, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireOriginal, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
@@ -1075,15 +1075,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
           c.set('principal', localPrincipal());
           return next();
         }
-        // Loopback-owner audience-lockout recovery (OB-202): a token rejected solely
-        // for its audience may still relax this instance's own audience requirement,
-        // so the owner is never permanently stranded behind it. Everything else stays
-        // rejected, and the instance route's owner-check still gates WHO may apply it.
-        const recovered = await recoverAudienceLockedPrincipal(c, opts.identity);
-        if (recovered) {
-          c.set('principal', recovered);
-          return next();
-        }
+        // No exception for an owner whose sign-in is for another name: a connection can't
+        // prove that it was made on this computer, since a proxy here looks the same. The
+        // desktop app proves it above; elsewhere there is `--no-require-audience`.
         return c.json({error: resolved.reject.error}, resolved.reject.status);
       }
       // A signed-out machine owner is the local owner, not an anonymous guest; a
