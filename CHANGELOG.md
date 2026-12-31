@@ -1,3 +1,14 @@
+## 4.9.2 (2026-12-31)
+
+### 🩹 Fixes
+
+- what you type is kept until it is saved ([#580](https://github.com/lab255/OpenBook/pull/580))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.9.1 (2026-12-31)
 
 ### 🩹 Fixes
