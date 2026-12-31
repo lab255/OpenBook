@@ -164,6 +164,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   footer,
   pageId,
   hasDatabase = false,
+  unsaved,
 }) => {
   const {t} = useTranslation();
   const {preferences} = usePreferences();
@@ -281,9 +282,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // search pick or a copied block link). Waits for the doc to decode + render.
   useBlockAnchor(pageId, editorWrapRef, !doc);
 
+  const loading = useRef(unsaved); loading.current = unsaved;
   const installDoc = useCallback((next: Y.Doc) => {
     // Record the pristine seed before a child or relay can mutate the document.
     loadedStates.current.set(next, Y.snapshot(next));
+    loading.current?.bringBack(next);
     setDoc(next);
     setUnstored(loadedBinary.current === undefined && hasOwnConversion(next) ? next : null);
   }, []);
@@ -485,6 +488,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       throw e;
     }
   }, [doc, onSave, acceptCanonical, release, client, pageId]);
+  const lastSaver = useRef<SaverConnection | null>(null); // also after it was left
   // The controller calls the latest projection without re-subscribing every render.
   const performSaveRef = useRef(performSave);
   performSaveRef.current = performSave;
@@ -531,14 +535,15 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       onTrashed: () => setStatus('trashed'),
       onConflict: () => { if (confirmedWritePermission.current && !retiredDocs.current.has(doc)) setStatus('conflict'); },
     });
-    saverRef.current = conn;
+    saverRef.current = lastSaver.current = conn;
+    if (canWrite) unsaved?.saves();
     const unregister = pageId ? registerPageSaver(pageId, conn) : () => {};
     return () => {
       unregister();
       saverRef.current = null;
       conn.disconnect();
     };
-  }, [doc, onSave, canWrite, shared, awarenessInstance, pageId, client]);
+  }, [doc, onSave, canWrite, shared, awarenessInstance, pageId, client, unsaved]);
 
   // Have what the first save needs before it is needed: the server may be away by then.
   useEffect(() => {
@@ -859,6 +864,15 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     window.addEventListener('beforeunload', protect);
     return () => window.removeEventListener('beforeunload', protect);
   }, [inConflict, unsavable, held]);
+
+  if (unsaved) unsaved.text = () => {
+    if (inConflict || unsavable || held) return null;
+    const saver = lastSaver.current, edits = doc && saver?.unsavedEdits?.();
+    return {
+      text: edits ? {doc, ...edits} : undefined, by: typedBy === undefined ? person : typedBy, base: documentBase.current,
+      settled: async () => saver?.settled(), isStored: () => !saver?.unsavedEdits?.(),
+    };
+  };
 
   const givenUp = useRef(false);
   const recoveryRef = useRef<Required<Omit<NonNullable<PageDocActions['conflict']>, 'typedBy'>>>({

@@ -1,5 +1,7 @@
 import React, {useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef} from 'react';
+import type * as Y from 'yjs';
 import type {PageSnapshot, StoredPage} from '@book.dev/sdk';
+import type {UnsavedText} from '@/blockeditor/unsavedText';
 import {SmilePlus, Trash2} from 'lucide-react';
 import {useTranslation} from '@/providers';
 import {preloadEmojiGrid} from '@/components/emojiGridLoader';
@@ -49,6 +51,17 @@ export interface PageDocumentProps {
    *  The empty editor then drops its tall min-height so the database sits directly
    *  under the header instead of being pushed down by a big gap. */
   hasDatabase?: boolean;
+  /** What of this page isn't saved when it is left, and what wasn't when it was left before. */
+  unsaved?: UnsavedOnPage;
+}
+
+export interface UnsavedOnPage {
+  /** Set by the document. Null: they were asked and gave it up. */
+  text?: () => {text?: UnsavedText; by: string | null; base: PageSnapshot | null; settled(): Promise<unknown>; isStored(): boolean} | null;
+  /** The document has loaded, and takes back what is still unsaved. */
+  bringBack(doc: Y.Doc): void;
+  /** From now on it saves by itself. */
+  saves(): void;
 }
 
 /** Imperative handle the host uses to hand the caret back from the editor. */

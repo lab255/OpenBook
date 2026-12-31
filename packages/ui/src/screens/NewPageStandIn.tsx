@@ -18,7 +18,7 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
   const editorRef = useRef<BlockEditorHandle>(null);
   const toTitle = useCallback(() => titleRef.current?.focusEnd(), []);
   const toText = useCallback(() => editorRef.current?.focusStart(), []);
-  const {id, database, title, icon, doc, state} = page;
+  const {id, database, title, icon, doc, state, copyOf} = page;
   const readOnly = state === 'storing';
 
   // At once, or the next key would still go to the button. A menu or dialog that made the page can
@@ -41,8 +41,8 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
           <div className={cn('flex h-8 min-w-0 flex-1 items-end', state !== 'failed' && HEADER_TOOLS)}>
             {state === 'failed' && (
               <div role="alert" className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
-                <span className="min-w-0 flex-1 pr-2">{t('unsaved.newPageText')}</span>
-                <Button size="sm" variant="secondary" className="shrink-0" onClick={page.make}>{t('unsaved.tryAgain')}</Button>
+                <span className="min-w-0 flex-1 pr-2">{copyOf === undefined ? t('unsaved.newPageText') : t('unsaved.copyText', {name: copyOf || t('common.untitled')})}</span>
+                <Button size="sm" variant="secondary" className="shrink-0" onClick={page.make}>{t(copyOf === undefined ? 'unsaved.tryAgain' : 'unsaved.copyMake')}</Button>
                 <IconButton aria-label={t('unsaved.discardConfirm')} title={t('unsaved.discardConfirm')} onClick={onDiscard}>
                   <Trash2 className="h-4 w-4" />
                 </IconButton>

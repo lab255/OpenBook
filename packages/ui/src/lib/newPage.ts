@@ -31,6 +31,8 @@ export interface NewPage {
   sent?: {blocks: string[]; names: string[]};
   /** What its page in the library had already when it was left. It isn't this one's to store. */
   had?: {icon: string; title?: string};
+  /** The page that couldn't take what is in this one, which isn't in the library itself yet. */
+  copyOf?: string;
   /** Who wrote in `doc` here, by their Yjs ids, if it holds text of others too. */
   writers?: number[];
   /** Makes it, or tries again. */
@@ -62,6 +64,8 @@ const subscribe = (listener: () => void): (() => void) => {
   return () => listeners.delete(listener);
 };
 
+/** This page still looks after what was typed before its page in the library was there. */
+export const isArriving = (pageId: string): boolean => [...pages.values()].some((page) => page.pageId === pageId && page.state === 'arrived');
 export const newPage = (id: string): NewPage | undefined => pages.get(id);
 export const useNewPage = (id: string | null | undefined): NewPage | undefined => useSyncExternalStore(subscribe, () => pages.get(id ?? ''), () => undefined);
 

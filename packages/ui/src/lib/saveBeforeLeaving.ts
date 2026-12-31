@@ -4,6 +4,7 @@ import {meetingSessionsStoring, stopAllMeetingSessions} from '@/blockeditor/meet
 import {conflictedPageIds, confirmPageLeave} from './pageDocActions';
 import {flushPageSaves, openPageIds, pageHasUnsavedEdits} from './pageSaveStatus';
 import {waitForSave} from './saveDeadline';
+import {isStoringUnsaved} from './unsavedPages';
 
 /**
  * What a window tells its host while it gets ready to go. `asking` and `saving` are news on
@@ -26,10 +27,12 @@ export function leaveField(): () => void {
   return () => { if (field.isConnected) field.focus({preventScroll: true}); };
 }
 
-// An open page and a column or view change try again by themselves, and know how it ended.
+// An open page, one that was left before it was saved, and a column or view change try again by
+// themselves, and know how it ended.
 const judgedElsewhere = ({method, path}: PendingWrite): boolean => {
-  const [, kind, id] = /^\/api\/(pages|databases)\/([^/]+)$/.exec(path) ?? [];
+  const [, kind, id] = /^\/api\/(pages|databases)\/([^/]+?)(?:\/updates\/apply)?$/.exec(path) ?? [];
   if (kind === 'databases') return method === 'PATCH' && schemaSaves.running(decodeURIComponent(id));
+  if (kind === 'pages' && isStoringUnsaved(decodeURIComponent(id))) return true;
   return kind === 'pages' && (method === 'PUT' || method === 'PATCH') && openPageIds().includes(decodeURIComponent(id));
 };
 

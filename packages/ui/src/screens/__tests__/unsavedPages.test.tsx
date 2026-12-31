@@ -1,0 +1,348 @@
+import * as Y from 'yjs';
+import {act, cleanup, configure, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {getServerUrlOverride, PageRevisionConflictError, setIdentityToken, setServerUrlOverride, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {blockText, createDoc, decodeSnapshot, docToJSON, encodeSnapshot, rootBlocks, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
+import {ToastHost} from '@/components/ui/toast';
+import {DataProvider} from '@/data';
+import {saveWhenPageCloses} from '@/lib/leaveBrowserPage';
+import {anyPageSavePending, openPageIds, pageHasUnsavedEdits} from '@/lib/pageSaveStatus';
+import {personLeft} from '@/lib/person';
+import {saveBeforeLeaving} from '@/lib/saveBeforeLeaving';
+import {ConfirmProvider, I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
+import {NavigationProvider, useNavigation, type NavigationContextValue} from '@/providers/NavigationProvider';
+import {PaneDocument} from '../PaneDocument';
+
+// A busy computer can take this long.
+vi.setConfig({testTimeout: 30_000});
+configure({asyncUtilTimeout: 8000});
+
+const docOf = (page: StoredPage) => decodeSnapshot(page.data.blockdoc as BlockDocSnapshot);
+
+/** A library in memory that merges what it gets, as the server does. */
+function library() {
+  const pages = new Map<string, StoredPage>();
+  /** What it answers to a change, and when page `a` is read. */
+  let writes: number | 'lost' | 'ok' = 'ok', reads: number | 'ok' = 'ok';
+  const sent: string[] = [];
+  const say = (status: number) => { throw Object.assign(new Error(`OpenBook request failed (${status})`), {status}); };
+  const snapshot = (doc: Y.Doc) => ({editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: encodeSnapshot(doc)}) as unknown as PageSnapshot;
+  const put = (id: string, name: string | null, blocks: NewBlock[]) => {
+    const page = {id, name, data: snapshot(createDoc(blocks)), rev: 1, contentEpoch: 0, updatedAt: '2026-01-01', properties: {}, parentId: null, hostedDatabaseId: null} as unknown as StoredPage;
+    pages.set(id, page);
+    return page;
+  };
+  const text = (line: string, more?: Partial<NewBlock>): NewBlock => ({id: line, type: 'paragraph', text: line, ...more});
+  put('a', 'A', [text('first'), text('second')]);
+  put('b', 'B', [text('other')]);
+  put('c', 'C', [text('third page')]);
+  const change = (id: string, edit: (doc: Y.Doc) => void) => {
+    const page = pages.get(id)!, doc = docOf(page);
+    edit(doc);
+    pages.set(id, {...page, data: snapshot(doc), rev: page.rev! + 1});
+    return pages.get(id)!;
+  };
+  /** Every change goes through here. */
+  const write = <T, >(what: string, id: string | undefined, work: () => T): T => {
+    sent.push(what);
+    if (typeof writes === 'number') say(writes);
+    if (id && !pages.has(id)) say(404);
+    const answer = work();
+    if (writes === 'lost') { writes = 'ok'; say(502); }
+    return answer;
+  };
+  const merge = (id: string, update: Uint8Array) => {
+    const known = Y.decodeStateVector(Y.encodeStateVector(docOf(pages.get(id)!)));
+    if (![...Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update)).keys()].some((author) => known.has(author)) && Y.decodeUpdate(update).structs.some(({id: {client, clock}}) => clock > 0 && !known.has(client))) say(409);
+    return change(id, (doc) => Y.applyUpdate(doc, update));
+  };
+  const bytes = (update: string) => Uint8Array.from(atob(update), (c) => c.charCodeAt(0));
+  let count = 0;
+  const methods: Partial<Record<keyof DataClient, unknown>> = {
+    connectionBaseUrl: 'https://books.example',
+    listPages: async () => [...pages.values()],
+    getInstanceInfo: async () => ({claimed: true, youRole: 'owner', you: {name: 'Me', subject: 'me', verifiedVia: 'local'}}),
+    getMyPageAccess: undefined,
+    getPage: async (id: string) => { if (typeof reads === 'number' && id === 'a') say(reads); return pages.get(id) ?? null; },
+    renamePage: async (id: string, name: string | null) => write('title', id, () => { pages.set(id, {...pages.get(id)!, name}); return pages.get(id)!; }),
+    applyPageUpdate: async (id: string, update: string) => write('text', id, () => { merge(id, bytes(update)); return true; }),
+    savePage: async (input: PageInput & {expectedRev?: number}) => write(input.id ? 'page' : 'new', input.id, () => {
+      if (!input.id) { const id = `p${++count}`; put(id, input.name ?? null, [text('')]); return pages.get(id)!; }
+      const page = pages.get(input.id)!;
+      if (input.expectedRev !== undefined && input.expectedRev !== page.rev) throw new PageRevisionConflictError(page, 'stale-base');
+      merge(input.id, bytes((input.data.blockdoc as BlockDocSnapshot).update!));
+      pages.set(input.id, {...pages.get(input.id)!, name: input.name ?? null});
+      return pages.get(input.id)!;
+    }),
+  };
+  const client = new Proxy(methods, {
+    get: (all, key: string) => key in all ? all[key as keyof DataClient]
+      : /^(subscribe|on)/.test(key) ? () => () => {} : key === 'then' ? undefined : async () => /^list/.test(key) ? [] : null,
+    has: (all, key) => key in all,
+  }) as unknown as DataClient;
+  return {
+    client, pages, put, text, change, sent,
+    answers: (next: typeof writes, alsoReads: typeof reads = 'ok') => { writes = next; reads = alsoReads; },
+    lines: (id: string) => linesOf(docToJSON(docOf(pages.get(id)!))),
+  };
+}
+const linesOf = (blocks: {text?: {t: string}[]}[]) => blocks.map(({text}) => (text ?? []).map(({t}) => t).join(''));
+
+let nav: NavigationContextValue;
+let books: ReturnType<typeof library>;
+const Panes = () => {
+  nav = useNavigation();
+  return <>{nav.panes.map((pane) => <section key={pane.id}><PaneDocument pageId={pane.pageId} /></section>)}<ToastHost /></>;
+};
+const Library = () => (
+  <DataProvider key={getServerUrlOverride() ?? 'local'} client={books.client}><I18nProvider><PreferencesProvider><ThemeProvider><ConfirmProvider><NavigationProvider><Panes /></NavigationProvider></ConfirmProvider></ThemeProvider></PreferencesProvider></I18nProvider></DataProvider>
+);
+let view: ReturnType<typeof render>;
+const lines = () => [...document.querySelectorAll('[data-block-text]')].map((el) => el.textContent);
+const title = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Page title"]')!;
+const go = async (id: string) => {
+  await act(async () => nav.selectPage(id));
+  await waitFor(() => expect(lines()).toContain({a: 'second', b: 'other', c: 'third page'}[id]));
+};
+const settle = (ms = 30) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
+/** Types at the start of a line, as a browser does. */
+const type = async (line: string, text: string) => {
+  const el = [...document.querySelectorAll<HTMLElement>('[data-block-text]')].find((one) => one.textContent === line)!;
+  fireEvent.pointerDown(el); fireEvent.mouseDown(el); act(() => el.focus()); getSelection()!.collapse(el, 0); fireEvent.pointerUp(el);
+  for (const data of text) await act(async () => { document.activeElement!.dispatchEvent(new InputEvent('beforeinput', {inputType: 'insertText', data, bubbles: true, cancelable: true})); });
+};
+const name = (text: string) => fireEvent.change(title(), {target: {value: text}});
+/** The library can be reached again. */
+const again = async () => { books.answers('ok'); await act(async () => { window.dispatchEvent(new Event('online')); }); };
+const signIn = (sub: string | null) => act(async () => { setIdentityToken(null); personLeft(); if (sub) setIdentityToken(`${btoa('{}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`); });
+/** What closing the window does: the browser asks by its own event, the Mac app when a page still has something unsaved. */
+const closing = () => {
+  const [browser, app] = [!window.dispatchEvent(new Event('beforeunload', {cancelable: true})), openPageIds().some(pageHasUnsavedEdits)].map((asks) => asks ? 'asks' : 'closes');
+  return browser === app ? browser : `browser ${browser}, app ${app}`;
+};
+const allStored = () => waitFor(() => expect(closing()).toBe('closes'));
+/** Waits for a message and follows it. */
+const show = async (message: string) => {
+  const text = await screen.findByText(message);
+  await act(async () => { fireEvent.click(within(text.parentElement!).getByRole('button', {name: 'Show'})); });
+};
+/** It fades out. */
+const nothingSaid = () => waitFor(() => expect(screen.queryByText(/saved yet|couldn’t be saved/)).toBeNull());
+const copyShown = async () => { await show('Some of your text couldn’t be saved'); await screen.findByRole('button', {name: 'Save as a new page'}); };
+const discard = async () => {
+  fireEvent.click(screen.getByRole('button', {name: 'Discard'}));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', {name: 'Discard'}));
+  await allStored();
+};
+
+let stop: () => void;
+beforeEach(async () => {
+  books = library();
+  stop = saveWhenPageCloses();
+  view = render(<Library />);
+  await waitFor(() => expect(nav.pages.length).toBeGreaterThan(1));
+  await go('a');
+  books.sent.length = 0;
+});
+afterEach(async () => {
+  await again();
+  await allStored(); // nothing of one test is left for the next one
+  await nothingSaid();
+  cleanup(); stop();
+  await signIn(null);
+  setServerUrlOverride(null); localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/');
+});
+
+it('keeps what was typed before leaving, says so after a moment, and stores it once it can', async () => {
+  books.answers(503, 503);
+  await type('second', 'my ');
+  name('Plan');
+  await go('b');
+  await settle(1000);
+  expect(screen.queryByText(/saved yet/)).toBeNull(); // it can settle by itself
+  expect(closing()).toBe('asks');
+  expect(anyPageSavePending()).toBe(true);
+  await screen.findByText('“Plan” isn’t saved yet');
+  await again();
+  await allStored();
+  expect(books.lines('a')).toEqual(['first', 'my second']);
+  expect(books.pages.get('a')!.name).toBe('Plan');
+  await nothingSaid();
+  expect(anyPageSavePending()).toBe(false);
+});
+
+it('sends only what is missing, once, also if the answer was lost', async () => {
+  books.answers(503);
+  await type('second', 'my ');
+  await go('b');
+  books.change('a', (doc) => blockText(rootBlocks(doc).get(0))!.insert(0, 'their '));
+  books.pages.set('a', {...books.pages.get('a')!, name: 'Theirs'});
+  await settle();
+  books.sent.length = 0;
+  books.answers('lost');
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await allStored();
+  expect(books.sent).toEqual(['text']);
+  expect(books.lines('a')).toEqual(['their first', 'my second']);
+  expect(books.pages.get('a')!.name).toBe('Theirs');
+});
+
+it.each([['can’t be reached', 503 as const], ['can be read', 'ok' as const]])('shows it when the page is opened again while the library %s', async (_, reads) => {
+  books.answers(503, reads);
+  await type('second', 'my ');
+  name('Plan');
+  await go('b');
+  await act(async () => nav.selectPage('a'));
+  await waitFor(() => expect(lines()).toEqual(['first', 'my second']));
+  expect(title().value).toBe('Plan');
+  expect(closing()).toBe('asks');
+  await type('my second', 'all ');
+  await go('b');
+  expect(closing()).toBe('asks');
+  await again();
+  await allStored();
+  expect(books.lines('a')).toEqual(['first', 'all my second']);
+  expect(books.pages.get('a')!.name).toBe('Plan');
+});
+
+it('asks before closing and quitting only while something is unsaved', async () => {
+  expect(closing()).toBe('closes');
+  await type('second', 'my ');
+  expect(closing()).toBe('asks');
+  await allStored(); // the page itself saves it
+  books.answers(503);
+  await type('my second', 'all ');
+  await go('b');
+  await expect(act(() => saveBeforeLeaving())).resolves.toBe('failed');
+  books.answers('ok');
+  await expect(act(() => saveBeforeLeaving())).resolves.toBe('saved');
+  expect(books.lines('a')).toEqual(['first', 'all my second']);
+});
+
+it('sends the text but not the title when the window closes anyway', async () => {
+  books.answers(503);
+  await type('second', 'my ');
+  name('Plan');
+  await go('b');
+  await settle();
+  books.answers('ok');
+  books.sent.length = 0;
+  await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  expect(books.sent).toContain('text');
+  expect(books.sent).not.toContain('title');
+});
+
+const replaced = () => books.pages.set('a', {...books.put('a', 'A', [books.text('all new')]), rev: 9, contentEpoch: 1});
+it.each<[string, () => unknown]>([
+  ['the line was deleted', () => books.change('a', (doc) => rootBlocks(doc).delete(1, 1))],
+  ['the page was replaced', replaced],
+  ['the page is gone', () => books.pages.delete('a')],
+  ['the page is in the Trash', () => books.pages.set('a', {...books.pages.get('a')!, deletedAt: '2026-01-02'})],
+  ['they may only read it now', () => books.pages.set('a', {...books.pages.get('a')!, access: {edit: false}} as StoredPage)],
+  ['the change is refused', () => books.answers(403)],
+])('offers it as a copy when %s', async (_, happens) => {
+  books.answers(503);
+  await type('second', 'my ');
+  await go('b');
+  happens();
+  const [before, refused] = [books.pages.get('a') && books.lines('a'), _ === 'the change is refused'];
+  if (!refused) books.answers('ok');
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await copyShown();
+  expect(lines()).toEqual(['my second']);
+  screen.getByText('“A” can’t take this any more. What you wrote is still here.');
+  expect(closing()).toBe('asks');
+  expect(books.pages.get('a') && books.lines('a')).toEqual(before);
+  const requests = books.sent.length;
+  await settle(1500);
+  expect(books.sent.length).toBe(requests); // it isn't tried again
+  books.answers('ok');
+  fireEvent.click(screen.getByRole('button', {name: 'Save as a new page'}));
+  await waitFor(() => expect(books.pages.get('p1') && books.lines('p1')).toEqual(['my second']));
+  await allStored();
+});
+
+it('offers a line of somebody else that only got a tick, or lost a word', async () => {
+  books.put('a', 'A', [books.text('second', {type: 'todo'}), books.text('two words'), books.text('not this')]);
+  await go('b'); await go('a');
+  books.answers(503);
+  await act(async () => { fireEvent.click(document.querySelector('[role="checkbox"], input[type="checkbox"]')!); });
+  await type('two words', '');
+  const el = document.activeElement!;
+  getSelection()!.setBaseAndExtent(el.firstChild!.firstChild ?? el.firstChild!, 0, el.firstChild!.firstChild ?? el.firstChild!, 4);
+  await act(async () => { el.dispatchEvent(new InputEvent('beforeinput', {inputType: 'deleteContentBackward', bubbles: true, cancelable: true})); });
+  expect(lines()[1]).toBe('words');
+  await go('b');
+  replaced();
+  await again();
+  await copyShown();
+  expect(lines()).toEqual(['second', 'words']);
+  await discard();
+});
+
+it('keeps it from everybody else, and stores it when its writer is back', async () => {
+  await signIn('mira');
+  await go('b'); await go('a');
+  books.answers(503);
+  await type('second', 'my ');
+  await go('b');
+  await screen.findByText('“A” isn’t saved yet');
+  await signIn('noor');
+  await nothingSaid();
+  await again();
+  await go('a');
+  expect(lines()).toEqual(['first', 'second']);
+  await signIn(null);
+  await settle(1200);
+  expect(books.lines('a')).toEqual(['first', 'second']);
+  await signIn('mira');
+  await waitFor(() => expect(books.lines('a')).toEqual(['first', 'my second']));
+  await allStored();
+});
+
+it('waits for its own library', async () => {
+  books.answers(503);
+  await type('second', 'my ');
+  await go('b');
+  const first = books;
+  const change = (to: string | null, next: typeof books) => act(async () => { setServerUrlOverride(to); books = next; view.rerender(<Library />); });
+  await change('https://second.example', library());
+  first.answers('ok');
+  await act(async () => nav.selectPage('a'));
+  await waitFor(() => expect(lines()).toEqual(['first', 'second']));
+  expect(first.lines('a')).toEqual(['first', 'second']);
+  await show('A page isn’t saved yet');
+  expect(getServerUrlOverride()).toBeNull();
+  await change(null, first);
+  await waitFor(() => expect(lines()).toEqual(['first', 'my second']));
+  await allStored();
+  expect(first.lines('a')).toEqual(['first', 'my second']);
+});
+
+it('leaves a title alone that somebody else has given since, and offers the typed one', async () => {
+  books.answers(503);
+  name('Mine');
+  await go('b');
+  books.pages.set('a', {...books.pages.get('a')!, name: 'Theirs'});
+  await again();
+  await copyShown();
+  expect(title().value).toBe('Mine');
+  screen.getByText('“Theirs” can’t take this any more. What you wrote is still here.');
+  expect(books.pages.get('a')!.name).toBe('Theirs');
+  await discard();
+});
+
+it('has one message for several pages, and shows the one that was left last', async () => {
+  books.answers(503);
+  await type('second', 'my ');
+  await go('b');
+  name('Bee');
+  await go('c');
+  await show('2 pages aren’t saved yet');
+  await waitFor(() => expect(title().value).toBe('Bee'));
+  await screen.findByText('“A” isn’t saved yet');
+  await again();
+  await waitFor(() => expect(books.pages.get('b')!.name).toBe('Bee'));
+  await allStored();
+  expect(books.lines('a')).toEqual(['first', 'my second']);
+});

@@ -10,6 +10,7 @@ import {pageLinks} from '@/lib/pageLinks';
 import {openPageIds, pageHasUnsavedEdits} from '@/lib/pageSaveStatus';
 import {personLeft} from '@/lib/person';
 import {saveBeforeLeaving} from '@/lib/saveBeforeLeaving';
+import {unsavedPage} from '@/lib/unsavedPages';
 import {ConfirmProvider, I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
 import {NavigationProvider, useNavigation, type NavigationContextValue} from '@/providers/NavigationProvider';
 import {PaneDocument} from '../PaneDocument';
@@ -128,7 +129,13 @@ const type = async (text: string) => {
 const name = (text: string) => fireEvent.change(title(), {target: {value: text}});
 
 beforeEach(() => { books = library(); showToast.mockClear(); });
-afterEach(() => { cleanup(); setIconPersister(null); localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/'); });
+afterEach(async () => {
+  cleanup();
+  // The window is gone, and with it what a page that was still open had to store.
+  await Promise.resolve();
+  for (const id of ['old', 'other', ...books.made()]) unsavedPage(id)?.take();
+  setIconPersister(null); localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/');
+});
 
 it('is there at once, and hands title, text and cursor to the page when that has loaded', async () => {
   await open();

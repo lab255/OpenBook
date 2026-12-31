@@ -187,3 +187,37 @@ test('a picture chosen, and a page made with [[, while the library gets the page
   const parent = pages.find(({name}) => name === 'Its child')?.parentId;
   await expect(page).toHaveURL(new RegExp(parent!));
 });
+
+// Not a new page, but the same browsers: leaving is what they do differently.
+test('what you typed before leaving a page is kept until it is saved, and closing asks until then', {tag: ['@shell']}, async ({page, request}) => {
+  await newPage(request, 'Other');
+  const text = await openPage(page, request, 'Before');
+  const id = new URL(page.url()).searchParams.get('page') ?? page.url().match(/[0-9a-f-]{36}/)![0];
+  const asked: string[] = [];
+  page.on('dialog', (dialog) => { asked.push(dialog.type()); void dialog.dismiss(); });
+  let down = true;
+  await page.route('**/api/pages/**', (route) => down && route.request().method() !== 'GET' ? route.abort() : route.fallback());
+  await text.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' more');
+  await page.getByRole('treeitem', {name: 'Other'}).first().click();
+  await expect(page.getByLabel('Page title')).toHaveValue('Other');
+  const message = page.locator('[data-toast-id]');
+  await expect(message).toContainText('“Before” isn’t saved yet');
+  await page.close({runBeforeUnload: true});
+  await expect.poll(() => asked).toEqual(['beforeunload']);
+
+  await message.getByRole('button', {name: 'Show'}).click();
+  await expect(text).toHaveText('Line one more');
+  await expect(message).toHaveCount(0);
+  await page.getByRole('treeitem', {name: 'Other'}).first().click();
+  await expect(page.getByLabel('Page title')).toHaveValue('Other');
+  down = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(async () => JSON.stringify((await (await request.get(`${SERVER}/api/pages/${id}`)).json()).data.blockdoc.blocks)).toContain('Line one more');
+  await expect(message).toHaveCount(0);
+  const closed = page.waitForEvent('close');
+  await page.close({runBeforeUnload: true});
+  await closed;
+  expect(asked).toHaveLength(1);
+});

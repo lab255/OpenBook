@@ -36,6 +36,10 @@ export const SAVER_BACKSTOP_MS = 8_000;
 /** Three stale-base attempts exhausted; retry only after a new edit. */
 export class SaveRetryLimitError extends Error {}
 
+/** `since`: from where on each author's part of the document is unsaved. `deleted`: what was taken
+ *  out of it, as author, start and length. */
+export interface UnsavedEdits { since: Map<number, number>; deleted: Array<[client: number, clock: number, length: number]> }
+
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
@@ -46,6 +50,8 @@ export interface SaverConnection {
   /** Work done here that the server hasn't confirmed. Opening a page is not work, and
    *  neither is what a peer typed: they save that themselves. */
   hasUnsavedEdits(): boolean;
+  /** Those edits, also after `disconnect` and while writing isn't possible. Null: there are none. */
+  unsavedEdits(): UnsavedEdits | null;
   suspendConflict(error: PageRevisionConflictError): void;
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
@@ -489,6 +495,15 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     hasUnsavedOwnChanges: () => derive().own,
     hasUnsavedChanges: () => derive().missing,
     hasUnsavedEdits: () => opts.canWrite && !contains(checkpoint.durable, checkpoint.edits),
+    unsavedEdits() {
+      const {durable, edits} = checkpoint;
+      if (contains(durable, edits)) return null;
+      const from = (client: number) => durable.sv.get(client) ?? 0;
+      return {
+        since: new Map([...edits.sv].filter(([client, clock]) => clock > from(client)).map(([client]) => [client, from(client)])),
+        deleted: [...edits.ds.clients].flatMap(([client, ranges]) => ranges.map(({clock, len}): [number, number, number] => [client, clock, len])),
+      };
+    },
     suspendConflict(error) { checkpoint.conflict = error; checkpoint.lastFailure = error; cancel(); refreshStatus(); },
     observeServerSnapshot(update) {
       if (disposed || !opts.canWrite) return;

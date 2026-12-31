@@ -135,7 +135,8 @@ export function followText(from: Y.Doc, to: Y.Doc, moved: Map<string, string>): 
   });
 }
 
-const docOf = async (client: DataClient, {id, data}: StoredPage): Promise<Y.Doc> => data.blockdoc
+/** The document of a page as it is stored. */
+export const docOf = async (client: DataClient, {id, data}: StoredPage): Promise<Y.Doc> => data.blockdoc
   ? decodeSnapshot(data.blockdoc as BlockDocSnapshot)
   : openLegacyPage(id, data, (linked) => client.getPage(linked));
 

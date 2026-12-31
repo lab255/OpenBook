@@ -31,6 +31,7 @@ test('what you just typed is stored after reloading or closing the tab at once',
   await page.keyboard.press('End');
   await page.keyboard.type('Then closed.');
   await page.context().newPage();
+  page.once('dialog', (dialog) => void dialog.accept()); // the browser asks, as it isn't saved yet
   await page.close({runBeforeUnload: true});
   await expectStored('Then closed.');
 });
