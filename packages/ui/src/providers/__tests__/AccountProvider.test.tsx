@@ -1,7 +1,7 @@
-import React, {useEffect} from 'react';
+import React, {useEffect, useSyncExternalStore} from 'react';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {renderHook, act, waitFor, cleanup, fireEvent, screen} from '@testing-library/react';
-import {API, AccountClient, decodeIdentity, getIdentityCredential, setForwardingAudience, setIdentityToken} from '@book.dev/sdk';
+import {API, AccountClient, decodeIdentity, getIdentityCredential, getServerUrlOverride, onServerOverrideChange, setForwardingAudience, setIdentityToken, setServerUrlOverride} from '@book.dev/sdk';
 import {ACCOUNT_CHANNEL, AccountProvider, useAccount} from '../AccountProvider';
 import {PlatformCapabilitiesProvider, type AccountSecretStore, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import {PreferencesProvider, usePreferences} from '../PreferencesProvider';
@@ -43,6 +43,8 @@ let settingsPuts: Array<{token: string; settings: Record<string, unknown>}> = []
 //    `workspaces` key, or the new `libraries` key, and assert the client dual-reads.
 const serverBlobs = new Map<string, {settings: Record<string, unknown>; updatedAt: string}>();
 const failSettingsGet = new Set<string>();
+//  • keepSettings — the service keeps what is sent, as the real one does.
+let keepSettings = false;
 //  • holdSettings — tokens whose next settings answer waits, to make it a late one.
 const holdSettings = new Map<string, Promise<void>>();
 //  • holdIdentity — the same for the next identity answer.
@@ -135,6 +137,7 @@ function installFetchStub(): void {
             /* ignore */
           }
           settingsPuts.push({token: tok, settings});
+          if (keepSettings) serverBlobs.set(tok, {settings, updatedAt: new Date().toISOString()});
           return jsonResponse(200, {updatedAt: new Date().toISOString()});
         }
         if (failSettingsGet.has(tok)) return jsonResponse(500, {}); // forced transient failure
@@ -188,6 +191,7 @@ beforeEach(() => {
   settingsPuts = [];
   serverBlobs.clear();
   failSettingsGet.clear();
+  keepSettings = false;
   holdSettings.clear();
   holdIdentity.clear();
   refuseSettings.clear();
@@ -1679,7 +1683,7 @@ describe('AccountProvider — signing in again', () => {
       await signInAs(again, 'tok-work-new');
       expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'Added']);
       expect(names(putsFor('tok-work-new').slice(-1)[0].settings.libraries as Array<{name: string}>)).toContain('Added');
-      expect(localStorage.getItem('openbook.accounts')).not.toContain('sentLibraryIds');
+      expect(localStorage.getItem('openbook.accounts')).not.toContain('unsentLibraries');
     });
 
     it('include the one whose save was the first to be refused', async () => {
@@ -1752,6 +1756,144 @@ describe('AccountProvider — signing in again', () => {
       serverBlobs.set('tok-work-new', {settings: {libraries: [{...SHARED, id: 'n', name: 'Newer', serverUrl: 'https://newer.example'}]}, updatedAt: new Date().toISOString()});
       await signInAs(result, 'tok-work-new');
       expect(names(result.current.library.libraries)).toEqual(['My Library', 'Newer']);
+    });
+  });
+
+  describe('a library that is connected while signed in', () => {
+    const SHARED = {id: 'shared', icon: '📚', name: 'Shared', serverUrl: 'https://shared.example'};
+    const RECIPES = {name: 'Recipes', icon: '🍲', serverUrl: 'https://recipes.example'};
+    type Listed = {id: string; name: string; icon: string; serverUrl: string | null};
+    /** Everything starts anew when another library is opened, as in the app. */
+    const AppWrapper = ({children}: {children: React.ReactNode}) => {
+      const open = useSyncExternalStore(onServerOverrideChange, getServerUrlOverride);
+      const [Inner] = React.useState(() => makeWrapper());
+      return <Inner key={open ?? 'local'}>{children}</Inner>;
+    };
+    const app = () => renderHook(() => ({account: useAccount(), library: useLibrary()}), {wrapper: AppWrapper}).result;
+    type App = ReturnType<typeof app>;
+    const settled = async (result: App): Promise<void> => {
+      await waitFor(() => expect(result.current.account.token).toBe('tok-work'));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+    };
+    const signIn = async (result: App): Promise<void> => {
+      act(() => result.current.account.submitCode('tok-work'));
+      await settled(result);
+    };
+    const connect = (result: App, library: typeof RECIPES): void => act(() => {
+      result.current.library.addLibrary(library);
+      setServerUrlOverride(library.serverUrl);
+    });
+    const open = (result: App, name: string): void =>
+      act(() => result.current.library.selectLibrary(result.current.library.libraries.find((lib) => lib.name === name)!.id));
+    const onServer = (): Listed[] => serverBlobs.get('tok-work')!.settings.libraries as Listed[];
+    const elsewhere = (libraries: Listed[]): void =>
+      void serverBlobs.set('tok-work', {settings: {libraries}, updatedAt: new Date().toISOString()});
+    const names = (list: Array<{name: string}>): string[] => list.map((lib) => lib.name);
+    beforeEach(() => {
+      keepSettings = true;
+      elsewhere([{id: 'local', icon: '🏡', name: 'My Library', serverUrl: null}, SHARED]);
+    });
+    afterEach(() => setServerUrlOverride(null));
+
+    it('keeps its name and icon, reaches the account, and is still there back home', async () => {
+      const result = app();
+      await signIn(result);
+      connect(result, RECIPES);
+      await settled(result);
+      expect(result.current.library.library).toMatchObject(RECIPES);
+      expect(onServer().find((lib) => lib.serverUrl === RECIPES.serverUrl)).toMatchObject(RECIPES);
+      open(result, 'My Library');
+      await settled(result);
+      expect(names(result.current.library.libraries)).toEqual(['My Library', 'Shared', 'Recipes']);
+    });
+
+    it('reaches an account that has no list yet, without what was here before', async () => {
+      serverBlobs.delete('tok-work');
+      localStorage.setItem('openbook.libraries', JSON.stringify([{...SHARED, id: 'before', name: 'Before'}]));
+      const result = app();
+      act(() => result.current.account.submitCode('tok-personal'));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+      await signIn(result);
+      connect(result, RECIPES);
+      await settled(result);
+      expect(names(onServer())).toEqual(['Recipes']);
+    });
+
+    it('is sent at the next start when the account could not be reached', async () => {
+      const result = app();
+      await signIn(result);
+      failSettingsGet.add('tok-work');
+      connect(result, RECIPES);
+      await waitFor(() => expect(result.current.account.status).toBe('error'));
+      expect(result.current.library.library).toMatchObject(RECIPES);
+      failSettingsGet.clear();
+      cleanup();
+      const again = app();
+      await settled(again);
+      expect(names(onServer())).toEqual(['My Library', 'Shared', 'Recipes']);
+    });
+
+    it('stays off the list once another device removed it', async () => {
+      const result = app();
+      await signIn(result);
+      connect(result, RECIPES);
+      await settled(result);
+      open(result, 'My Library');
+      await settled(result);
+      elsewhere(onServer().filter((lib) => lib.name !== 'Recipes'));
+      settingsPuts = [];
+      cleanup();
+      const again = app();
+      await settled(again);
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared']);
+      expect(settingsPuts).toEqual([]);
+    });
+
+    it('does not bring back what was removed here just before', async () => {
+      const result = app();
+      await signIn(result);
+      act(() => result.current.library.removeLibrary('shared'));
+      connect(result, RECIPES);
+      await settled(result);
+      expect(names(result.current.library.libraries)).toEqual(['My Library', 'Recipes']);
+      expect(names(onServer())).toEqual(['My Library', 'Recipes']);
+    });
+
+    it('takes nothing off the account when the list on this device was lost', async () => {
+      const result = app();
+      await signIn(result);
+      cleanup();
+      localStorage.removeItem('openbook.libraries');
+      settingsPuts = [];
+      failSettingsGet.add('tok-work'); // not even when the account answers only later
+      const offline = app();
+      await waitFor(() => expect(offline.current.account.status).toBe('error'));
+      cleanup();
+      failSettingsGet.clear();
+      const again = app();
+      await settled(again);
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared']);
+      expect(settingsPuts).toEqual([]);
+    });
+
+    it('goes to the account in use, not to the next one', async () => {
+      const result = app();
+      await signIn(result);
+      failSettingsGet.add('tok-work');
+      connect(result, RECIPES);
+      await waitFor(() => expect(result.current.account.status).toBe('error'));
+      act(() => result.current.account.submitCode('tok-personal'));
+      await waitFor(() => expect(result.current.account.token).toBe('tok-personal'));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+      cleanup();
+      const again = app();
+      await waitFor(() => expect(again.current.account.status).toBe('connected'));
+      expect(JSON.stringify(putsFor('tok-personal'))).not.toContain('Recipes');
+      failSettingsGet.clear();
+      const work = again.current.account.accounts.find((a) => a.email === 'work@corp.example')!.id;
+      act(() => again.current.account.setActiveAccount(work));
+      await settled(again);
+      expect(names(onServer())).toEqual(['My Library', 'Shared', 'Recipes']);
     });
   });
 });

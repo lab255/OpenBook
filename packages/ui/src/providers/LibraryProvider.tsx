@@ -5,6 +5,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {getServerUrlOverride, onServerOverrideChange, setServerUrlOverride} from '@book.dev/sdk';
@@ -71,6 +72,16 @@ export const libraryHostLabel = (serverUrl: string | null): string => {
     return new URL(serverUrl).host || serverUrl;
   } catch {
     return serverUrl;
+  }
+};
+
+/** The list as it is stored now, or null when there is none that can be read. */
+export const storedLibraries = (): Library[] | null => {
+  try {
+    const list = JSON.parse(localStorage.getItem(LIBRARIES_KEY) ?? 'null') as unknown;
+    return Array.isArray(list) && list.length > 0 ? list.filter(isLibrary) : null;
+  } catch {
+    return null;
   }
 };
 
@@ -167,12 +178,19 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [libraries, setLibraries] = useState<Library[]>([LOCAL_LIBRARY]);
   const [currentId, setCurrentId] = useState<string>(LOCAL_LIBRARY.id);
 
+  const listRef = useRef(libraries);
+  /** Stores a change at once: opening another library right after it ends this provider. */
+  const change = useCallback((next: Library[]): void => {
+    listRef.current = next;
+    writeLibraries(next);
+    setLibraries(next);
+  }, []);
+
   useEffect(() => {
     const list = readLibraries();
-    setLibraries(list);
     setCurrentId(currentIdFor(list));
-    writeLibraries(list);
-  }, []);
+    change(list);
+  }, [change]);
 
   // In the web app this provider stays while another library opens, also one that nobody
   // selected here: go along with it.
@@ -213,44 +231,44 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
 
   const addLibrary = useCallback(
     (input: {name: string; serverUrl: string | null; icon?: string}): Library => {
-      const trimmedUrl = input.serverUrl?.trim();
+      const serverUrl = input.serverUrl?.trim() || null;
+      const name = input.name.trim();
+      const icon = input.icon?.trim();
+      // An address is on the list once. A new name or icon for it makes a new entry in
+      // place of the old one, so that the account hears of it.
+      const known = serverUrl === null ? undefined : listRef.current.find((l) => l.serverUrl === serverUrl);
+      if (known && (!name || name === known.name) && (!icon || icon === known.icon)) return known;
       const lib: Library = {
         id: makeId(),
-        icon: input.icon?.trim() || '📓',
-        name: input.name.trim() || libraryHostLabel(trimmedUrl || null),
-        serverUrl: trimmedUrl && trimmedUrl.length > 0 ? trimmedUrl : null,
+        icon: icon || known?.icon || '📓',
+        name: name || known?.name || libraryHostLabel(serverUrl),
+        serverUrl,
       };
-      setLibraries((prev) => {
-        const next = [...prev, lib];
-        writeLibraries(next);
-        return next;
-      });
+      const next = known ? listRef.current.map((l) => (l === known ? lib : l)) : [...listRef.current, lib];
+      change(next);
+      setCurrentId(currentIdFor(next));
       return lib;
     },
-    [],
+    [change],
   );
 
   const removeLibrary = useCallback(
     (id: string) => {
-      setLibraries((prev) => {
-        if (prev.length <= 1 || id === currentId) return prev;
-        const next = prev.filter((l) => l.id !== id);
-        writeLibraries(next);
-        forgetServerOf(prev, id, next);
-        return next;
-      });
+      const before = listRef.current;
+      if (before.length <= 1 || id === currentId) return;
+      const next = before.filter((l) => l.id !== id);
+      change(next);
+      forgetServerOf(before, id, next);
     },
-    [currentId],
+    [change, currentId],
   );
 
   const updateLibrary = useCallback((id: string, patch: Partial<Omit<Library, 'id'>>) => {
-    setLibraries((prev) => {
-      const next = prev.map((l) => (l.id === id ? {...l, ...patch} : l));
-      writeLibraries(next);
-      forgetServerOf(prev, id, next);
-      return next;
-    });
-  }, []);
+    const before = listRef.current;
+    const next = before.map((l) => (l.id === id ? {...l, ...patch} : l));
+    change(next);
+    forgetServerOf(before, id, next);
+  }, [change]);
 
   const replaceLibraries = useCallback((incoming: Library[]): Library[] => {
     let list = (Array.isArray(incoming) ? incoming : []).filter(isLibrary);
@@ -261,14 +279,13 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     if (override && !list.some((l) => sameTarget(l.serverUrl, override))) {
       list = [...list, {id: makeId(), icon: '🌐', name: libraryHostLabel(override), serverUrl: override}];
     }
-    setLibraries(list);
+    change(list);
     // Re-resolve which one is active by server (ids may differ across devices).
     setCurrentId(currentIdFor(list));
-    writeLibraries(list);
     // Return the stored list so account sync can baseline against the exact shape
     // (incl. a synthesized override library's random id) the push will serialize.
     return list;
-  }, []);
+  }, [change]);
 
   const value = useMemo<LibraryContext>(
     () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries}),
