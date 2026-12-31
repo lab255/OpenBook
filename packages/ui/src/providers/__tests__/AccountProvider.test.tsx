@@ -1876,6 +1876,136 @@ describe('AccountProvider — signing in again', () => {
       expect(settingsPuts).toEqual([]);
     });
 
+    const LOCAL: Listed = {id: 'local', icon: '🏡', name: 'My Library', serverUrl: null};
+    const sent = (check: () => void): Promise<void> => waitFor(check, {timeout: 4_000});
+    /** Two windows of the same app: they share what is stored, not what they show. */
+    const twoWindows = async (): Promise<[App, App]> => {
+      const one = app();
+      await signIn(one);
+      const two = app();
+      await settled(two);
+      return [one, two];
+    };
+    const restart = async (): Promise<App> => {
+      cleanup();
+      const again = app();
+      await settled(again);
+      return again;
+    };
+
+    it('stays when another window connects one, too', async () => {
+      const [one, two] = await twoWindows();
+      act(() => void one.current.library.addLibrary(RECIPES));
+      await sent(() => expect(names(onServer())).toContain('Recipes'));
+      connect(two, {name: 'Garden', icon: '🌱', serverUrl: 'https://garden.example'});
+      await settled(two);
+      const all = ['My Library', 'Shared', 'Recipes', 'Garden'];
+      await sent(() => expect(names(onServer())).toEqual(all));
+      expect(names((await restart()).current.library.libraries)).toEqual(all);
+      expect(names(onServer())).toEqual(all);
+    });
+
+    it.each([['at once', false], ['once it is sent', true]])('stays when another window changes an icon and closes %s', async (_when, wait) => {
+      const [one, two] = await twoWindows();
+      act(() => void one.current.library.addLibrary(RECIPES));
+      await sent(() => expect(names(onServer())).toContain('Recipes'));
+      act(() => two.current.library.updateLibrary('shared', {icon: '🎈'}));
+      if (wait) await sent(() => expect(onServer().find((lib) => lib.id === 'shared')?.icon).toBe('🎈'));
+      const again = await restart();
+      for (const list of [again.current.library.libraries, onServer()]) {
+        expect(names(list)).toEqual(['My Library', 'Shared', 'Recipes']);
+        expect(list.find((lib) => lib.id === 'shared')?.icon).toBe('🎈');
+      }
+    });
+
+    it('stays away once another window removed it', async () => {
+      const [one, two] = await twoWindows();
+      act(() => one.current.library.removeLibrary('shared'));
+      await sent(() => expect(names(onServer())).toEqual(['My Library']));
+      act(() => two.current.library.updateLibrary('shared', {icon: '🎈'})); // still shown there
+      act(() => void two.current.library.addLibrary(RECIPES));
+      await sent(() => expect(names(onServer())).toEqual(['My Library', 'Recipes']));
+      expect(names(two.current.library.libraries)).toEqual(['My Library', 'Recipes']);
+      expect(names((await restart()).current.library.libraries)).toEqual(['My Library', 'Recipes']);
+    });
+
+    it('goes to no other account when two windows use different ones', async () => {
+      serverBlobs.set('tok-personal', {settings: {libraries: [LOCAL, {...SHARED, id: 'home', name: 'Home', serverUrl: 'https://home.example'}]}, updatedAt: new Date().toISOString()});
+      const [one, two] = await twoWindows();
+      act(() => one.current.account.submitCode('tok-personal'));
+      await waitFor(() => expect(one.current.account.token).toBe('tok-personal'));
+      await waitFor(() => expect(one.current.account.status).toBe('connected'));
+      act(() => void two.current.library.addLibrary(RECIPES)); // still in the first account there
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      act(() => two.current.account.syncNow());
+      await settled(two);
+      act(() => one.current.account.syncNow());
+      await waitFor(() => expect(one.current.account.status).toBe('connected'));
+      expect(names(onServer())).not.toContain('Home');
+      expect(names(serverBlobs.get('tok-personal')!.settings.libraries as Listed[])).not.toContain('Shared');
+      expect(names(serverBlobs.get('tok-personal')!.settings.libraries as Listed[])).toContain('Home');
+    });
+
+    it('is sent when it is open at the first start that keeps track', async () => {
+      const result = app();
+      await signIn(result);
+      cleanup();
+      localStorage.setItem('openbook.accounts', JSON.stringify(readIndex().map((row) => ({...row, sentLibraries: undefined}))));
+      localStorage.setItem('openbook.libraries', JSON.stringify([LOCAL, SHARED, {...RECIPES, id: 'r'}, {...RECIPES, id: 'q', name: 'Old', serverUrl: 'https://old.example'}]));
+      setServerUrlOverride(RECIPES.serverUrl);
+      const again = app();
+      await settled(again);
+      open(again, 'My Library');
+      await settled(again);
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'Recipes']);
+      expect(names(onServer())).toEqual(['My Library', 'Shared', 'Recipes']);
+    });
+
+    it('is not sent again by the next change when another device removed it while it is open', async () => {
+      const result = app();
+      await signIn(result);
+      connect(result, RECIPES);
+      await settled(result);
+      elsewhere(onServer().filter((lib) => lib.name !== 'Recipes'));
+      const again = await restart();
+      expect(again.current.library.library).toMatchObject(RECIPES); // it is still the open one
+      act(() => void again.current.library.addLibrary({name: 'New', serverUrl: 'https://new.example'}));
+      await sent(() => expect(names(onServer())).toEqual(['My Library', 'Shared', 'New']));
+      open(again, 'My Library');
+      await settled(again);
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'New']);
+      connect(again, RECIPES); // but it can be added again
+      await settled(again);
+      expect(names(onServer())).toEqual(['My Library', 'Shared', 'New', 'Recipes']);
+    });
+
+    it('stays away when it was removed just before another account was chosen', async () => {
+      const result = app();
+      act(() => result.current.account.submitCode('tok-personal'));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+      const personal = result.current.account.activeAccountId!;
+      await signIn(result);
+      const work = result.current.account.activeAccountId!;
+      act(() => result.current.library.removeLibrary('shared'));
+      act(() => result.current.account.setActiveAccount(personal));
+      await waitFor(() => expect(result.current.account.token).toBe('tok-personal'));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+      act(() => result.current.account.setActiveAccount(work));
+      await settled(result);
+      expect(names(result.current.library.libraries)).toEqual(['My Library']);
+      expect(names(onServer())).toEqual(['My Library']);
+    });
+
+    it('keeps a new name given just before another library is opened', async () => {
+      const result = app();
+      await signIn(result);
+      act(() => result.current.library.updateLibrary('shared', {name: 'Renamed'}));
+      open(result, 'Renamed');
+      await settled(result);
+      expect(names(result.current.library.libraries)).toEqual(['My Library', 'Renamed']);
+      expect(names(onServer())).toEqual(['My Library', 'Renamed']);
+    });
+
     it('goes to the account in use, not to the next one', async () => {
       const result = app();
       await signIn(result);
