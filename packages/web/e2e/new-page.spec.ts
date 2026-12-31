@@ -212,6 +212,7 @@ test('what you typed before leaving a page is kept until it is saved, and closin
   await expect(message).toHaveCount(0);
   await page.getByRole('treeitem', {name: 'Other'}).first().click();
   await expect(page.getByLabel('Page title')).toHaveValue('Other');
+  await expect(message).toContainText('“Before” isn’t saved yet'); // so that it can go once it is saved
   down = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(async () => JSON.stringify((await (await request.get(`${SERVER}/api/pages/${id}`)).json()).data.blockdoc.blocks)).toContain('Line one more');
