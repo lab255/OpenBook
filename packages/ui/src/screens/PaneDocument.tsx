@@ -3,9 +3,8 @@ import {flushSync} from 'react-dom';
 import {bringPage, followText, keepPage, storeNewPage, trashNewPage} from '@/blockeditor/newPageText';
 import {domToOffset} from '@/blockeditor/richtext';
 import HeldPageCover from '@/components/HeldPageCover';
-import {changeNewPage, isNewPage, nameFor, newPage, showNewPage, useNewPage, type NewPage} from '@/lib/newPage';
+import {changeNewPage, chosenIcon, isNewPage, newPage, placeTitle, showNewPage, useNewPage, type NewPage} from '@/lib/newPage';
 import {useLastPerson} from '@/lib/person';
-import {DEFAULT_PAGE_ICON} from '@/lib/pageIcon';
 import {useConfirm, useTranslation} from '@/providers';
 import {ArrivingPage, type Arrival} from './arrivingPage';
 import ConnectedPageDocument from './ConnectedPageDocument';
@@ -30,19 +29,20 @@ function cursorIn(root: HTMLElement): Cursor {
 function handOver(standIn: NewPage, root: HTMLElement, {doc, page, titleRef, editorRef}: Arrival): void {
   const cursor = cursorIn(root);
   const {title = '', onTitleChange, onTitleActiveChange, onIconChange} = page.current;
-  const name = nameFor(standIn, title);
+  const {name, lead} = placeTitle(standIn, title);
+  const icon = chosenIcon(standIn);
   // Both are there for a moment, so that the focus goes from one to the other directly.
   flushSync(() => changeNewPage(standIn.id, {state: 'arrived'}));
   const kept = keepPage(standIn, doc);
   let moved = new Map<string, string>();
   flushSync(() => {
     editorRef.current?.takeIn?.(() => {
-      moved = bringPage(standIn, doc, name === undefined ? standIn.title : '');
+      moved = bringPage(standIn, doc, lead);
       const block = cursor && 'block' in cursor && moved.get(cursor.block);
       return block ? {blockId: block, offset: cursor.offset} : null;
     });
     followText(standIn.doc, doc, moved);
-    if (standIn.icon !== DEFAULT_PAGE_ICON) onIconChange?.(standIn.icon);
+    if (icon) onIconChange?.(icon);
     if (cursor && 'title' in cursor) titleRef.current?.takeIn(name ?? title, ...cursor.title);
     else if (name !== undefined && name !== title) {
       onTitleChange?.(name);

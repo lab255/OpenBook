@@ -29,10 +29,14 @@ export interface NewPage {
   state: 'making' | 'open' | 'storing' | 'arrived' | 'failed';
   /** What was sent to its page in the library without an answer. It can be there already. */
   sent?: {blocks: string[]; names: string[]};
+  /** What its page in the library had already when it was left. It isn't this one's to store. */
+  had?: {icon: string; title?: string};
+  /** Who wrote in `doc` here, by their Yjs ids, if it holds text of others too. */
+  writers?: number[];
   /** Makes it, or tries again. */
   make(): void;
   /** Its page in the library shows everything. `kept` tells what that is, if it can't be stored there. */
-  arrive(kept: () => Pick<NewPage, 'doc' | 'title' | 'sent'>): void;
+  arrive(kept: () => KeptPage): void;
   /** Its page in the library can't be opened. */
   fail(error: unknown): void;
   /** It is on screen. */
@@ -43,6 +47,7 @@ export interface NewPage {
   discard(trash: TrashNewPage): void;
 }
 
+export type KeptPage = Pick<NewPage, 'doc' | 'title' | 'sent' | 'writers'>;
 export type StoreNewPage = (client: DataClient, page: NewPage) => Promise<void>;
 export type TrashNewPage = (client: DataClient, page: NewPage, pageId: string) => Promise<void>;
 
@@ -85,10 +90,15 @@ export function hasContent({title, name, icon, doc, sent}: NewPage): boolean {
   return blocks.length > 1 || blocks.some((block) => block.type !== 'paragraph' || !!block.text?.length);
 }
 
-/** The name that the page in the library gets, `now` being the one it has. Undefined: it keeps
- *  its own, which somebody else gave it. */
-export const nameFor = ({title, name, sent}: Pick<NewPage, 'title' | 'name' | 'sent'>, now: string): string | undefined =>
-  [title, name, ...sent?.names ?? []].includes(now) ? title : undefined;
+/** Where its title goes, `now` being the one that the page in the library has. Without `name` that
+ *  keeps its own, which somebody else gave it, and a title it never had goes in the text: `lead`. */
+export function placeTitle({title, name, sent, had}: Pick<NewPage, 'title' | 'name' | 'sent' | 'had'>, now: string): {name?: string; lead: string} {
+  if (title === had?.title) return {lead: ''};
+  return [title, name, ...sent?.names ?? []].includes(now) ? {name: title, lead: ''} : {lead: title};
+}
+
+/** The icon that was chosen in it, if one was. */
+export const chosenIcon = ({icon, had}: Pick<NewPage, 'icon' | 'had'>): string | undefined => icon === (had?.icon ?? DEFAULT_PAGE_ICON) ? undefined : icon;
 
 /** The id of its page in the library, as soon as there is one. */
 export const whenMade = (id: string): Promise<string> => new Promise((resolve, reject) => {

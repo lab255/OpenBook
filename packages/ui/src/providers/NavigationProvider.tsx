@@ -18,9 +18,9 @@ import {isSigningIn, isSignInMissing, lastPerson, onArrival, present, signInSett
 import {canWriteFromInstance, useWriteAccess} from '@/lib/useCanWrite';
 import {isRefused, isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
-import {DEFAULT_PAGE_ICON, hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
+import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
-import {addNewPage, changeNewPage, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type NewPage, type StoreNewPage} from '@/lib/newPage';
+import {addNewPage, changeNewPage, chosenIcon, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type KeptPage, type StoreNewPage} from '@/lib/newPage';
 import {forgetCursor} from '@/components/ui/cursor-return';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {PANE_TARGET_STORES, paneHasTarget} from '@/lib/paneTarget';
@@ -695,7 +695,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       };
       /** Nobody hears how the last save of a page went that was left. So what came from here stays
        *  here as well until its page has stored it, and is offered again if it can't. */
-      const arrive = (kept: () => Pick<NewPage, 'doc' | 'title' | 'sent'>): void => {
+      const arrive = (kept: () => KeptPage): void => {
         takeOver();
         let following = true;
         const look = (): void => {
@@ -708,11 +708,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           stop();
           if (asks || !page?.unsaved()) return drop();
           const left = page;
-          changeNewPage(id, {...kept(), icon: readPageIcon(made!)});
+          const all = kept(), icon = readPageIcon(made!);
+          changeNewPage(id, {...all, icon, had: {icon}});
           work = left.settled().then(() => {
             if (!left.unsaved()) return drop();
             page = null;
-            changeNewPage(id, {state: 'open'});
+            changeNewPage(id, {state: 'open', had: {icon, title: left.titleUnsaved() ? undefined : all.title}});
             return store();
           });
         };
@@ -750,7 +751,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         try {
           mine();
           await storeText(data(), now);
-          if (now.icon !== DEFAULT_PAGE_ICON) writePageIcon(made!, now.icon);
+          const icon = chosenIcon(now);
+          if (icon) writePageIcon(made!, icon);
           takeOver();
           drop();
         } catch (error) { fail(error); }

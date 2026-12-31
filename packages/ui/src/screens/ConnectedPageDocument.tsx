@@ -219,6 +219,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       if (renameFlight.current && sentName.current === nameRef.current) return; // It arrives without us.
       void client.renamePage(pageId, nameRef.current).catch(() => undefined);
     },
+    title: true,
     hasUnsavedEdits: () => hasPendingRenameRef.current,
     settled: () => Promise.resolve(renameFlight.current),
   }), [client, pageId, commitRename, mayRename]);

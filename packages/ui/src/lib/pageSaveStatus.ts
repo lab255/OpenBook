@@ -68,6 +68,8 @@ export interface PageSaveLifecycle {
   leave(): void;
   /** Whether the server hasn't confirmed something typed here yet. */
   hasUnsavedEdits(): boolean;
+  /** It saves the title, not the text. */
+  title?: true;
   /** What is on its way has arrived or failed, also after the page was left. */
   settled?(): Promise<unknown>;
 }
@@ -94,10 +96,11 @@ export const openPageIds = (): string[] => [...savers.keys()];
 export const pageHasUnsavedEdits = (pageId: string): boolean =>
   [...(savers.get(pageId) ?? [])].some(saver => saver.hasUnsavedEdits());
 /** Follows an open page beyond the moment it is left. Null if it isn't open. */
-export function followPage(pageId: string): {unsaved(): boolean; settled(): Promise<unknown>} | null {
+export function followPage(pageId: string): {unsaved(): boolean; titleUnsaved(): boolean; settled(): Promise<unknown>} | null {
   const all = [...(savers.get(pageId) ?? [])];
   return all.length ? {
     unsaved: () => all.some(saver => saver.hasUnsavedEdits()),
+    titleUnsaved: () => all.some(saver => saver.title && saver.hasUnsavedEdits()),
     settled: () => Promise.all(all.map(saver => saver.settled?.())),
   } : null;
 }
