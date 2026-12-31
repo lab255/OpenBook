@@ -834,10 +834,13 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     };
   }, [client, library, update]);
 
+  const labelRef = useRef(pageLabel);
+  labelRef.current = pageLabel;
   // Pages that were left before everything in them was saved.
   useEffect(() => openForUnsaved({
     library, client,
     show: (id) => { if (winRef.current) update((w) => W.navigatePane(w, 'primary', id)); return !!winRef.current; },
+    name: (id) => labelRef.current(id),
     offer: (copy, by) => void openNewPage((w) => w, {copy: {...copy, by}}),
   }), [library, client, update, openNewPage]);
   useEffect(showWanted, [win]);

@@ -1,10 +1,12 @@
 import * as Y from 'yjs';
 import {act, cleanup, configure, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {getServerUrlOverride, PageRevisionConflictError, setIdentityToken, setServerUrlOverride, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {COVER_PROPERTY_ID, getServerUrlOverride, OWNER_PROPERTY_ID, PageRevisionConflictError, setIdentityToken, setServerUrlOverride, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {blockText, createDoc, decodeSnapshot, docToJSON, encodeSnapshot, rootBlocks, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
+import {PageAppearanceHost} from '@/components/PageAppearanceHost';
 import {ToastHost} from '@/components/ui/toast';
 import {DataProvider} from '@/data';
+import {readPageCover, writePageCover} from '@/lib/pageCover';
 import {saveWhenPageCloses} from '@/lib/leaveBrowserPage';
 import {anyPageSavePending, openPageIds, pageHasUnsavedEdits} from '@/lib/pageSaveStatus';
 import {personLeft} from '@/lib/person';
@@ -66,6 +68,12 @@ function library() {
     getInstanceInfo: async () => ({claimed: true, youRole: 'owner', you: {name: 'Me', subject: 'me', verifiedVia: 'local'}}),
     getMyPageAccess: undefined,
     getPage: async (id: string) => { if (typeof reads === 'number' && id === 'a') say(reads); return pages.get(id) ?? null; },
+    setPageProperties: async (id: string, properties: object) => write('properties', id, () => {
+      const page = pages.get(id)!;
+      if (page.deletedAt) say(409);
+      pages.set(id, {...page, properties: {...page.properties, ...properties}});
+      return pages.get(id)!;
+    }),
     renamePage: async (id: string, name: string | null) => write('title', id, () => { pages.set(id, {...pages.get(id)!, name}); return pages.get(id)!; }),
     applyPageUpdate: async (id: string, update: string) => write('text', id, () => { merge(id, bytes(update)); return true; }),
     savePage: async (input: PageInput & {expectedRev?: number}) => write(input.id ? 'page' : 'new', input.id, () => {
@@ -94,7 +102,7 @@ let nav: NavigationContextValue;
 let books: ReturnType<typeof library>;
 const Panes = () => {
   nav = useNavigation();
-  return <>{nav.panes.map((pane) => <section key={pane.id}><PaneDocument pageId={pane.pageId} /></section>)}<ToastHost /></>;
+  return <>{nav.panes.map((pane) => <section key={pane.id}><PaneDocument pageId={pane.pageId} /></section>)}<PageAppearanceHost /><ToastHost /></>;
 };
 const Library = () => (
   <DataProvider key={getServerUrlOverride() ?? 'local'} client={books.client}><I18nProvider><PreferencesProvider><ThemeProvider><ConfirmProvider><NavigationProvider><Panes /></NavigationProvider></ConfirmProvider></ThemeProvider></PreferencesProvider></I18nProvider></DataProvider>
@@ -362,7 +370,7 @@ it('keeps it from everybody else, and stores it when its writer is back', async 
   await screen.findByText('“A” isn’t saved yet');
   await signIn('noor');
   // Closing still asks, so it says why, without what or whose.
-  const reason = await screen.findByText('Text from another account isn’t saved yet');
+  const reason = await screen.findByText('Changes from another account aren’t saved yet');
   expect(within(reason.parentElement!).queryByRole('button', {name: 'Show'})).toBeNull();
   await waitFor(() => expect(screen.queryByText('“A” isn’t saved yet')).toBeNull());
   expect(closing()).toBe('asks');
@@ -473,4 +481,189 @@ it('has one message for several pages, and shows the one that was left last', as
   await waitFor(() => expect(books.pages.get('b')!.name).toBe('Bee'));
   await allStored();
   expect(books.lines('a')).toEqual(['first', 'my second']);
+});
+
+/** Page properties: the owner above the title, and what a page looks like. */
+const owner = () => within(document.querySelector<HTMLElement>('section')!).queryByText(/^(Kim|Lee|Noor)$/)?.textContent;
+const setOwner = async (person: string) => {
+  const now = owner();
+  const button = now ? screen.getByText(now).closest('button')! : await screen.findByText('Set owner').then((label) => label.closest('button')!);
+  await act(async () => { fireEvent.keyDown(button, {key: 'Enter'}); });
+  const field = within(await screen.findByRole('menu')).getByRole('textbox');
+  fireEvent.change(field, {target: {value: person}});
+  await act(async () => { fireEvent.keyDown(field, {key: 'Enter'}); });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+};
+const COVER = {kind: 'gradient', css: 'linear-gradient(red, blue)'} as const;
+const setCover = () => act(async () => writePageCover('a', COVER));
+const stored = (id: string = OWNER_PROPERTY_ID) => books.pages.get('a')!.properties?.[id];
+const theyChange = (properties: object) => books.pages.set('a', {...books.pages.get('a')!, properties: {...books.pages.get('a')!.properties, ...properties}});
+const NOT_SAVED = 'A change to “A” couldn’t be saved';
+
+it('saves a property with one request, and has nothing to say or ask then', async () => {
+  await setOwner('Kim');
+  expect(books.sent).toEqual(['properties']);
+  expect(closing()).toBe('closes');
+  expect(owner()).toBe('Kim');
+});
+
+it('keeps properties until they are saved, also after the page was left, and shows them there', async () => {
+  books.answers(503);
+  await setOwner('Kim');
+  await setCover();
+  expect(owner()).toBe('Kim');
+  expect(closing()).toBe('asks');
+  const message = await screen.findByText('“A” isn’t saved yet');
+  expect(within(message.parentElement!).queryByRole('button', {name: 'Show'})).toBeNull(); // it is open
+  await go('b');
+  await show('“A” isn’t saved yet');
+  await waitFor(() => expect(owner()).toBe('Kim'));
+  expect(readPageCover('a')).toEqual(COVER);
+  await setOwner('Lee');
+  await again();
+  await allStored();
+  expect([stored(), stored(COVER_PROPERTY_ID)]).toEqual(['Lee', COVER]);
+  expect(owner()).toBe('Lee');
+  await nothingSaid();
+});
+
+it('counts a page once, whatever isn’t saved on it', async () => {
+  books.answers(503);
+  await setOwner('Kim');
+  await type('second', 'my ');
+  await go('b');
+  await settle(3500);
+  screen.getByText('“A” isn’t saved yet');
+});
+
+it('doesn’t send a property again if only the answer was lost', async () => {
+  books.answers('lost');
+  await setOwner('Kim');
+  await allStored();
+  expect(books.sent).toEqual(['properties']);
+  expect(stored()).toBe('Kim');
+});
+
+it('asks when a property gets no answer for two seconds', async () => {
+  books.answers('silent');
+  await setOwner('Kim');
+  await settle(2200);
+  expect(closing()).toBe('asks');
+});
+
+it('answers the Mac app only when the properties are saved', async () => {
+  books.answers(503);
+  await setOwner('Kim');
+  await expect(act(() => saveBeforeLeaving())).resolves.toBe('failed');
+  books.answers('ok');
+  await expect(act(() => saveBeforeLeaving())).resolves.toBe('saved');
+  expect(stored()).toBe('Kim');
+});
+
+it('leaves a property alone that somebody else has changed since, and offers the other one', async () => {
+  books.answers(503);
+  await setOwner('Kim');
+  await setCover();
+  theyChange({[OWNER_PROPERTY_ID]: 'Noor'});
+  await again();
+  const message = await screen.findByText(NOT_SAVED);
+  await allStored();
+  expect([stored(), stored(COVER_PROPERTY_ID)]).toEqual(['Noor', COVER]);
+  await waitFor(() => expect(owner()).toBe('Noor'));
+  await act(async () => { fireEvent.click(within(message.parentElement!).getByRole('button', {name: 'Try again'})); });
+  await allStored();
+  expect(stored()).toBe('Kim');
+  expect(owner()).toBe('Kim');
+});
+
+it('doesn’t offer a property any more once another was chosen', async () => {
+  books.answers(503);
+  await setOwner('Kim');
+  theyChange({[OWNER_PROPERTY_ID]: 'Noor'});
+  await again();
+  await screen.findByText(NOT_SAVED);
+  await waitFor(() => expect(owner()).toBe('Noor'));
+  await setOwner('Lee');
+  await nothingSaid();
+  expect(stored()).toBe('Lee');
+});
+
+it.each<[string, boolean, () => unknown]>([
+  ['the change is refused', true, () => books.answers(403)],
+  ['the change is too large', true, () => books.answers(413)],
+  ['they may only read the page now', true, () => books.pages.set('a', {...books.pages.get('a')!, access: {edit: false}} as StoredPage)],
+  ['the page is in the Trash', false, () => books.pages.set('a', {...books.pages.get('a')!, deletedAt: '2026-01-02'})],
+  ['the page is gone', false, () => books.pages.delete('a')],
+])('says so when %s, and doesn’t go on trying', async (_, canTry, happens) => {
+  books.answers(503);
+  await setCover();
+  await go('b');
+  if (!_.startsWith('the change')) books.answers('ok');
+  happens();
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  const message = await screen.findByText(NOT_SAVED);
+  await allStored();
+  expect(!!within(message.parentElement!).queryByRole('button', {name: 'Try again'})).toBe(canTry);
+  if (canTry) expect(readPageCover('a')).toBeNull();
+  const requests = books.sent.length;
+  await settle(1500);
+  expect(books.sent.length).toBe(requests);
+  expect(screen.getAllByText(NOT_SAVED)).toHaveLength(1);
+  fireEvent.click(within(message.closest<HTMLElement>('[data-toast-id]')!).getByRole('button', {name: 'Close'}));
+});
+
+it('keeps properties from everybody else, and saves them when their person is back', async () => {
+  await signIn('mira');
+  books.answers(503);
+  await setOwner('Kim');
+  await setCover();
+  await signIn('noor');
+  await screen.findByText('Changes from another account aren’t saved yet');
+  await waitFor(() => expect(owner()).toBeUndefined());
+  expect(readPageCover('a')).toBeNull();
+  await again();
+  await settle(1200);
+  expect(books.pages.get('a')!.properties).toEqual({});
+  await signIn('mira');
+  await allStored();
+  expect([stored(), stored(COVER_PROPERTY_ID)]).toEqual(['Kim', COVER]);
+  await waitFor(() => expect(owner()).toBe('Kim'));
+});
+
+it('offers a property only to the person who chose it', async () => {
+  await signIn('mira');
+  books.answers(403);
+  await setOwner('Kim');
+  await screen.findByText(NOT_SAVED);
+  await signIn('noor');
+  await nothingSaid();
+  await signIn('mira');
+  const message = await screen.findByText(NOT_SAVED);
+  fireEvent.click(within(message.closest<HTMLElement>('[data-toast-id]')!).getByRole('button', {name: 'Close'}));
+});
+
+it('saves properties only in their own library', async () => {
+  books.answers(503);
+  await setCover();
+  const first = books;
+  const change = (to: string | null, next: typeof books) => act(async () => { setServerUrlOverride(to); books = next; view.rerender(<Library />); });
+  await change('https://second.example', library());
+  first.answers('ok');
+  await act(async () => nav.selectPage('a'));
+  await waitFor(() => expect(readPageCover('a')).toBeNull());
+  await settle(1200);
+  expect([books, first].map(({pages}) => pages.get('a')!.properties)).toEqual([{}, {}]);
+  await change(null, first);
+  await allStored();
+  expect(stored(COVER_PROPERTY_ID)).toEqual(COVER);
+});
+
+it('says nothing about an old cover that only this device had', async () => {
+  books.answers(403);
+  localStorage.setItem('openbook.cover.c', JSON.stringify(COVER));
+  await go('c');
+  await waitFor(() => expect(books.sent).toEqual(['properties']));
+  await settle(300);
+  expect(screen.queryByText(/couldn’t be saved/)).toBeNull();
+  expect(closing()).toBe('closes');
 });

@@ -4,7 +4,7 @@ import type {UnsavedText} from '@/blockeditor/unsavedText';
 import {dismissToast, showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 import {isAway, lastPerson, watchPerson} from './person';
-import {registerPageSaver, setPageSaveStatus} from './pageSaveStatus';
+import {openPageIds, registerPageSaver, setPageSaveStatus} from './pageSaveStatus';
 import {ANSWER_EXPECTED_MS, waitForSave} from './saveDeadline';
 
 /**
@@ -28,11 +28,14 @@ export interface UnsavedPage {
   /** Who typed it: only they can store it or see it. Null: nobody was signed in, so it goes to who
    *  signs in next. Undefined: a library kept on this device, where that doesn't matter. */
   by: string | null | undefined;
+  /** Empty: what the library's list says. */
   name: string;
   text?: UnsavedText;
   /** `names`: what the page was called before, and what was sent since. Any other name was given by
    *  somebody else, and stays. */
   title?: {typed: string | null; names: Set<string | null>};
+  /** It is about properties. An open page goes on showing them without taking them back. */
+  properties?: true;
   /** A save had failed already, or had no answer. */
   stuck: boolean;
   /** The page as the library had it last. */
@@ -53,6 +56,7 @@ interface Here {
   client: DataClient;
   /** False while there is no window to show it in yet. */
   show(pageId: string): boolean;
+  name(pageId: string): string;
   offer(copy: PageCopy, by: string | null): void;
 }
 
@@ -72,37 +76,40 @@ interface Waiting {
   end(): void;
 }
 const pages: Waiting[] = [];
-let count = 0;
+let made = 0;
 let here: Here | null = null;
 let wanted: Pick<UnsavedPage, 'pageId' | 'library'> | null = null;
-let message: {text: string; id: number} | undefined;
+let message: {text: string; shown: boolean; id: number} | undefined;
 
-const isTheirs = ({page}: Waiting): boolean => {
+/** Whether it belongs to who is here. */
+export const isTheirs = (page: Pick<UnsavedPage, 'by'>): boolean => {
   if (page.by === undefined) return true;
   page.by ??= lastPerson();
   return page.by === lastPerson();
 };
-const canStore = (one: Waiting): boolean => pages.includes(one) && here?.library === one.page.library && isTheirs(one) && (one.page.by === undefined || !isAway());
+const canStore = (one: Waiting): boolean => pages.includes(one) && here?.library === one.page.library && isTheirs(one.page) && (one.page.by === undefined || !isAway());
 
 /** One message for all of them. */
 function tell(): void {
-  const late = pages.filter((one) => one.late && isTheirs(one));
-  const last = late[late.length - 1];
+  const late = pages.filter((one) => one.late && isTheirs(one.page));
+  const last = late[late.length - 1], count = new Set(late.map(({page}) => `${page.library} ${page.pageId}`)).size;
   // Closing asks about text of somebody who isn't here now, too. So it says why, and no more.
   const text = !here ? undefined : !last ? pages.some((one) => one.late) ? t('unsaved.others') : undefined
-    : late.length > 1 ? t('unsaved.pages', {count: late.length})
-      : last.page.library === here.library ? t('unsaved.page', {name: last.page.name}) : t('unsaved.aPage');
-  if (text === message?.text) return;
+    : count > 1 ? t('unsaved.pages', {count})
+      : last.page.library === here.library ? t('unsaved.page', {name: last.page.name || pageName(last.page.pageId)}) : t('unsaved.aPage');
+  const shown = count === 1 && last.page.library === here?.library && openPageIds().includes(last.page.pageId);
+  if (text === message?.text && shown === message?.shown) return;
   if (message) dismissToast(message.id);
-  message = text === undefined ? undefined : {text, id: showToast(!last ? {message: text, durationMs: Infinity} : {message: text, actionLabel: t('unsaved.showNewPage'), durationMs: Infinity, keep: true, onAction: () => {
-    wanted = pages.filter(isTheirs).pop()?.page ?? null;
+  message = text === undefined ? undefined : {text, shown, id: showToast(!last || shown ? {message: text, durationMs: Infinity, keep: shown} : {message: text, actionLabel: t('unsaved.showNewPage'), durationMs: Infinity, keep: true, onAction: () => {
+    wanted = pages.map(({page}) => page).filter(isTheirs).pop() ?? null;
     if (wanted && wanted.library !== here?.library) setServerUrlOverride(wanted.library);
     else showWanted();
   }})};
 }
 
-/** Shows the page that somebody asked for, as soon as its library is open. */
+/** Another page is shown. If somebody asked for one, it comes as soon as its library is open. */
 export function showWanted(): void {
+  tell();
   if (wanted && wanted.library === here?.library && here.show(wanted.pageId)) wanted = null;
 }
 
@@ -126,9 +133,9 @@ function store(one: Waiting): Promise<void> {
 
 const again = (): void => { tell(); for (const one of [...pages]) void store(one); };
 
-/** Keeps what a page that was just left still has to store. */
-export function keepUnsaved(page: UnsavedPage): void {
-  const id = PREFIX + ++count;
+/** Keeps what a page still has to store. Returns what tries it at once. */
+export function keepUnsaved(page: UnsavedPage): () => void {
+  const id = PREFIX + ++made;
   const unregister = registerPageSaver(id, {
     flush: () => store(one),
     resume: () => {},
@@ -149,15 +156,20 @@ export function keepUnsaved(page: UnsavedPage): void {
   pages.push(one);
   setPageSaveStatus(id, 'save failed');
   const moment = setTimeout(() => { one.late = true; tell(); }, MOMENT_MS);
-  void store(one);
+  const now = (): void => void store(one);
+  now();
+  return now;
 }
 
 /** What is still to be stored of a page that opens again, if it is theirs who is here. `take` ends
  *  the waiting, once the open page has it. */
 export function unsavedPage(pageId: string, library = getServerUrlOverride()): {page: UnsavedPage; take(): void} | undefined {
-  const one = pages.find((one) => one.page.pageId === pageId && one.page.library === library && isTheirs(one));
+  const one = pages.find((one) => one.page.pageId === pageId && one.page.library === library && !one.page.properties && isTheirs(one.page));
   return one && {page: one.page, take: () => one.end()};
 }
+
+/** What a page is called in the library that is open. */
+export const pageName = (pageId: string): string => here?.name(pageId) ?? t('common.untitled');
 
 /** Offers a copy, for a page that finds out by itself that it can't take something. */
 export const offerCopy = (copy: PageCopy, by: string | null): void => here?.offer(copy, by);

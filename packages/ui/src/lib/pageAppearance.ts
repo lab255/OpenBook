@@ -51,6 +51,8 @@ export const subscribePageAppearance = (cb: () => void): (() => void) => {
 export interface AppearanceBackend {
   /** Persist one facet to the page document (`null` clears it). */
   persist: (pageId: string, propertyKey: string, value: unknown) => void;
+  /** The same for a value that only this device had, which nobody chose just now. */
+  migrate?: AppearanceBackend['persist'];
   /** Fetch a page's stored properties and hydrate the cache. */
   load: (pageId: string) => void;
 }
@@ -101,6 +103,13 @@ function parseFacet(facet: AppearanceFacet, raw: unknown): Facets[AppearanceFace
   return typeof raw === 'boolean' ? raw : null;
 }
 
+const facetOf = (propertyKey: string): AppearanceFacet | undefined => FACETS.find((facet) => FACET_KEY[facet] === propertyKey);
+/** A stored value as it is read here. Properties that aren't about the appearance stay as they are. */
+export const appearanceValue = (propertyKey: string, raw: unknown): unknown => {
+  const facet = facetOf(propertyKey);
+  return facet ? parseFacet(facet, raw) : raw;
+};
+
 const facetJson = (v: unknown): string => (v == null ? 'null' : JSON.stringify(v));
 
 // ── Hydration + migration ────────────────────────────────────────────────────
@@ -145,7 +154,7 @@ function migrateLegacy(pageId: string, props: Record<string, unknown>): void {
       parsed = null;
     }
     localStorage.removeItem(key);
-    if (parsed != null) writeAppearanceFacet(pageId, facet, parsed); // persists + caches (keep an explicit `false`)
+    if (parsed != null) writeAppearanceFacet(pageId, facet, parsed, backend?.migrate); // persists + caches (keep an explicit `false`)
   }
 }
 
@@ -156,14 +165,26 @@ export function readAppearanceFacet<T>(pageId: string, facet: AppearanceFacet): 
   return (cache.get(pageId)?.[facet] ?? null) as T | null;
 }
 
-export function writeAppearanceFacet(pageId: string, facet: AppearanceFacet, value: unknown): void {
+/** What is shown now, without loading it. */
+export const shownAppearance = (pageId: string, propertyKey: string): unknown => cache.get(pageId)?.[facetOf(propertyKey)!] ?? null;
+
+/** Shows a value that is stored already, or by somebody else. Not for other properties. */
+export function showAppearance(pageId: string, propertyKey: string, raw: unknown): void {
+  const facet = facetOf(propertyKey), value = appearanceValue(propertyKey, raw);
+  const cur = cache.get(pageId);
+  if (!facet || !cur || facetJson(value) === facetJson(cur[facet])) return;
+  cache.set(pageId, {...cur, [facet]: value});
+  notify();
+}
+
+export function writeAppearanceFacet(pageId: string, facet: AppearanceFacet, value: unknown, persist = backend?.persist): void {
   if (!pageId) return;
   const clean = value == null || (typeof value === 'object' && Object.keys(value as object).length === 0) ? null : value;
   const cur = {...(cache.get(pageId) ?? empty())};
   if (facetJson(clean) === facetJson(cur[facet])) return; // no-op
+  persist?.(pageId, FACET_KEY[facet], clean); // first: it asks what was shown before
   (cur[facet] as unknown) = clean;
   cache.set(pageId, cur);
-  backend?.persist(pageId, FACET_KEY[facet], clean);
   notify();
 }
 

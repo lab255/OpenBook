@@ -1652,7 +1652,7 @@ export const en = {
     trashEmpty: 'Pages you move to the trash appear here.',
     noPages: 'There are no pages here that you can open.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardNewPage: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string; icon: string; page: string; pages: string; aPage: string; others: string; copy: string; copyText: string; copyMake: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardNewPage: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string; icon: string; page: string; pages: string; aPage: string; others: string; change: string; copy: string; copyText: string; copyMake: string}} : {unsaved: {
     newPage: 'A new page couldn’t be saved',
     newPageText: 'This page couldn’t be saved. What you wrote is still here.',
     showNewPage: 'Show',
@@ -1660,7 +1660,8 @@ export const en = {
     page: '“{name}” isn’t saved yet',
     pages: '{count} pages aren’t saved yet',
     aPage: 'A page isn’t saved yet',
-    others: 'Text from another account isn’t saved yet',
+    others: 'Changes from another account aren’t saved yet',
+    change: 'A change to “{name}” couldn’t be saved',
     copy: 'Some of your text couldn’t be saved',
     copyText: '“{name}” can’t take this any more. What you wrote is still here.',
     copyMake: 'Save as a new page',
