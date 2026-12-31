@@ -19,7 +19,7 @@ import {useForwarding, useOptionalAccount, usePlatformCapabilities, useTranslati
 import {CopyButton} from './CopyButton';
 import {opensAddress, type Facts} from './lines';
 import {Said} from './Said';
-import {Stale, useAccessChange, useAttempt} from './useAccessChange';
+import {Stale, Unread, useAccessChange, useAttempt} from './useAccessChange';
 
 /** The web address of this computer's library: on or off, the address itself, and whether
  *  everyone has to sign in there. Turning it on says first what that opens. */
@@ -54,7 +54,8 @@ export function WebAddress({info, summary, web, again}: {
     if (!facts) return;
     const done = await run(() => openVisitorAddress(facts, {
       read: async () => {
-        const [library, address, counted] = await Promise.all([client.getInstanceInfo(), web.read(), summary && client.getAccessSummary()]);
+        const [library, address, counted] = await Promise.all([client.getInstanceInfo(), web.read(true), summary && client.getAccessSummary()]);
+        if (address === 'unread') throw new Unread();
         if (!stillSaid((read: Facts) => opensAddress(t, read), facts, {library, address, summary: counted})) throw new Stale();
         return {library, address};
       },
@@ -115,7 +116,7 @@ export function WebAddress({info, summary, web, again}: {
           label={t('visitors.signIn')}
           hint={t('visitors.signInHint', {host})}
           checked={closed}
-          disabled={changing}
+          disabled={changing || web.cantOpen}
           onCheckedChange={(on) => {
             clear();
             if (!on) setAsked('open');

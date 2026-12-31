@@ -42,7 +42,7 @@ export function opensAtAddress(t: Say, {guestAccess, defaultVisibility: usual, p
 /**
  * Whether what was said would still be said now. New rows alone, such as entries in a form that
  * is in use, don't count: they open to whoever the pages they are on open to, and would otherwise
- * ask the same question again and again. That they are only new is up to the server to say.
+ * ask the same question again and again. That nobody shared one of them is up to the server to say.
  */
 export function stillSaid<Read extends {summary: AccessSummary | null}>(say: (read: Read) => string[], seen: Read, now: Read): boolean {
   const text = (read: Read) => say(read).join('\n');

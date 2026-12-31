@@ -1192,6 +1192,19 @@ function addedAbove(nodes: AccessNodes, id: string, library: EffectiveVisibility
   return {above, shown, more, reachers: {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more}};
 }
 
+/** Everything that decides who can open what, apart from rows that only go with their page. */
+async function versionOf(library: EffectiveVisibility, databases: Array<{id: string; page_id: string}>, nodes: AccessNodes): Promise<string> {
+  const settings: string[] = [];
+  for (const {id, up, row, visibility, visibilityUnder, ownAccess, trashed, grants} of nodes.values()) {
+    if (row && visibility === 'inherit' && !visibilityUnder && !ownAccess && grants.length === 0) continue;
+    settings.push(JSON.stringify([id, up, visibility, visibilityUnder, ownAccess, trashed, grants.map((one) => JSON.stringify(one)).sort()]));
+  }
+  const all = JSON.stringify([library, databases.map(({id, page_id}) => [id, page_id]), settings.sort()]);
+  // Not from `node:crypto`: the store also runs in a browser.
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(all));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export class PageStore {
   constructor(
     private readonly db: Db,
@@ -6520,7 +6533,10 @@ export class PageStore {
 
   /** Every page shared with a person, every one whose own setting opens it beyond the
    *  roster, and how many pages keep visitors out who aren't signed in. */
-  private async librarySharing(library: EffectiveVisibility): Promise<Pick<AccessSummary, 'pageGrants' | 'openPages' | 'closedPages' | 'pagesBy'>> {
+  private async librarySharing(library: EffectiveVisibility): Promise<Pick<AccessSummary, 'pageGrants' | 'openPages' | 'closedPages' | 'pagesBy' | 'accessVersion'>> {
+    // Rows go where the page with their database goes. Read first: a database that moves right
+    // after it is then in the counts, and not yet in the version.
+    const databases = await this.db.query<{id: string; page_id: string}>('SELECT id, page_id FROM databases ORDER BY id');
     const [grants, open, nodes] = await Promise.all([
       this.db.query<AclRow & PageRefRow>(
         `SELECT a.*, ${PAGE_REF_COLS} FROM page_acl a JOIN pages p ON p.id = a.page_id ORDER BY lower(p.name), p.id, a.created_at`,
@@ -6556,6 +6572,7 @@ export class PageStore {
       openPages: open.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed, ...opens(row.ref_id)})),
       closedPages,
       pagesBy,
+      accessVersion: await versionOf(library, databases, nodes),
     };
   }
 

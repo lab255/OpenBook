@@ -118,6 +118,11 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
   return info;
 };
 
+interface Gate {
+  now?: SiteVisibility;
+  behind?: 'open' | 'unread';
+}
+
 /**
  * Who the web address lets in: what the account's service in front of it says, and the
  * library's own rule behind that. It counts as closed to people who aren't signed in only
@@ -126,13 +131,13 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
  * told to let people in here. `now` is undefined if it can't be known. `behind` means that
  * only the library is known to be closed.
  */
-async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Promise<{now?: SiteVisibility; behind?: true}> {
+async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Promise<Gate> {
   const [there, rule] = await Promise.all([
     client.getSiteVisibility().catch(() => undefined),
     web?.readSignIn().catch(() => undefined),
   ]);
   const closed = there !== undefined && asksToSignIn(there);
-  if (rule?.on) return closed ? {now: there} : {now: 'restricted', behind: true};
+  if (rule?.on) return closed ? {now: there} : {now: 'restricted', behind: there ? 'open' : 'unread'};
   if (closed) return await web?.askSignIn().catch(() => false) ? {now: there} : {};
   return rule ? {now: there} : {};
 }
@@ -205,9 +210,10 @@ interface ForwardingContextValue {
   /**
    * The library asks everyone to sign in, but the account's service in front of it hasn't
    * confirmed that it does too. Nobody gets in without signing in, and yet they may not be
-   * shown the way to sign in. Optional for the same reason.
+   * shown the way to sign in. `unread` if the service didn't answer: then nobody can say what
+   * opening the address would do. Optional for the same reason.
    */
-  siteVisibilityBehind?: boolean;
+  siteVisibilityBehind?: 'open' | 'unread' | null;
   /** A {@link setSiteVisibility} PATCH is in flight. */
   siteVisibilityBusy: boolean;
   /**
@@ -219,8 +225,9 @@ interface ForwardingContextValue {
    */
   setSiteVisibility: (v: SiteVisibility) => Promise<SiteVisibility | undefined>;
   /** Read the audience scope again. `undefined` if it can't be, or without an address; it is
-   *  then {@link siteVisibilityUnread}. Optional for the same reason as that. */
-  readSiteVisibility?: () => Promise<SiteVisibility | undefined>;
+   *  then {@link siteVisibilityUnread}. With `toOpen`, also while the service doesn't answer and
+   *  only the library is known to be closed. Optional for the same reason as that. */
+  readSiteVisibility?: (toOpen?: boolean) => Promise<SiteVisibility | undefined>;
   busy: boolean;
   error: string | null;
   errorClass: ForwardingErrorClass | null;
@@ -392,7 +399,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const [claimRefusal, setClaimRefusal] = useState<'unverified' | 'issuance-disabled' | 'claim-failed' | null>(null);
   const [siteVisibility, setSiteVis] = useState<SiteVisibility | null>(null);
   const [siteVisibilityUnread, setSiteVisUnread] = useState(false);
-  const [siteVisibilityBehind, setSiteVisBehind] = useState(false);
+  const [siteVisibilityBehind, setSiteVisBehind] = useState<'open' | 'unread' | null>(null);
   const [siteVisibilityBusy, setSiteVisBusy] = useState(false);
   const [signInPending, setSignInPending] = useState(false);
   /** The library's owner, when no account is recorded and that one isn't signed in here. */
@@ -913,30 +920,32 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // Sharing tab say so honestly (and offer the one-flip fix) instead of implying
   // "anyone with the link" works. Cleared the moment we're not published.
   const visReads = useRef(0);
-  const lastVisRead = useRef<Promise<SiteVisibility | undefined> | null>(null);
-  const readSiteVisibility = useCallback((): Promise<SiteVisibility | undefined> => {
+  const lastVisRead = useRef<Promise<Gate> | null>(null);
+  const readSiteVisibility = useCallback(async (toOpen = false): Promise<SiteVisibility | undefined> => {
     const client = clientRef.current;
     const read = ++visReads.current;
-    const reading = (async () => {
-      const {now, behind = false} = client ? await gateNow(client, web) : {};
+    const reading = (async (): Promise<Gate> => {
+      const gate = client ? await gateNow(client, web) : {};
+      const {now, behind = null} = gate;
       // Only the last answer counts, and only for the address it is about. Whoever asked
       // earlier gets that one too.
-      if (client !== clientRef.current) return undefined;
-      if (read !== visReads.current) return lastVisRead.current ?? undefined;
+      if (client !== clientRef.current) return {};
+      if (read !== visReads.current) return lastVisRead.current ?? {};
       if (now) setSiteVis(now);
       setSiteVisUnread(!!client && !now); // the last value may no longer hold
       setSiteVisBehind(behind);
-      return now;
+      return gate;
     })();
     lastVisRead.current = reading;
-    return reading;
+    const {now, behind} = await reading;
+    return toOpen && behind === 'unread' ? undefined : now;
   }, [web]);
   useEffect(() => {
     visReads.current += 1;
     lastVisRead.current = null;
     setSiteVis(null);
     setSiteVisUnread(false);
-    setSiteVisBehind(false);
+    setSiteVisBehind(null);
     if (publishedHost) void readSiteVisibility();
   }, [publishedHost, readSiteVisibility]);
 

@@ -1,6 +1,6 @@
 /** Collects every grant in the library for Settings → Access. */
 
-import {randomUUID} from 'node:crypto';
+
 import type {AccessForm, AccessSummary} from '@book.dev/sdk';
 import {isAgentApiEnabled, isAgentRemoteEnabled} from './agentTokens';
 import {currentDatabaseFormView, findFormInPage, formIdsInPage} from './formAccess';
@@ -24,11 +24,7 @@ async function publishedForms(store: PageStore): Promise<AccessForm[]> {
   return forms;
 }
 
-/** The store counts from the start of the server. */
-const STARTED = randomUUID();
-
 export async function accessSummary(store: PageStore): Promise<AccessSummary> {
-  const version = store.accessGeneration();
   const [library, forms, enabled, remote, config, directPages, tokens] = await Promise.all([
     store.libraryAccess(),
     publishedForms(store),
@@ -42,7 +38,6 @@ export async function accessSummary(store: PageStore): Promise<AccessSummary> {
   const working = tokens.filter((t) => !t.revoked && (t.expiresAt === null || Date.parse(t.expiresAt) > now));
   return {
     ...library,
-    ...(store.accessGeneration() === version && {accessVersion: `${STARTED}:${version}`}),
     forms,
     agents: {enabled, remote, edits: config.agentEdits ?? 'suggest', directPages, tokens: working},
   };

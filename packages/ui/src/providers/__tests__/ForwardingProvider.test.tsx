@@ -532,7 +532,7 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
     service.away = true;
     expect(await change(view, 'restricted')).toBe('restricted');
     expect(h.library.signIn).toBe(true);
-    expect([view.result.current.siteVisibilityUnread, view.result.current.siteVisibilityBehind]).toEqual([false, true]);
+    expect([view.result.current.siteVisibilityUnread, view.result.current.siteVisibilityBehind]).toEqual([false, 'unread']);
     // Nor does it open while nobody can tell whether the service does.
     expect(await change(view, 'published')).toBe('restricted');
     expect(h.library.signIn).toBe(true);
@@ -540,9 +540,9 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
     service.away = false;
     await act(async () => { expect(await view.result.current.readSiteVisibility!()).toBe('restricted'); });
     expect([service.scope, h.library.signIn]).toEqual(['published', true]);
-    expect(view.result.current.siteVisibilityBehind).toBe(true);
+    expect(view.result.current.siteVisibilityBehind).toBe('open');
     expect(await change(view, 'restricted')).toBe('restricted');
-    expect([service.scope, view.result.current.siteVisibilityBehind]).toEqual(['restricted', false]);
+    expect([service.scope, view.result.current.siteVisibilityBehind]).toEqual(['restricted', null]);
   });
 
   describe('in two windows', () => {
@@ -564,7 +564,7 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
         expect(await opening).toBe('restricted');
       });
       expect([service.scope, h.library.signIn]).toEqual(['restricted', true]);
-      expect([first, second].map((one) => [one.result.current.siteVisibility, one.result.current.siteVisibilityBehind])).toEqual([['restricted', false], ['restricted', false]]);
+      expect([first, second].map((one) => [one.result.current.siteVisibility, one.result.current.siteVisibilityBehind])).toEqual([['restricted', null], ['restricted', null]]);
     };
 
     it('drops an older “open” whose request reaches the service only after the newer “close”', () => race((until) => {
@@ -593,6 +593,22 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
         return set(to);
       });
     }));
+  });
+
+  it('says what holds, but not what opening would do, while the service doesn’t answer', async () => {
+    service.scope = 'members';
+    const view = await online('members');
+    service.away = true;
+    const read = (toOpen?: boolean) => act(async () => view.result.current.readSiteVisibility!(toOpen));
+    expect(await read()).toBe('restricted');
+    expect(await read(true)).toBeUndefined();
+    expect([view.result.current.siteVisibility, view.result.current.siteVisibilityBehind]).toEqual(['restricted', 'unread']);
+    // Trying again leaves an address alone that lets fewer people through.
+    service.away = false;
+    expect(await change(view, 'restricted')).toBe('members');
+    expect(await read(true)).toBe('members');
+    expect(service.scope).toBe('members');
+    expect(view.result.current.siteVisibilityBehind).toBeNull();
   });
 
   it('doesn’t open the library when the service says that it stays closed', async () => {

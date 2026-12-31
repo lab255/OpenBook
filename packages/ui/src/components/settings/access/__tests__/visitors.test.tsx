@@ -11,7 +11,7 @@ const pages = (n: number, rows = 0) => ({pages: n, rows});
 type By = NonNullable<AccessSummary['pagesBy']>;
 
 /** A library and the gate of its web address, as they are and not as they are shown. */
-function library({info, by, gate = null, ...rest}: {info?: Partial<InstanceInfo>; by?: Partial<By> | null; gate?: AddressGate; summary?: Partial<AccessSummary> | null; network?: 'on' | 'off'} = {}) {
+function library({info, by, gate = null, away = false, ...rest}: {away?: boolean; info?: Partial<InstanceInfo>; by?: Partial<By> | null; gate?: AddressGate; summary?: Partial<AccessSummary> | null; network?: 'on' | 'off'} = {}) {
   const at = {
     info: {ownerSubject: 'o', claimed: true, guestAccess: 'read', defaultVisibility: 'members', usualBefore: null, you: {kind: 'user', subject: 'o', verifiedVia: 'jws'}, ...info} as InstanceInfo,
     summary: rest.summary === null ? null : {
@@ -20,7 +20,7 @@ function library({info, by, gate = null, ...rest}: {info?: Partial<InstanceInfo>
       ...(by !== null && {pagesBy: {usual: pages(14), public: pages(2), authenticated: NONE, members: NONE, restricted: NONE, ...by}}),
       ...rest.summary,
     } as unknown as AccessSummary,
-    gate,
+    gate, away,
   };
   const save = vi.fn(async (policy: Partial<InstanceConfig>) => {
     at.info = {...at.info, ...policy} as InstanceInfo;
@@ -31,7 +31,7 @@ function library({info, by, gate = null, ...rest}: {info?: Partial<InstanceInfo>
   const Shown = () => {
     const [now, setNow] = useState({...at});
     const again = useCallback(async () => setNow({...at}), []);
-    return <Visitors info={now.info} summary={now.summary} host="garden.example" network={rest.network ?? null} again={again} web={{gate: now.gate, loading: false, read: async () => at.gate, set: open}} />;
+    return <Visitors info={now.info} summary={now.summary} host="garden.example" network={rest.network ?? null} again={again} web={{gate: now.gate, loading: false, cantOpen: now.away, read: async (toOpen) => (toOpen && at.away ? 'unread' : at.gate), set: open}} />;
   };
   render(<I18nProvider><DataProvider client={client}><Shown /></DataProvider></I18nProvider>);
   return {at, save, open};
@@ -240,6 +240,28 @@ it('claims nothing and opens nothing while the web address can’t be read', asy
   fireEvent.click(radio('Nothing'));
   go('Close library');
   await waitFor(() => expect(save).toHaveBeenCalledWith({guestAccess: 'off', defaultVisibility: 'members'}));
+});
+
+it('opens nothing at a closed address that can’t be read, and still closes', async () => {
+  const LATER = 'OpenBook can’t check the web address right now. Once it can, you can open more.';
+  const {save, open} = library({gate: 'restricted', away: true});
+  expect(marked()).toEqual(['nothingAtAddress']);
+  expect(['Nothing', 'Only pages shared by link', 'Every page'].map((name) => radio(name).getAttribute('aria-disabled') === 'true')).toEqual([false, true, true]);
+  expect(screen.getByText(LATER)).toBeTruthy();
+  fireEvent.click(radio('Nothing'));
+  go('Close library');
+  await waitFor(() => expect(marked()).toEqual(['nothing']));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+  cleanup();
+  // Only while somebody decides.
+  const later = library({gate: 'restricted'});
+  expect(screen.queryByText(LATER)).toBeNull();
+  fireEvent.click(radio('Every page'));
+  later.at.away = true;
+  go('Open web address');
+  expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t check who the web address lets in now.');
+  expect(later.save).not.toHaveBeenCalled();
 });
 
 it('shows what an older setting left until something else is chosen', async () => {

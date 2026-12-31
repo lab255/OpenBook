@@ -331,7 +331,7 @@ it('every column of those tables is either in the summary or grants nothing', as
 });
 
 describe('the version of who can open what', () => {
-  it('stays for new pages and rows, and changes with whatever changes access', async () => {
+  it('stays for new rows, and changes with whatever changes who can open a page', async () => {
     const [host, other] = [await page('host'), await page('other')];
     const database = await f.store.createDatabase({pageId: host.id});
     let last = await fetchSummary();
@@ -346,7 +346,13 @@ describe('the version of who can open what', () => {
     let row!: {id: string};
     expect(await after(async () => {row = await f.store.createRow(database.id, {});})).toEqual({same: true, rows: 1});
     expect(await after(() => f.store.updateRow(database.id, row.id, {name: 'Another name'}))).toEqual({same: true, rows: 0});
-    expect(await after(() => page('new'))).toEqual({same: true, rows: 0});
+    // The copy of an open row is as open as any new row there. That of a closed one is closed too.
+    for (const [visibility, is] of [['public', {same: true, rows: 1}], ['restricted', {same: false, rows: 0}]] as const) {
+      const original = await f.store.createRow(database.id, {});
+      await f.store.setPageVisibility(original.id, visibility);
+      last = await fetchSummary();
+      expect(await after(() => f.store.createRow(database.id, {copyOf: original.id}))).toEqual(is);
+    }
     // Even while a new entry makes up for the row that went.
     expect(await after(async () => {
       await f.store.setPageVisibility(row.id, 'public');
@@ -355,21 +361,11 @@ describe('the version of who can open what', () => {
     for (const change of [
       () => f.store.setPageVisibility(host.id, 'members'),
       () => f.store.setPageAcl(host.id, {subject: `${ISS}#reader`, level: 'read'}),
-      () => f.store.addMember({subject: `${ISS}#new`, email: null, role: 'viewer', status: 'active'}),
-      () => f.store.updateInstanceConfig({guestAccess: 'off'}),
+      () => f.store.updateInstanceConfig({defaultVisibility: 'public'}),
+      () => page('new'),
+      () => f.store.movePage(host.id, other.id, [host.id]),
       () => f.store.deletePage(other.id),
-    ]) expect((await after(change)).same).toBe(false);
-  });
-
-  it('isn’t given while access changes at the same moment', async () => {
-    const host = await page('host');
-    const count = f.store.libraryAccess.bind(f.store);
-    vi.spyOn(f.store, 'libraryAccess').mockImplementation(async () => {
-      const counted = await count();
-      await f.store.setPageVisibility(host.id, 'public');
-      return counted;
-    });
-    expect(await accessSummary(f.store)).not.toHaveProperty('accessVersion');
+    ]) expect([String(change), (await after(change)).same]).toEqual([String(change), false]);
   });
 });
 

@@ -28,8 +28,8 @@ const off = {
 const on = {...off, enabled: true, status: 'online', host: HOST, publishedHost: HOST};
 const account = {...h.account};
 
-function show(forwarding: object, {gate = 'published' as AddressGate, info = {}, tokens = 0, platform = {}, unknown = false, forms = false, link = 2}: {
-  gate?: AddressGate; info?: Partial<InstanceInfo>; tokens?: number; platform?: PlatformCapabilities; unknown?: boolean; forms?: boolean; link?: number;
+function show(forwarding: object, {gate = 'published' as AddressGate, cantOpen = false, info = {}, tokens = 0, platform = {}, unknown = false, forms = false, link = 2}: {
+  gate?: AddressGate; cantOpen?: boolean; info?: Partial<InstanceInfo>; tokens?: number; platform?: PlatformCapabilities; unknown?: boolean; forms?: boolean; link?: number;
 } = {}) {
   h.forwarding = {...off, enable: vi.fn(async (_: MayMove, stillSo: StillSo) => {await stillSo();}), disable: vi.fn(), ...forwarding};
   const at = {
@@ -39,14 +39,14 @@ function show(forwarding: object, {gate = 'published' as AddressGate, info = {},
       pagesBy: {usual: {pages: 3, rows: 0}, public: {pages: link, rows: 0}, authenticated: {pages: 0, rows: 0}, members: {pages: 0, rows: 0}, restricted: {pages: 0, rows: 0}},
       agents: {enabled: true, remote: true, edits: 'suggest', directPages: [], tokens: Array.from({length: tokens}, (_, i) => ({id: `${i}`, remote: true}) as AgentTokenMeta)},
     } as unknown as AccessSummary,
-    gate,
+    gate, away: cantOpen,
   };
   const set = vi.fn(async (to: string): Promise<AddressGate> => (at.gate = to as AddressGate));
   const client = {getInstanceInfo: async () => structuredClone(at.info), getAccessSummary: async () => structuredClone(at.summary)} as unknown as DataClient;
   const Shown = () => {
     const [now, setNow] = useState({...at});
     const again = useCallback(async () => setNow({...at}), []);
-    return <WebAddress info={unknown ? null : now.info} summary={unknown ? null : now.summary} again={again} web={{gate: now.gate, loading: false, read: async () => at.gate, set}} />;
+    return <WebAddress info={unknown ? null : now.info} summary={unknown ? null : now.summary} again={again} web={{gate: now.gate, loading: false, cantOpen: now.away, read: async (toOpen) => (toOpen && at.away ? 'unread' : at.gate), set}} />;
   };
   render(
     <I18nProvider><PlatformCapabilitiesProvider value={platform}><ConfirmProvider><DataProvider client={client}><Shown /></DataProvider></ConfirmProvider></PlatformCapabilitiesProvider></I18nProvider>,
@@ -192,19 +192,31 @@ describe('everyone signs in at the web address', () => {
 
   it('says that the address hasn’t confirmed it yet, and tries again', async () => {
     const text = 'Nothing opens there without signing in. The web address hasn’t confirmed that it asks people to sign in, so they may see an error instead.';
-    const {set} = show({...on, siteVisibilityBehind: true}, {gate: 'restricted', tokens: 1});
+    const {set} = show({...on, siteVisibilityBehind: 'open'}, {gate: 'restricted', tokens: 1});
     expect(screen.getByText(text)).toBeTruthy();
     expect(sign()!.getAttribute('aria-checked')).toBe('true');
     set.mockImplementation(async () => {
-      h.forwarding = {...h.forwarding, siteVisibilityBehind: false};
+      h.forwarding = {...h.forwarding, siteVisibilityBehind: null};
       return 'restricted';
     });
     fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
     await waitFor(() => expect(screen.queryByText(text)).toBeNull());
     expect(set.mock.calls).toEqual([['restricted']]); // the apps don't work there already
     cleanup();
-    show({...on, siteVisibilityBehind: true}, {gate: 'restricted', info: {ownerSubject: 'x', you: {kind: 'user', subject: 'o', verifiedVia: 'jws'}} as Partial<InstanceInfo>});
+    show({...on, siteVisibilityBehind: 'open'}, {gate: 'restricted', info: {ownerSubject: 'x', you: {kind: 'user', subject: 'o', verifiedVia: 'jws'}} as Partial<InstanceInfo>});
     expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
+  });
+
+  it('doesn’t open while the address can’t be read, also when that is so only by then', async () => {
+    const {set} = show(on, {gate: 'restricted', cantOpen: true});
+    expect((sign() as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    const later = show(on, {gate: 'restricted'});
+    fireEvent.click(sign()!);
+    later.at.away = true;
+    go('Open web address');
+    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t check who the web address lets in now.');
+    expect([...set.mock.calls, ...later.set.mock.calls]).toEqual([]);
   });
 
   it('opens when only entries in a form are new', async () => {

@@ -1,7 +1,7 @@
 import {useId, useState} from 'react';
 import {Loader2} from 'lucide-react';
 import {
-  chooseUsualAccess, chooseVisitorAccess, endVisitorWrites, visitorAccess, visitorChoices, visitorsInLibrary,
+  chooseUsualAccess, chooseVisitorAccess, endVisitorWrites, visitorAccess, visitorChoices, visitorPlan, visitorsInLibrary,
   type AccessSummary, type DataClient, type InstanceInfo, type VisitorAccess, type VisitorChoice, type VisitorShown,
 } from '@book.dev/sdk';
 import {isInstanceOwner} from '@/components/settings/adminGate';
@@ -17,7 +17,7 @@ import {countPages, stillSaid, type Pages} from '@/lib/addressOpens';
 import {useTranslation} from '@/providers';
 import {isOwned, usualEffect, visitorEffect, type Facts} from './lines';
 import {Said} from './Said';
-import {Gone, Stale, useAccessChange, useAttempt} from './useAccessChange';
+import {Gone, Stale, Unread, useAccessChange, useAttempt} from './useAccessChange';
 
 const NAME: Record<VisitorShown['access'], TKey> = {
   nothing: 'visitors.nothing', shared: 'visitors.shared', every: 'visitors.every', nothingAtAddress: 'visitors.nothingAtAddress', accounts: 'visitors.accounts',
@@ -52,7 +52,9 @@ export function Visitors({info, summary, web, host, network, again}: {
   const owned = isOwned(info);
   const shown = visitorAccess(facts);
   const known = web.gate !== 'unread';
-  const offered = visitorChoices(facts);
+  // What opening the web address would do can't be said while that can't be read.
+  const waits = (access: VisitorAccess) => web.cantOpen && !!visitorPlan({access, write: false}, facts)?.opensAddress;
+  const offered = visitorChoices(facts).filter((access) => !waits(access));
   const mayChange = isInstanceOwner(info);
   const space = locale === 'ja' || locale === 'zh' ? '' : ' ';
   const say = (...lines: Array<string | false | null | undefined>) => lines.filter(Boolean).join(space);
@@ -67,8 +69,10 @@ export function Visitors({info, summary, web, host, network, again}: {
   /** All of it as it is now. Refuses if it would do something else than what was said. */
   const readFor = (one: Asked) => {
     const seen = facts;
+    const {address: opens} = effect(facts, one);
     return async () => {
-      const [library, address, counted] = await Promise.all([client.getInstanceInfo(), web.read(), summary && client.getAccessSummary()]);
+      const [library, address, counted] = await Promise.all([client.getInstanceInfo(), web.read(opens), summary && client.getAccessSummary()]);
+      if (opens && address === 'unread') throw new Unread();
       const now = {library, address, summary: counted};
       if (!canBe(now, one)) throw new Gone();
       if (!stillSaid((read: Facts) => linesOf(read, one), seen, now)) throw new Stale();
@@ -183,6 +187,7 @@ export function Visitors({info, summary, web, host, network, again}: {
             <Button variant="outline" size="sm" onClick={() => void web.read()}>{t('access.tryAgain')}</Button>
           </div>
         ))}
+        {mayChange && visitorChoices(facts).some(waits) && <p role="status" className="text-xs text-muted-foreground">{t('visitors.openLater')}</p>}
         {web.gate === 'elsewhere' && owned && inside !== 'nothing' && inside !== 'accounts' && <p className="text-xs text-muted-foreground">{t('visitors.elsewhere')}</p>}
         {!asked || asked.about === 'visitors' ? <Said said={said} /> : null}
       </div>
