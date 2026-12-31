@@ -71,6 +71,7 @@ export interface PageAccess {
 }
 
 const NOBODY: People = [];
+const NO_PEOPLE = {people: NOBODY, under: NOBODY};
 const NOTHING: Passes = {visibility: null, from: null, grants: NOBODY};
 
 /** Remember the answer for a list: a few lists stand for thousands of pages. */
@@ -82,6 +83,15 @@ export const perList = <L extends object, T>(find: (list: L) => T): ((list: L) =
     return answer.found;
   };
 };
+/** The same by name, for as long as it is asked. */
+export const perKey = <K, T extends object>(find: (key: K) => T): ((key: K) => T) => {
+  const known = new Map<K, T>();
+  return (key) => {
+    let answer = known.get(key);
+    if (!answer) known.set(key, answer = find(key));
+    return answer;
+  };
+};
 const perPair = <T>(find: (before: People, after: People) => T): ((before: People, after: People) => T) => {
   const known = perList((before: People) => perList((after: People) => find(before, after)));
   return (before, after) => known(before)(after);
@@ -89,6 +99,7 @@ const perPair = <T>(find: (before: People, after: People) => T): ((before: Peopl
 
 /** A page's own people, and what they have on the pages under it. */
 const ownPeople = ({id, grants}: AccessNode): {people: People; under: People} => {
+  if (!grants.length) return NO_PEOPLE;
   const known = ownOf(grants);
   let mine = known.get(id);
   if (!mine) {
@@ -165,9 +176,19 @@ export function foldAccess(
 ): (id: string) => PageAccess | null {
   const known = new Map<string, PageAccess>();
   const at = new Map<string, number>();
+  const settled = (node: AccessNode, above: Passes): PageAccess => {
+    const settle = (one: AccessNode) => accessOf(one, one.up ? nodes.get(one.up) : undefined, above, library);
+    const access = adjust ? adjust(node, settle(node), settle) : settle(node);
+    known.set(node.id, access);
+    return access;
+  };
   return (id) => {
-    const settled = known.get(id);
-    if (settled) return settled;
+    const found = known.get(id);
+    if (found) return found;
+    // Mostly the page above is settled already.
+    const page = nodes.get(id);
+    const above = page?.up ? known.get(page.up) : undefined;
+    if (above) return settled(page!, above.passes);
     const path: AccessNode[] = [];
     at.clear();
     let next: AccessNode | undefined = nodes.get(id);
@@ -186,8 +207,7 @@ export function foldAccess(
       const node = path[i];
       const up = node.up ? nodes.get(node.up) : undefined;
       const above = i >= loop || !up ? NOTHING : known.get(up.id)!.passes;
-      const settle = (one: AccessNode) => accessOf(one, one.up ? nodes.get(one.up) : undefined, above, library);
-      known.set(node.id, adjust ? adjust(node, settle(node), settle) : settle(node));
+      settled(node, above);
     }
     return known.get(id) ?? null;
   };
@@ -231,6 +251,21 @@ const newInPublic = newTo('read');
 /** Whether somebody can do more on the page than before. */
 export const opens = (before: PageAccess, after: PageAccess): boolean =>
   opensScope(before, after) || newPeople(before, after).length > 0;
+
+/** What a person can still do on a page without being added to it. */
+export type Anyway = (who: AclEntry, setting: EffectiveVisibility) => AclLevel | null;
+
+/** Whether somebody can do less on the page than before. */
+export const closes = (before: PageAccess, after: PageAccess, anyway: Anyway): boolean => {
+  if (opensScope(after, before)) return true;
+  if (before.grants === after.grants) return false;
+  const [was, now] = [levels(before.grants), levels(after.grants)];
+  return before.grants.some(({grant}) => {
+    const had = was.get(key(grant))!;
+    const has = [now.get(key(grant)), anyway(grant, after.visibility)];
+    return !has.includes('write') && (had === 'write' || !has.includes('read'));
+  });
+};
 
 /** Whether everybody can do the same as before on a page. */
 export const sameAccess = (before: PageAccess, after: PageAccess): boolean =>
@@ -278,6 +313,34 @@ export function settingOfCopy(original: Pick<AccessNode, 'visibility' | 'ownAcce
 export const accessAt = (nodes: ReadonlyMap<string, AccessNode>, at: Pick<AccessNode, 'id' | 'up' | 'row'> & {ownAccess?: boolean}, library: EffectiveVisibility): PageAccess =>
   foldAccess(new Map([...nodes, [at.id, {visibility: 'inherit', visibilityUnder: null, ownAccess: false, grants: [], ...at}]]), library)(at.id)!;
 
+/** What is left of a setting that opens a page to more people than usual. */
+const usualOf = (setting: EffectiveVisibility, library: EffectiveVisibility): EffectiveVisibility =>
+  OPENNESS[library] <= OPENNESS[setting] ? library : opensToVisitors(setting) ? 'members' : setting;
+
+/**
+ * The page once it is no longer shared: without its people, and with nothing from the pages
+ * above it. It has the library's usual setting, unless its own is closer than that. So is
+ * what it hands on. Nobody gets more by it.
+ */
+export function unshared<N extends AccessNode>(nodes: ReadonlyMap<string, N>, id: string, library: EffectiveVisibility): N {
+  const page = nodes.get(id)!;
+  const access = foldAccess(nodes, library)(id)!;
+  const above = page.up ? nodes.get(page.up) : undefined;
+  const given = access.from !== null && access.from !== id;
+  const reached = access.grants.some(({from}) => from !== id);
+  const after = {...page, grants: []};
+  if (page.visibility !== 'restricted' && (page.visibility !== 'inherit' || reached || (given && (opensToVisitors(access.visibility) || OPENNESS[access.visibility] > OPENNESS[library])))) {
+    const left = usualOf(access.visibility, library);
+    after.visibility = left === library ? 'inherit' : left;
+    if (above && (handsOn(foldAccess(nodes, library)(above.id)) || (page.row && above.visibility !== 'inherit'))) after.ownAccess = true;
+  }
+  if (page.visibilityUnder) {
+    const left = usualOf(access.passes.visibility!, library);
+    after.visibilityUnder = left === library && left !== 'restricted' ? null : left;
+  }
+  return after;
+}
+
 /** What a page has on its own, with nothing from above but the page of its database. */
 export const alone = (node: AccessNode, up: AccessNode | undefined, library: EffectiveVisibility): PageAccess =>
   accessOf(node, up, NOTHING, library);
@@ -299,17 +362,16 @@ export function keepClosed(
   library: EffectiveVisibility,
   stays: (id: string) => boolean = () => false,
 ): Map<string, AccessPatch> {
-  return keptClosed(nodes, before, library, stays).patches;
+  return keptClosed(new Map(nodes), before, library, stays).patches;
 }
 
-/** {@link keepClosed}, with what the pages are open to then. */
+/** {@link keepClosed}, with what the pages are open to then. `copy` gets the settings too. */
 export function keptClosed<N extends AccessNode>(
-  nodes: ReadonlyMap<string, N>,
+  copy: Map<string, N>,
   before: ReadonlyMap<string, PageAccess>,
   library: EffectiveVisibility,
   stays: (id: string) => boolean,
 ): {patches: Map<string, AccessPatch>; nodes: ReadonlyMap<string, N>; access: (id: string) => PageAccess | null} {
-  const copy = new Map(nodes);
   const patches = new Map<string, AccessPatch>();
   const access = foldAccess(copy, library, (node, now, again) => {
     const was = before.get(node.id);

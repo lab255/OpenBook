@@ -130,7 +130,7 @@ export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'h
   getInstanceInfo: 'read', setInstancePolicy: 'write', listPageEdits: 'read',
   getMyPageAccess: 'read', getPageVisibility: 'read', setPageVisibility: 'write', getPageSharing: 'read', getMoveAccess: 'read',
   getPageAgentEdits: 'read', getEffectiveAgentEdits: 'read', setPageAgentEdits: 'write',
-  listPageAcl: 'read', sharePage: 'write', unsharePage: 'write',
+  listPageAcl: 'read', sharePage: 'write', unsharePage: 'write', stopSharing: 'write',
   getAccessSummary: 'read',
   listMembers: 'read', inviteMember: 'write', updateMember: 'write', removeMember: 'write',
   listAgentTokens: 'read', setAgentApiEnabled: 'write', createAgentToken: 'write', revokeAgentToken: 'write', setAgentTokenWebPages: 'write', listAgentWebPages: 'read',

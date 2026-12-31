@@ -15,7 +15,7 @@ import {SETTINGS_SECTION_PEOPLE, type SettingsTab} from '@/lib/hud';
  * `sectionId` doubles as the DOM id the section renders (see
  * `SettingsSection id=…`), so activating a result can scroll/focus straight to
  * it via the same transient `hud.settings.section` anchor the People roster uses
- * (`MembersSettings`). Entries that point at a screen's first/top section need no
+ * (Settings → Access). Entries that point at a screen's first/top section need no
  * explicit DOM id — landing on the tab already shows them at the top.
  */
 export interface SettingsSearchEntry {
@@ -40,8 +40,10 @@ export const SETTINGS_SECTION_AGENTS_EDITS = 'settings-agents-edits';
 export const SETTINGS_SECTION_LEDGER_AUTOEXPORT = 'settings-admin-ledger-autoexport';
 export const SETTINGS_SECTION_AGENTS_MCP = 'settings-agents-mcp';
 export const SETTINGS_SECTION_AGENTS_USAGE = 'settings-agents-usage';
-/** The local network group of the Sharing tab, which opens when Access links to it. */
-export const SETTINGS_SECTION_NETWORK = 'settings-sharing-network';
+export const SETTINGS_SECTION_NETWORK = 'settings-access-network';
+export const SETTINGS_SECTION_WEB = 'settings-access-web';
+/** What Access lands on by itself, once it has read who can open the library. */
+export const ACCESS_SECTIONS: readonly string[] = [SETTINGS_SECTION_PEOPLE, SETTINGS_SECTION_WEB, SETTINGS_SECTION_NETWORK];
 
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // ── Preferences ───────────────────────────────────────────────────────────
@@ -117,19 +119,26 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     sectionId: 'settings-access',
     labelKey: 'access.title',
     hintKey: 'access.description',
-    keywords: 'access who can open people apps agents links shared permissions web address network',
+    keywords: 'access who can open people apps agents links shared sharing permissions guests visitors comments default',
   },
   {
-    tab: 'sharing',
-    sectionId: 'settings-sharing',
-    labelKey: 'sharing.title',
-    hintKey: 'sharing.description',
-    keywords: 'sharing publishing publish guests access permissions link awake sleep',
+    tab: 'access',
+    sectionId: SETTINGS_SECTION_WEB,
+    labelKey: 'access.webTitle',
+    hintKey: 'access.webOff',
+    keywords: 'web address publish publishing share link online internet awake sleep sign in',
   },
   {
-    tab: 'sharing',
+    tab: 'access',
+    sectionId: SETTINGS_SECTION_NETWORK,
+    labelKey: 'access.lanTitle',
+    hintKey: 'connection.publishDescription',
+    keywords: 'local network lan wifi devices',
+  },
+  {
+    tab: 'access',
     sectionId: SETTINGS_SECTION_PEOPLE,
-    labelKey: 'members.title',
+    labelKey: 'access.peopleTitle',
     hintKey: 'members.description',
     keywords: 'members people roster invite admin viewer roles',
   },

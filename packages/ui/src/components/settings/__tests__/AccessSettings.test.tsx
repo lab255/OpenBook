@@ -1,13 +1,15 @@
+import type {ReactNode} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type Member, type ServerControls} from '@book.dev/sdk';
 import AccessSettings from '../AccessSettings';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {DataProvider} from '@/data/DataProvider';
-import {HudProvider, I18nProvider, PlatformCapabilitiesProvider, useHud, type PlatformCapabilities} from '@/providers';
+import {ConfirmProvider, HudProvider, I18nProvider, PlatformCapabilitiesProvider, useHud, type PlatformCapabilities} from '@/providers';
 
 const OWNER = 'https://account.example#ana';
-const web = {supported: true, enabled: false, status: 'idle', host: null as string | null, errorClass: null as string | null, siteVisibility: null as string | null, retryPending: false, ownedByOther: null as object | null, waitsFor: null as object | null, needsTurn: null as object | null};
+const web = {busy: false, error: null as string | null, claimRefusal: null, audienceNotice: null, signInPending: false, otherLibrary: null as string | null, publishedHost: null as string | null, readSiteVisibility: async () => web.siteVisibility ?? undefined, setSiteVisibility: vi.fn(async () => undefined), enable: vi.fn(async () => {}), disable: vi.fn(),
+  supported: true, enabled: false, status: 'idle', host: null as string | null, errorClass: null as string | null, siteVisibility: null as string | null, retryPending: false, ownedByOther: null as object | null, waitsFor: null as object | null, needsTurn: null as object | null};
 const account = {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'sign-in server', email: 'ana@example.com', personName: 'Ana', subject: OWNER}]};
 const selectPage = vi.fn();
 vi.mock('@/providers', async (importOriginal) => ({
@@ -54,29 +56,37 @@ const Where = () => {
   return <output>{`${hud.settings.tab} ${hud.settings.section}`}</output>;
 };
 
-async function open(summary: AccessSummary | Error, {platform = desktop(), address, info = {}}: {
-  platform?: PlatformCapabilities; address?: string; info?: Partial<InstanceInfo>;
+let extra: ReactNode = null;
+async function open(summary: AccessSummary | Error, {platform = desktop(), address, info = {}, client: more}: {
+  platform?: PlatformCapabilities; address?: string; info?: Partial<InstanceInfo>; client?: Partial<DataClient>;
 } = {}) {
+  const summaryRead = vi.fn(async () => { if (summary instanceof Error) throw summary; return summary; });
   const client = {
     connectionBaseUrl: address,
-    getAccessSummary: vi.fn(async () => { if (summary instanceof Error) throw summary; return summary; }),
-    getInstanceInfo: async () => ({ownerSubject: OWNER, you, ...info}),
+    getInstanceInfo: async () => ({ownerSubject: OWNER, guestAccess: 'read', defaultVisibility: 'members', you, ...info}),
+    listMembers: async (): Promise<Member[]> => {throw new Error('OpenBook request failed (403 Forbidden): no');},
+    ...more,
+    getAccessSummary: summaryRead,
   };
   render(
-    <I18nProvider><HudProvider><PlatformCapabilitiesProvider value={platform}>
-      <DataProvider client={client as unknown as DataClient}><AccessSettings /><Where /></DataProvider>
-    </PlatformCapabilitiesProvider></HudProvider></I18nProvider>,
+    <I18nProvider><HudProvider><PlatformCapabilitiesProvider value={platform}><ConfirmProvider>
+      <DataProvider client={client as unknown as DataClient}><AccessSettings /><Where />{extra}</DataProvider>
+    </ConfirmProvider></PlatformCapabilitiesProvider></HudProvider></I18nProvider>,
   );
-  if (!(summary instanceof Error) || info.claimed === false) await screen.findByRole('region', {name: 'People'});
+  if (!(summary instanceof Error) || info.claimed === false || more) await screen.findByRole('region', {name: 'People'});
   return client;
 }
 const row = (name: string | RegExp) => screen.getAllByText(name).map((e) => e.closest('li')).find(Boolean)!.textContent;
+/** What the row of the local network says. */
+const network = () => document.querySelector('[data-network-consequence]')!.textContent;
 const strip = () => screen.getAllByRole('status')[0].textContent;
 
 beforeEach(() => {
-  Object.assign(web, {supported: true, enabled: false, status: 'idle', host: null, errorClass: null, siteVisibility: null, retryPending: false, ownedByOther: null, waitsFor: null, needsTurn: null});
+  Object.assign(web, {otherLibrary: null, publishedHost: null, supported: true, enabled: false, status: 'idle', host: null, errorClass: null, siteVisibility: null, retryPending: false, ownedByOther: null, waitsFor: null, needsTurn: null});
   Object.assign(account, {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'sign-in server', email: 'ana@example.com', personName: 'Ana', subject: OWNER}]});
   localStorage.clear();
+  extra = null;
+  web.disable.mockClear();
   selectPage.mockClear();
 });
 afterEach(() => {
@@ -112,12 +122,12 @@ describe('people', () => {
     expect(row('admin@example.com')).toContain('Whole libraryCan manage');
     // A viewer who may edit one page: the extra right is on the row, not only behind it.
     expect(row('maya@example.com')).toContain('Pages shared with all members · Can edit 1 pageCan comment');
-    expect(row('new@example.com')).toContain('Pages shared with all members · Invited, hasn’t opened it yetCan comment');
+    expect(row('new@example.com')).toContain('Pages shared with all members · Hasn’t signed in yetCan comment');
     expect(row('gone@example.com')).toMatch(/SuspendedCan’t open anything$/);
     const kim = 'Person without an email address';
     expect(row(kim)).toContain('1 pageCan edit');
     expect(screen.getByText(kim).title).toBe('https://other.example#kim');
-    expect(row('jon@example.com')).toContain('1 page · Invited, hasn’t opened it yetCan comment');
+    expect(row('jon@example.com')).toContain('1 page · Hasn’t signed in yetCan comment');
     expect(screen.getAllByText('maya@example.com')).toHaveLength(1);
   });
 
@@ -262,6 +272,82 @@ describe('people', () => {
   });
 });
 
+describe('members', () => {
+  const maya = [member({email: 'maya@example.com', role: 'admin'}), member({email: 'maya@example.com', subject: 'x#maya', role: 'admin'})];
+  const choose = async (name: string) => {
+    fireEvent.click(screen.getByRole('combobox', {name: 'Change role for maya@example.com'}));
+    fireEvent.click(await screen.findByRole('option', {name}));
+  };
+
+  it('changes every entry of a person, or the highest would still count', async () => {
+    const updateMember = vi.fn(async () => ({}) as Member);
+    await open(summaryOf({members: maya}), {client: {updateMember}});
+    await choose('Can comment');
+    await waitFor(() => expect(updateMember.mock.calls).toEqual(maya.map(({id}) => [id, {role: 'viewer'}])));
+  });
+
+  it('says why a role couldn’t be changed, and reads again who holds what', async () => {
+    const client = await open(summaryOf({members: maya}), {client: {updateMember: async () => {throw new Error('OpenBook request failed (403 Forbidden): not now');}}});
+    await choose('Can comment');
+    expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t update member — not now');
+    expect(client.getAccessSummary).toHaveBeenCalledTimes(2);
+  });
+
+  it('removes a person after asking, and says that pages shared with them stay shared', async () => {
+    const removeMember = vi.fn(async () => true);
+    await open(summaryOf({members: maya, pageGrants: [grant('Plan', {email: 'maya@example.com'})]}), {client: {removeMember}});
+    fireEvent.click(screen.getByRole('button', {name: 'Remove maya@example.com'}));
+    const ask = await screen.findByRole('alertdialog').catch(() => screen.getByRole('dialog'));
+    expect(ask.textContent).toContain('They can no longer open the pages that are open to members. Pages you shared with them stay shared.');
+    expect(removeMember).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole('button', {name: 'Remove'}));
+    await waitFor(() => expect(removeMember.mock.calls).toEqual(maya.map(({id}) => [id])));
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-people'));
+  });
+
+  it('lets nobody change themselves or the owner', async () => {
+    await open(summaryOf({members: [member({email: 'boss@example.com', subject: 'x#admin', role: 'admin'})]}), {info: {you: {...you, subject: 'x#admin'} as InstanceInfo['you']}});
+    expect(row('boss@example.com')).toContain('You');
+    expect(screen.queryByRole('combobox', {name: /^Change role/})).toBeNull();
+    expect(screen.queryByRole('button', {name: /^Remove/})).toBeNull();
+  });
+
+  it('adds one, says that OpenBook sends nothing, and hands over the address', async () => {
+    Object.assign(web, {enabled: true, status: 'online', host: 'amber.example', publishedHost: 'amber.example', siteVisibility: 'published'});
+    const inviteMember = vi.fn(async () => ({}) as Member);
+    await open(summaryOf(), {client: {inviteMember}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add a member'}));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Add a member'}), {target: {value: ' jon@example.com '}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add'}));
+    const said = await screen.findByText('OpenBook doesn’t send email.');
+    expect(inviteMember).toHaveBeenCalledWith('jon@example.com', {role: 'viewer'});
+    expect(said.closest('[role=status]')!.textContent).toBe('OpenBook doesn’t send email. Send jon@example.com the library’s address. They sign in there with that email address.Copy address');
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('offers no address while there is none, and keeps what was typed when adding fails', async () => {
+    const inviteMember = vi.fn().mockRejectedValueOnce(new Error('OpenBook request failed (400 Bad Request): Invite by email')).mockResolvedValue({});
+    await open(summaryOf(), {client: {inviteMember}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add a member'}));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Add a member'}), {target: {value: 'jon@example.com'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add'}));
+    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t add them: Invite by email');
+    expect(screen.getByRole<HTMLInputElement>('textbox', {name: 'Add a member'}).value).toBe('jon@example.com');
+    fireEvent.click(screen.getByRole('button', {name: 'Add'}));
+    const said = await screen.findByText('OpenBook doesn’t send email.');
+    expect(said.closest('[role=status]')!.textContent).toBe('OpenBook doesn’t send email. Once the web address is on, send it to jon@example.com. They sign in there with that email address.');
+  });
+
+  it('can be managed on an older server, which claims nothing about anyone else', async () => {
+    await open(new Error('OpenBook request failed (404 Not Found): no'), {address: 'https://old.example', info: {trustedIssuers: []}, client: {listMembers: async () => [member({email: 'maya@example.com'})]}});
+    expect(document.body.textContent).toContain('This library’s server is too old to show who has access.');
+    expect(screen.getByRole('combobox', {name: 'Change role for maya@example.com'})).toBeTruthy();
+    expect(screen.getByRole('radiogroup', {name: 'People who aren’t signed in can open'})).toBeTruthy();
+    for (const name of ['Anyone with the link', 'No app is connected.']) expect(screen.queryByText(name)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Only you|Only on this/);
+  });
+});
+
 describe('agents and apps', () => {
   it('shows each app with what it may do, and which pages it changes right away', async () => {
     web.enabled = true;
@@ -295,25 +381,37 @@ describe('from where it can be opened', () => {
     openPages: [{page: page('Guide'), visibility: 'public', listed: true, rows: 0}, {page: page('Old', true), visibility: 'public', listed: true, rows: 0}],
     agents: {enabled: true, remote: true, edits: 'suggest', directPages: [], tokens: [token({}), token({name: 'Cloud', remote: true})]},
   });
-  const online = () => Object.assign(web, {enabled: true, status: 'online', host: 'amber.example', siteVisibility: 'published'});
+  const online = () => Object.assign(web, {enabled: true, status: 'online', host: 'amber.example', publishedHost: 'amber.example', siteVisibility: 'published'});
 
   it('counts everyone the web address lets in', async () => {
     online();
     await open(shared);
-    expect(strip()).toContain('On the web: you, 1 public link, 2 people, 1 app');
+    expect(strip()).toContain('On the web: you, 1 page shared by link, 2 people, 1 app');
     // The page in the trash is not open to them.
     expect(row('Anyone with the link')).toContain('1 page');
     expect(row('Anyone with the link')).not.toContain('Trash');
-    expect(row('amber.example')).toContain('For everyone with access above, and apps allowed over the web.');
   });
 
-  it('leaves out links and apps while the address asks everyone to sign in', async () => {
+  it('names everyone with an account for shared pages, and no apps, while the address asks everyone to sign in', async () => {
     online();
     web.siteVisibility = 'restricted';
     await open(shared);
-    expect(strip()).toContain('On the web: you, 2 people');
+    expect(strip()).toContain('On the web: you, anyone signed in, 2 people');
     expect(strip()).not.toMatch(/link|app/);
-    expect(row('amber.example')).toContain('Only after signing in');
+  });
+
+  it('names only members while the address lets in nobody else', async () => {
+    online();
+    web.siteVisibility = 'members';
+    await open({...shared, pageGrants: [grant('Notes', {email: 'guest@example.com'})], openPages: [...shared.openPages, {page: page('Staff'), visibility: 'authenticated', listed: true, rows: 0}]});
+    expect(strip()).toContain('On the web: you, 2 peopleWorks');
+  });
+
+  it('names nobody while it isn’t known whom the address lets in', async () => {
+    online();
+    web.siteVisibility = null;
+    await open(shared);
+    expect(strip()).toBe(`The web address is onWorks while OpenBook is open and this ${DEVICE} is awake.`);
   });
 
   it('counts what is open to everyone while anyone signed in gets in', async () => {
@@ -321,11 +419,11 @@ describe('from where it can be opened', () => {
     web.siteVisibility = 'authenticated';
     const forms = [{id: 'f', page: page('Sign-up'), kind: 'database' as const, accepting: true}];
     await open({...shared, forms});
-    expect(strip()).toContain('On the web: you, everyone signed in, 1 form, 2 people');
+    expect(strip()).toContain('On the web: you, anyone signed in, 1 form, 2 people');
     cleanup();
     // Both kinds of page open for the same people, so they are named once.
     await open({...shared, openPages: [...shared.openPages, {page: page('Staff'), visibility: 'authenticated', listed: true, rows: 0}]});
-    expect(strip()).toContain('On the web: you, everyone signed in, 2 people');
+    expect(strip()).toContain('On the web: you, anyone signed in, 2 people');
   });
 
   it('explains why the address is offline', async () => {
@@ -344,8 +442,8 @@ describe('from where it can be opened', () => {
     cleanup();
     account.connected = false;
     await open(shared, {platform: desktop(true)});
-    expect(strip()).toContain('Sign in to your account again');
-    expect(strip()).toContain('Anyone on this network can view 1 page.');
+    expect(strip()).toContain('Sign in to your OpenBook account again');
+    expect(strip()).toContain('Anyone on this network can open 1 page.');
     cleanup();
     // While the app starts, the account isn't there yet either.
     Object.assign(web, {status: 'idle'});
@@ -357,40 +455,38 @@ describe('from where it can be opened', () => {
   it.each([
     ['needsTurn', {owner: 'x#work'}],
     ['waitsFor', {reason: 'switch', account: 'ana@work.example', id: 'b'}],
-  ])('leads to Manage while the address waits for a person (%s)', async (why, value) => {
+  ])('says where to look while the address waits for a person (%s)', async (why, value) => {
     Object.assign(web, {enabled: true, status: 'offline', host: 'amber.example', retryPending: true, [why]: value});
     await open(shared);
-    expect(strip()).toContain('It isn’t reconnecting by itself. Choose Manage next to “Web address”.');
+    expect(strip()).toContain('It isn’t reconnecting by itself. See “Web address” below.');
     expect(strip()).not.toContain('keeps trying');
   });
 
   it('stays private on this computer, and says what waits', async () => {
     await open(shared);
     expect(strip()).toBe(`Only on this ${DEVICE}You and 2 apps can open this library. Others can open what you shared once the web address is on. This network shows only the pages that anyone with the link can open.`);
-    expect(row('Other devices on this network')).toMatch(/Off$/);
+    expect(network()).toBe('Anyone on this network will be able to open 1 page, without signing in.Only turn this on for networks you trust.');
   });
 
   describe('from the network', () => {
-    const network = () => row(LAN);
-
     it('opens public pages for viewing, and nothing for people and apps', async () => {
       await open(shared, {platform: desktop(true)});
       // Of the two public pages, one is in the trash and doesn't open.
-      expect(strip()).toBe(`Anyone on this network can view 1 pageThe web address is off. Works while OpenBook is open and this ${DEVICE} is awake.`);
-      expect(network()).toMatch(/View only: 1 page(?!s| and)/);
+      expect(strip()).toBe(`Anyone on this network can open 1 pageThe web address is off. Works while OpenBook is open and this ${DEVICE} is awake.`);
+      expect(network()).toBe('Anyone on this network can open 1 page, without signing in.');
       expect(row('Claude Code')).not.toContain('network');
     });
 
     it('says that an open library default opens every page there', async () => {
       await open({...shared, defaultVisibility: 'public', closedPages: 2}, {platform: desktop(true)});
-      expect(strip()).toContain('Anyone on this network can view every page except 2');
-      expect(network()).toContain('View only: every page except 2');
+      expect(strip()).toContain('Anyone on this network can open every page except 2');
+      expect(network()).toContain('Anyone on this network can open every page except 2, without signing in.');
     });
 
     it('counts the rows of a public database', async () => {
       await open({...shared, openPages: [{page: page('CRM'), visibility: 'public', listed: true, rows: 40}]}, {platform: desktop(true)});
-      expect(strip()).toContain('Anyone on this network can view 1 page and 40 database rows');
-      expect(network()).toContain('View only: 1 page and 40 database rows');
+      expect(strip()).toContain('Anyone on this network can open 1 page and 40 database rows');
+      expect(network()).toContain('Anyone on this network can open 1 page and 40 database rows, without signing in.');
       expect(row('Anyone with the link')).toContain('1 page · 40 database rows');
       fireEvent.click(screen.getByRole('button', {name: /^Anyone with the link, 1 page/}));
       expect((await screen.findByRole('dialog')).textContent).toContain('40 database rows');
@@ -404,7 +500,7 @@ describe('from where it can be opened', () => {
     ])('opens nothing while %s', async (_, part) => {
       await open({...shared, ...part}, {platform: desktop(true)});
       expect(strip()).toContain('Open to this network, but no page opens there');
-      expect(network()).toContain('On, but no page is open to anyone with the link');
+      expect(network()).toBe('Nothing opens yet: no page is open to anyone with the link.');
     });
 
     it('gives the address to copy', async () => {
@@ -432,7 +528,8 @@ describe('from where it can be opened', () => {
       await open(shared, {platform: broken()});
       expect(strip()).toContain('Couldn’t check whether other devices on this network can connect.');
       expect(strip()).not.toMatch(/\bonly\b/i);
-      expect(row('Other devices on this network')).toContain('Couldn’t check whether they can connect.');
+      expect(network()).toBe('Couldn’t check whether other devices on this network can connect.');
+      expect(screen.getByRole<HTMLButtonElement>('switch', {name: 'This network'}).disabled).toBe(true);
     });
 
     it('checks again', async () => {
@@ -440,7 +537,7 @@ describe('from where it can be opened', () => {
       await open(shared, {platform});
       vi.mocked(platform.serverControls!.info).mockResolvedValue({managed: true, running: true, address: null, published: true});
       fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
-      await waitFor(() => expect(strip()).toContain('Anyone on this network can view'));
+      await waitFor(() => expect(strip()).toContain('Anyone on this network can open'));
       // An answer from before says nothing about now.
       vi.mocked(platform.serverControls!.info).mockRejectedValue(new Error('no answer'));
       comeBack();
@@ -494,8 +591,8 @@ describe('from where it can be opened', () => {
 
   it.each([
     ['write', 'Open to: everyone who can reach this server (can edit)', ['Everyone who can reach this server']],
-    ['read', 'Open to: everyone who can reach this server (can view), everyone signed in (can edit)', ['Everyone who can reach this server', 'Anyone signed in']],
-    ['off', 'Open to: you, everyone signed in (can edit)', ['Anyone signed in']],
+    ['read', 'Open to: everyone who can reach this server (can view), anyone signed in (can edit)', ['Everyone who can reach this server', 'Anyone signed in']],
+    ['off', 'Open to: you, anyone signed in (can edit)', ['Anyone signed in']],
   ] as const)('warns about a server without an owner, though it keeps the rest to itself (guests %s)', async (guestAccess, line, audiences) => {
     await open(new Error('OpenBook request failed (403 Forbidden): no'), {
       address: 'https://books.example',
@@ -505,7 +602,7 @@ describe('from where it can be opened', () => {
     for (const audience of audiences) expect(row(audience)).toContain('Whole library');
     // What it didn't tell is not shown as "none".
     expect(document.body.textContent).toContain('Who else has access is shown only on the computer that keeps this library.');
-    for (const group of ['Agents and apps', 'Web address', 'This network', 'Trusted sign-in']) {
+    for (const group of ['Connected apps', 'Web address', 'This network', 'Trusted sign-in']) {
       expect(screen.queryByRole('region', {name: group})).toBeNull();
     }
   });
@@ -514,7 +611,7 @@ describe('from where it can be opened', () => {
     web.supported = false;
     await open(summaryOf({ownerSubject: null}), {platform: {browserLocalLibrary: true}, info: {ownerSubject: null}});
     expect(strip()).toContain('Only in this browser');
-    expect(screen.queryByRole('button', {name: 'Manage: Agents and apps'})).toBeNull();
+    expect(screen.queryByRole('button', {name: 'Manage: Connected apps'})).toBeNull();
   });
 });
 
@@ -545,24 +642,35 @@ describe('the line at the top', () => {
 
     if (link === null) expect(line).not.toMatch(/link/);
     else if (link.includes('Every page')) expect(line).toContain('everyone with the link');
-    else expect(line).toMatch(new RegExp(`: you, ${pages(link)} public links?`));
-    expect(line.includes('everyone signed in')).toBe(signedIn !== null);
+    else expect(line).toMatch(new RegExp(`: you, ${pages(link)} pages? shared by link`));
+    expect(line.includes('anyone signed in')).toBe(signedIn !== null);
     expect(line.includes('Open to: everyone who can reach this server')).toBe(all !== null);
     if (all) expect(line.includes('(can edit)')).toBe(all.includes('Can edit') || signedIn !== null);
     expect(line).toContain('2 forms');
     // Two people can open something; the suspended one can't.
     expect(line).toContain('2 people');
     expect(line).toContain('2 apps');
-    if (ownerSubject === null) expect(line).toMatch(/^Open to: (you, )?everyone/);
+    if (ownerSubject === null) expect(line).toMatch(/^Open to: (you, )?(everyone|anyone)/);
+  });
+});
+
+describe('landing on one part', () => {
+  it.each([['settings-people', 'People'], ['settings-access-network', 'This network'], ['settings-access-web', 'Web address']])('takes the keyboard to %s once it is there', async (section) => {
+    const Go = () => {
+      const {setHud} = useHud();
+      return <button type="button" onClick={() => setHud((draft) => {draft.settings.section = section; return draft;})}>go</button>;
+    };
+    extra = <Go />;
+    await open(summaryOf());
+    fireEvent.click(screen.getByText('go'));
+    await waitFor(() => expect(document.activeElement?.id).toBe(section));
+    await waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/ null$/));
   });
 });
 
 describe('the way to the settings that change it', () => {
   it.each([
-    ['People', 'sharing settings-people'],
-    ['Agents and apps', 'agents null'],
-    ['Web address', 'sharing null'],
-    ['This network', 'sharing settings-sharing-network'],
+    ['Connected apps', 'agents null'],
   ])('leads from %s to its screen', async (group, target) => {
     await open(summaryOf());
     fireEvent.click(await screen.findByRole('button', {name: `Manage: ${group}`}));
@@ -571,6 +679,18 @@ describe('the way to the settings that change it', () => {
 });
 
 describe('when it can’t be read', () => {
+  it('still has the switches that are about this computer, and opens nothing with them unseen', async () => {
+    Object.assign(web, {enabled: true, status: 'online', host: 'amber.example', publishedHost: 'amber.example', siteVisibility: 'published'});
+    await open(new Error('OpenBook request failed (403 Forbidden): no'));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('switch', {name: 'Web address'}));
+    expect(web.disable).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(network()).toBe('OpenBook couldn’t check who can open this library, so this network can’t be turned on now.'));
+    expect(screen.getByRole<HTMLButtonElement>('switch', {name: 'This network'}).disabled).toBe(true);
+    expect(screen.queryByRole('switch', {name: 'Everyone signs in at the web address'})).toBeNull();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+  });
+
   const failed = (status: string) => new Error(`OpenBook request failed (${status}): no`);
   it.each([
     ['403 Forbidden', /Only the owner and admins/],
@@ -591,9 +711,49 @@ describe('when it can’t be read', () => {
     client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): database is locked'));
     comeBack();
     // The server's own words mean nothing to the reader.
-    expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t read who has access.Try again');
+    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t read who has access. You haven’t changed anything here.Try again');
     fireEvent.click(await screen.findByRole('button', {name: 'Try again'}));
     expect(await screen.findByRole('region', {name: 'People'})).toBeTruthy();
+  });
+
+  it('says that it can’t tell whether a change was made, when it can’t read after one', async () => {
+    const client = await open(summaryOf({members: [member({email: 'kim@example.com', subject: 'x#kim'})]}), {client: {updateMember: vi.fn(async () => {throw new Error('network');})}});
+    client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
+    fireEvent.click(screen.getByRole('combobox', {name: /kim@example\.com/}));
+    fireEvent.click(screen.getByRole('option', {name: 'Can manage'}));
+    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t read who has access, so it can’t tell whether your change was made.Try again');
+    fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    await screen.findByRole('region', {name: 'People'});
+    // Once that was read, only later changes count.
+    client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
+    comeBack();
+    // Something was changed here before, so it doesn't say that nothing was.
+    expect(await screen.findByText('OpenBook couldn’t read who has access.')).toBeTruthy();
+  });
+
+  it('doesn’t call it a change of theirs when the web address turns itself on', async () => {
+    Object.assign(web, {enabled: true, busy: true, status: 'connecting'});
+    const client = await open(summaryOf());
+    client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
+    comeBack();
+    expect(await screen.findByText('OpenBook couldn’t read who has access.')).toBeTruthy();
+    cleanup();
+    Object.assign(web, {busy: false, status: 'online'});
+    // Turning it off here is one.
+    const again = await open(summaryOf());
+    again.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
+    fireEvent.click(screen.getByRole('switch', {name: 'Web address'}));
+    expect(web.disable).toHaveBeenCalledTimes(1);
+    comeBack();
+    expect(await screen.findByText('OpenBook couldn’t read who has access, so it can’t tell whether your change was made.')).toBeTruthy();
+  });
+
+  it('says that adding somebody failed, not reading, when the server gives no reason', async () => {
+    await open(summaryOf(), {client: {inviteMember: vi.fn(async () => {throw new Error('');})}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add a member'}));
+    fireEvent.change(screen.getByPlaceholderText('Email address'), {target: {value: 'kim@example.com'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add'}));
+    expect(await screen.findByText('OpenBook couldn’t add them. Try again in a moment.')).toBeTruthy();
   });
 
   it('reads again half a minute after the last time at the earliest, when the window comes back', async () => {

@@ -96,6 +96,36 @@ export interface PageSharing {
   /** What is left to the pages under it once this page no longer shares its general setting
    *  with them. Only there while it does. */
   underAfter?: SharingUnderAfter;
+  /** What stopping to share the page would end. Left out when nobody was added to it and nobody
+   *  would lose anything, and by servers that can't do it in one step. */
+  stop?: SharingStop;
+  /** For another general setting, without the pages under it: on how many of those somebody
+   *  loses access, counted where you can open them, and on how many of these choosing the old
+   *  setting again doesn't give it back. Settings where nobody does are left out. */
+  othersLose?: Partial<Record<PageVisibility, {pages: number; gone: number}>>;
+}
+
+/** Stopping to share a page takes away the people added to it, its general setting where that
+ *  opens it to more than usual, all that comes from the pages above it, and what it shares with
+ *  the pages under it. It opens nothing to anybody. */
+export interface SharingStop {
+  /** Who can open the page afterwards, apart from those who manage the library. */
+  visibility: EffectiveVisibility;
+  /** Whether that is what is usual for the library. */
+  usual: boolean;
+  /** Who else can open it until then for its general setting. */
+  ends: EffectiveVisibility | null;
+  /** People added to pages above who can open this one until then. */
+  above: {names: string[]; more: number};
+  /** Pages and rows under it that somebody can no longer open, where you can open them. */
+  under: {pages: number; rows: number};
+  /** Pages and rows under it that are shared on their own, and stay so. */
+  stay: number;
+  /** Forms with a link of their own, which goes on working: of databases on the page, and on
+   *  the pages counted in `under`. */
+  forms: number;
+  /** You could no longer open the page yourself. */
+  you?: true;
 }
 
 export interface SharingUnderAfter {
@@ -174,6 +204,15 @@ export interface AccessSummary {
   membersFollowLibrary: boolean;
   pageGrants: AccessPageGrant[];
   openPages: AccessOpenPage[];
+  /** Every page and row that isn't in the trash, by who can open it. Those without a setting of
+   *  their own or from a page above are `usual`, and follow {@link defaultVisibility}. Absent on
+   *  an older server. */
+  pagesBy?: Record<'usual' | EffectiveVisibility, {pages: number; rows: number}>;
+  /** Of everything that decides who can open the pages and rows: the pages, their settings and the
+   *  people they are shared with. Rows that only go with their page, such as an entry in a form,
+   *  are not in it. Where it is the same, so is what each page and row in both opens to. Absent on
+   *  an older server, and in a browser without a safe connection. */
+  accessVersion?: string;
   /** How many pages and rows a visitor who isn't signed in can't open, whatever {@link defaultVisibility} says. */
   closedPages: number;
   forms: AccessForm[];

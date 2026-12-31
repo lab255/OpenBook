@@ -115,6 +115,7 @@ const ON_PAGE: Array<[says: string, request: Request, at?: typeof turn]> = [
   ['opens the pages under it as well', ({x}) => ['PUT', `/api/pages/${x}/visibility`, {visibility: 'members', under: true}]],
   ['shares the pages under it with everybody added', ({x}) => ['PUT', `/api/pages/${x}/visibility`, {underForAll: true}]],
   ['makes the page separate', ({x}) => ['PUT', `/api/pages/${x}/visibility`, {ownAccess: true}]],
+  ['stops sharing the page', ({x}) => ['POST', `/api/pages/${x}/sharing/stop`, {}]],
   ['leaves the page out of lists', ({x}) => ['PUT', `/api/pages/${x}/visibility`, {listed: false}]],
   ['moves the page', ({x, other}) => ['PUT', `/api/pages/${x}/move`, {parentId: other, orderedIds: [x]}]],
   ['adds a row that stays closed', ({database}) => ['POST', `/api/databases/${database}/rows`, {name: 'New', restrictIfPublic: true}]],

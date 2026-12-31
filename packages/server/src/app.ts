@@ -886,9 +886,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // networkView.ts). Ahead of every route and credential for the same reason.
   app.use('*', networkViewGuard(opts.localOwnerSecret, async () => (await store.getInstanceConfig()).ownerSubject !== undefined));
 
-  // While the library is off the web, nothing that came through its address is answered.
+  // While the library is off the web, nothing that came through its address is answered, and
+  // while everyone signs in there, nobody else.
   // Ahead of the routes for the same reason (see webAddress.ts).
-  const web = webAddress(store);
+  const web = webAddress(store, opts.identity);
   app.use('*', web.guard);
 
   // A connector's check that this is the library that issued its token (see
@@ -2305,10 +2306,13 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       audience: showIdentity ? (config.audience ?? null) : null,
       requireAudience: config.requireAudience ?? false,
       webAddressOff: config.webAddressOff ?? false,
+      webAddressSignIn: config.webAddressSignIn ?? false,
+      webAddressSignInTurn: config.webAddressSignInTurn,
       // What `visibility='inherit'` resolves to at the root once claimed — so a
       // client can show the TRUE effective default behind "Library default"
       // (SHR-6), not just the unclaimed-only guest gate. Never `inherit`.
       defaultVisibility: config.defaultVisibility ?? null,
+      ...(showIdentity && {usualBefore: config.usualBefore ?? null}),
       // LGR-7 (S4): where the ledger auto-export writes, so the owner can SEE
       // that copies of the book are leaving (an unreadable setting is an
       // invisible exfiltration channel). Behind the same identity fence as the
@@ -2339,14 +2343,17 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (patch.requireJsonRevision !== undefined && typeof patch.requireJsonRevision !== 'boolean') {
       return c.json({error: 'requireJsonRevision must be a boolean'}, 400);
     }
-    if (patch.webAddressOff !== undefined) {
+    for (const key of ['webAddressOff', 'webAddressSignIn'] as const) {
+      if (patch[key] === undefined) continue;
       // By itself, so that the claim and repair paths below never carry it along.
-      if (typeof patch.webAddressOff !== 'boolean' || Object.keys(patch).length !== 1) {
-        return c.json({error: 'webAddressOff must be a boolean, and sent by itself'}, 400);
+      const {webAddressSignInTurn: turn, ...rest} = patch;
+      const named = key === 'webAddressSignIn' && patch[key] === false && typeof turn === 'string';
+      if (typeof patch[key] !== 'boolean' || Object.keys(named ? rest : patch).length !== 1) {
+        return c.json({error: `${key} must be a boolean, and sent by itself`}, 400);
       }
       // Decided where the library is. Through the address itself it could only be turned
       // off, by somebody who then can't turn it on again.
-      if (c.req.header(FORWARDED_HEADER)) return c.json({error: 'webAddressOff can only be changed on the device that holds the library'}, 403);
+      if (c.req.header(FORWARDED_HEADER)) return c.json({error: `${key} can only be changed on the device that holds the library`}, 403);
     }
     if (patch.agentEdits !== undefined && !AGENT_EDITS_MODES.includes(patch.agentEdits)) {
       return c.json({error: 'agentEdits must be "suggest" or "direct"'}, 400);
@@ -2443,7 +2450,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       body: await activeStore.updateInstanceConfig(patch, (then) => requireInstanceOwner(c, then)),
     }));
     const next = response.body;
-    if (next.webAddressOff) web.endOpen();
+    if (next.webAddressOff) web.endOpen('all');
+    else if (next.webAddressSignIn) web.endOpen('visitors');
     // LGR-7 (S4): a change to where the book gets written must be VISIBLE.
     // The edit-log detail previously recorded only `guestAccess`, so an
     // exfiltration destination could be set and later cleared without leaving
@@ -2635,6 +2643,18 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return c.json(await store.pageSharing(id, c.get('principal')));
   });
 
+  app.post(`${API.pages}/:id/sharing/stop`, async (c) => {
+    const id = c.req.param('id');
+    denyPatPolicy(c);
+    await requireAccess(c, store, 'write', id);
+    await rejectManagedPage(id);
+    const response = await executeDurableWrite(c, async (activeStore) => (await activeStore.stopSharing(id, c.get('principal')))
+      ? {status: 200, body: (await activeStore.getPageVisibility(id, c.get('principal')))!}
+      : {status: 404, body: {error: 'page not found'}});
+    if (!response.replayed && response.status === 200) logEdit(c, id, 'page.sharing.stop');
+    return durableWriteResponse(c, response);
+  });
+
   // The same as in the answer to opening the page, for an app that has it open already.
   app.get(`${API.pages}/:id/access`, async (c) => {
     const id = c.req.param('id');
@@ -2657,7 +2677,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     denyPatPolicy(c);
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
-    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean; under?: boolean; ownAccess?: boolean; underForAll?: boolean}>();
+    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean; under?: boolean; ownAccess?: boolean; underForAll?: boolean; usual?: Exclude<PageVisibility, 'inherit'>; reach?: {names: string[]; more: number}}>();
     if ([body.visibility, body.listed, body.under, body.ownAccess, body.underForAll].every((value) => value === undefined)) {
       return c.json({error: 'visibility or listed is required'}, 400);
     }
@@ -2670,12 +2690,20 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (body.listed !== undefined && typeof body.listed !== 'boolean') {
       return c.json({error: 'listed must be a boolean'}, 400);
     }
+    if (body.usual !== undefined && ((body.visibility !== 'inherit' && body.ownAccess !== false) || (body.usual as string) === 'inherit' || !PAGE_VISIBILITIES.includes(body.usual))) {
+      return c.json({error: 'usual must be a scope other than inherit, for visibility inherit or ownAccess false'}, 400);
+    }
+    if (body.reach !== undefined && (body.ownAccess !== false || !Array.isArray(body.reach?.names) || !body.reach.names.every((name) => typeof name === 'string') || typeof body.reach.more !== 'number')) {
+      return c.json({error: 'reach must be names and a number of others, for ownAccess false'}, 400);
+    }
     const update: PageVisibilityUpdate = {
       ...(body.visibility !== undefined ? {visibility: body.visibility} : {}),
       ...(body.listed !== undefined ? {listed: body.listed} : {}),
       ...(body.under !== undefined ? {under: body.under} : {}),
       ...(body.ownAccess !== undefined ? {ownAccess: body.ownAccess} : {}),
       ...(body.underForAll !== undefined ? {underForAll: body.underForAll} : {}),
+      ...(body.usual !== undefined ? {usual: body.usual} : {}),
+      ...(body.reach !== undefined ? {reach: body.reach} : {}),
     } as PageVisibilityUpdate;
     const response = await executeDurableWrite(c, async (activeStore) => {
       const ok = await activeStore.setPageVisibility(id, update, {by: c.get('principal')});

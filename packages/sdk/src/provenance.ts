@@ -93,11 +93,27 @@ export interface InstanceConfig {
    */
   webAddressOff?: boolean;
   /**
+   * Everyone signs in at the web address: the server answers a request that came through it
+   * only with a verified sign-in, and ends the others that are still open. Tokens of connected
+   * apps don't count. Only changed on the device that holds the library. Absent means not set.
+   */
+  webAddressSignIn?: boolean;
+  /**
+   * Which time {@link webAddressSignIn} was turned on last. The server writes it, anew each time.
+   * Turning it off has to name it, so that an older choice never undoes a newer one.
+   */
+  webAddressSignInTurn?: string;
+  /**
    * Default audience scope a page's `visibility='inherit'` resolves to at the root
    * (OB-182 §2.4, Fork 1). Set to `'members'` (private) when the instance is
    * claimed; an unclaimed instance never reaches the access path. Never `'inherit'`.
    */
   defaultVisibility?: Exclude<PageVisibility, 'inherit'>;
+  /**
+   * What {@link defaultVisibility} was before it became `public`, if that was stricter than
+   * `members`. Kept by the server, so that pages don't open to the members on the way back.
+   */
+  usualBefore?: 'restricted';
   /**
    * The ONE issuer whose `email` claim is trusted for persona / email-ACL matching
    * (OB-182 §2.4, B1). Subject-based grants work for any {@link trustedIssuers}
@@ -267,6 +283,11 @@ export interface InstanceInfo {
   /** The library is off the web, see {@link InstanceConfig.webAddressOff}. Absent on an
    *  older server, which has no such switch. */
   webAddressOff?: boolean;
+  /** Everyone signs in at the web address, see {@link InstanceConfig.webAddressSignIn}. Absent
+   *  on an older server, which has no such switch. */
+  webAddressSignIn?: boolean;
+  /** See {@link InstanceConfig.webAddressSignInTurn}. Absent while that is off. */
+  webAddressSignInTurn?: string;
   /**
    * The audience scope a page's `visibility='inherit'` resolves to at the root once
    * the instance is claimed (OB-182 §2.4) — the TRUE effective default behind the
@@ -276,6 +297,9 @@ export interface InstanceInfo {
    * `inherit`. Optional: absent on a pre-SHR-6 server / a test fixture — the client
    * falls back to the {@link guestAccess} summary. */
   defaultVisibility?: Exclude<PageVisibility, 'inherit'> | null;
+  /** See {@link InstanceConfig.usualBefore}. `null` for none; absent on a server that doesn't
+   *  remember it, and for somebody who isn't signed in. */
+  usualBefore?: 'restricted' | null;
   /**
    * The ledger auto-export target (LGR-7), or `null` when auto-export is off.
    * Surfaced so the legitimate owner can SEE that their book is being written to

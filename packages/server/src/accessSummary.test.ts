@@ -96,8 +96,10 @@ describe('the access summary agrees with the access decision', () => {
       await setOwner(true);
       const base = await f.store.accessBase(visitor);
       const kept = await Promise.all(pages.filter((p) => !p.what.startsWith('trashed')).map(async (p) => (await f.store.decidePageAccess(visitor, p.id, base)).decision.canRead));
-      const {openPages, closedPages} = await accessSummary(f.store);
+      const {openPages, closedPages, pagesBy} = await accessSummary(f.store);
       const open = openPages.filter((o) => o.visibility === 'public' && !o.page.trashed && pages.some((p) => p.id === o.page.id));
+      const all = (by: 'usual' | 'public') => pagesBy![by].pages + pagesBy![by].rows;
+      expect(all('public') + (defaultVisibility === 'public' ? all('usual') : 0)).toBe(kept.filter(Boolean).length);
       if (defaultVisibility === 'public') expect(closedPages).toBe(kept.filter((read) => !read).length + others);
       else expect(open.length + open.reduce((n, o) => n + o.rows, 0)).toBe(kept.filter(Boolean).length);
     }
@@ -328,6 +330,57 @@ it('every column of those tables is either in the summary or grants nothing', as
   expect(Object.fromEntries(rows.map((r) => [r.table_name, r.columns]))).toEqual(known);
 });
 
+describe('the version of who can open what', () => {
+  it('stays for new rows, and changes with whatever changes who can open a page', async () => {
+    const [host, other] = [await page('host'), await page('other')];
+    const database = await f.store.createDatabase({pageId: host.id});
+    let last = await fetchSummary();
+    expect(last.accessVersion).toEqual(expect.any(String));
+    const after = async (change: () => Promise<unknown>) => {
+      await change();
+      const now = await fetchSummary();
+      const is = {same: now.accessVersion === last.accessVersion, rows: now.pagesBy!.usual.rows - last.pagesBy!.usual.rows};
+      last = now;
+      return is;
+    };
+    let row!: {id: string};
+    expect(await after(async () => {row = await f.store.createRow(database.id, {});})).toEqual({same: true, rows: 1});
+    expect(await after(() => f.store.updateRow(database.id, row.id, {name: 'Another name'}))).toEqual({same: true, rows: 0});
+    // The copy of an open row is as open as any new row there. That of a closed one is closed too.
+    for (const [visibility, is] of [['public', {same: true, rows: 1}], ['restricted', {same: false, rows: 0}]] as const) {
+      const original = await f.store.createRow(database.id, {});
+      await f.store.setPageVisibility(original.id, visibility);
+      last = await fetchSummary();
+      expect(await after(() => f.store.createRow(database.id, {copyOf: original.id}))).toEqual(is);
+    }
+    // Even while a new entry makes up for the row that went.
+    expect(await after(async () => {
+      await f.store.setPageVisibility(row.id, 'public');
+      await f.store.createRow(database.id, {});
+    })).toEqual({same: false, rows: 0});
+    for (const change of [
+      () => f.store.setPageVisibility(host.id, 'members'),
+      () => f.store.setPageAcl(host.id, {subject: `${ISS}#reader`, level: 'read'}),
+      () => f.store.updateInstanceConfig({defaultVisibility: 'public'}),
+      () => page('new'),
+      () => f.store.movePage(host.id, other.id, [host.id]),
+      () => f.store.deletePage(other.id),
+    ]) expect([String(change), (await after(change)).same]).toEqual([String(change), false]);
+  });
+});
+
+it('says everything but the version where a browser has no way to make one', async () => {
+  const {accessVersion, ...all} = await accessSummary(f.store);
+  expect(accessVersion).toEqual(expect.any(String));
+  const {crypto} = globalThis;
+  vi.stubGlobal('crypto', {randomUUID: () => crypto.randomUUID()});
+  try {
+    expect(await accessSummary(f.store)).toEqual(all);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('every instance setting is either in the summary or grants nothing', () => {
   // The compiler asks for a new one here. Settings under other keys have no such list: today only
   // `agentApi` lets something in, and a second one like it would not fail a test.
@@ -336,8 +389,12 @@ it('every instance setting is either in the summary or grants nothing', () => {
     defaultVisibility: 'summary', libraryBinding: 'summary', agentEdits: 'summary',
     // These two only narrow whose sign-ins count.
     audience: 'grants nothing', requireAudience: 'grants nothing',
+    // Only says what to go back to.
+    usualBefore: 'grants nothing',
     // Takes the library off the web.
     webAddressOff: 'grants nothing',
+    // Turns people away at the web address who aren't signed in.
+    webAddressSignIn: 'grants nothing', webAddressSignInTurn: 'grants nothing',
     ledgerAutoExportPath: 'grants nothing', instanceId: 'grants nothing', requireJsonRevision: 'grants nothing',
   };
   expect(Object.values(settings)).toContain('summary');

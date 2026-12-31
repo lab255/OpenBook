@@ -391,6 +391,14 @@
       "writer": 409
     }
   },
+  "POST /api/pages/:id/sharing/stop": {
+    "decision": "refused",
+    "reason": "Page, database host, row, review item or asset attachment is read-only while trashed.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
+  },
   "PUT /api/pages/:id/visibility": {
     "decision": "refused",
     "reason": "Page, database host, row, review item or asset attachment is read-only while trashed.",

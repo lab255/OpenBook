@@ -787,6 +787,13 @@
     "patScopes": []
   },
   {
+    "method": "POST",
+    "path": "/api/pages/:id/sharing/stop",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
     "method": "GET",
     "path": "/api/pages/:id/access",
     "gate": "page-read",

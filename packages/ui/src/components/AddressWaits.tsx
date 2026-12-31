@@ -78,15 +78,16 @@ export function HereOnly() {
   return <p className="text-sm">{t(isMacPlatform ? 'forwarding.hereOnly.mac' : 'forwarding.hereOnly.computer')}</p>;
 }
 
-/** Turns the web address on. Asks first if the library would leave another owner. */
-export function useShareLibrary(): () => Promise<void> {
+/** Turns the web address on. Asks first if the library would leave another owner. `stillSo` has
+ *  the last word, right before it is turned on, also after signing in for it. */
+export function useShareLibrary(): (stillSo?: () => Promise<boolean>) => Promise<void> {
   const {t} = useTranslation();
   const {enable, otherLibrary} = useForwarding();
   const confirm = useConfirm();
-  return () => enable((account) => confirm({
+  return (stillSo) => enable((account) => confirm({
     title: t(!otherLibrary ? 'forwarding.moveTitle' : isMacPlatform ? 'forwarding.moveTitleHere.mac' : 'forwarding.moveTitleHere.computer', {account}),
     description: t('forwarding.moveBody', {account}),
     confirmText: t('forwarding.move'),
     cancelText: t('common.cancel'),
-  }));
+  }), stillSo);
 }

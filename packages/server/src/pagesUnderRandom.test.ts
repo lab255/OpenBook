@@ -370,4 +370,83 @@ describe('any change to who can open a page', () => {
     expect(Math.min(forbidden, separated, added, copied, marked)).toBeGreaterThan(TREES / 40);
     expect(Math.min(lost, lostOthers)).toBeGreaterThan(0);
   }, 300_000);
+
+  it('does what was said before it, for stopping to share a page and for another general setting', async () => {
+    const wrong: string[] = [];
+    const tried = {stops: 0, nothing: 0, usual: 0, closer: 0, from: 0, under: 0, stay: 0, lose: 0, gone: 0, back: 0};
+    for (let seed = 1; seed <= TREES && wrong.length < 5; seed += 1) {
+      const roll = dice(seed * 17);
+      const pages = plan(roll);
+      const library = roll.pick(LIBRARY);
+      await store.updateInstanceConfig({defaultVisibility: library});
+      const ids = await plant(pages);
+      const before = await readAccessNodes(db, null);
+      const standing = (id: string | null): boolean => !id || (!before.get(id)!.trashed && standing(before.get(id)!.up));
+      const live = ids.filter(standing);
+      if (!live.length) continue;
+      const page = roll.pick(live);
+      const could = await whoCan(before);
+      const within = new Set((await idsWithin(db, [page])).filter((id) => !before.get(id)!.trashed));
+      const after = async (says: string) => {
+        const nodes = await readAccessNodes(db, null);
+        const can = await whoCan(nodes);
+        const tell = (what: string) => wrong.push(`tree ${seed}, library ${library}, ${before.get(page)!.name} ${says}: ${JSON.stringify(pages)}\n  ${what}`);
+        const less = [...within].filter((id) => could.get(id)!.some((level, one) => level > can.get(id)![one]));
+        return {nodes, can, tell, less, under: less.filter((id) => id !== page)};
+      };
+
+      const {stop, othersLose = {}} = await store.pageSharing(page, owner);
+      const setting = roll.pick(SETTINGS.filter((one) => one !== before.get(page)!.visibility));
+      await store.setPageVisibility(page, setting, {by: owner});
+      const set = await after(setting);
+      const lost = set.under.filter((id) => !goesWith(before, id, page));
+      if (lost.length !== (othersLose[setting]?.pages ?? 0)) set.tell(`somebody lost ${lost.length} pages, but it said ${JSON.stringify(othersLose[setting])}`);
+      await store.setPageVisibility(page, before.get(page)!.visibility, {by: owner});
+      const back = await after(`${setting} and back`);
+      if (lost.length) {
+        const gone = lost.filter((id) => could.get(id)!.some((level, one) => level > back.can.get(id)![one])).length;
+        if (gone !== othersLose[setting]?.gone) back.tell(`${gone} of ${lost.length} pages stayed closed, but it said ${JSON.stringify(othersLose[setting])}`);
+        tried.gone += gone;
+        tried.back += lost.length - gone;
+        tried.lose += 1;
+      }
+
+      await db.query('DELETE FROM databases');
+      const again = await plant(pages);
+      const same = (id: string) => again[ids.indexOf(id)];
+      const were = new Map(ids.map((id) => [same(id), could.get(id)!]));
+      await store.stopSharing(same(page), owner);
+      const nodes = await readAccessNodes(db, null);
+      const can = await whoCan(nodes);
+      const tell = (what: string) => wrong.push(`tree ${seed}, library ${library}, stop ${before.get(page)!.name}: ${JSON.stringify(pages)}\n  ${what}`);
+      for (const [id, now] of can) now.forEach((level, one) => {
+        if (level > were.get(id)![one]) tell(`${nodes.get(id)!.name} opens to ${EVERYONE[one].name}`);
+      });
+      const less = [...within].filter((id) => can.get(same(id))!.some((level, one) => level < could.get(id)![one]));
+      if (!stop) {
+        tried.nothing += 1;
+        if (less.length) tell(`it said that there is nothing to end, but somebody lost ${less.length} pages`);
+        continue;
+      }
+      tried.stops += 1;
+      const now = foldAccess(nodes, library)(same(page))!;
+      if (!less.length && !before.get(page)!.grants.length) tell('it ended nothing');
+      if (now.grants.length) tell('people are left on the page');
+      // Nobody but members is left, unless every page of the library is open to more.
+      if (LIBRARY.indexOf(now.visibility) > Math.max(1, LIBRARY.indexOf(library))) tell(`it is still open: ${now.visibility}`);
+      if (now.visibility !== stop.visibility || stop.usual !== (now.visibility === library)) tell(`it is ${now.visibility}, but it said ${JSON.stringify(stop)}`);
+      const under = less.filter((id) => id !== page);
+      const rows = under.filter((id) => before.get(id)!.row).length;
+      if (stop.under.pages !== under.length - rows || stop.under.rows !== rows) tell(`${under.length - rows} pages and ${rows} rows under it ended, but it said ${JSON.stringify(stop.under)}`);
+      tried[stop.usual ? 'usual' : 'closer'] += 1;
+      if (stop.above.names.length) tried.from += 1;
+      if (under.length) tried.under += 1;
+      if (stop.stay) tried.stay += 1;
+    }
+    expect(wrong.join('\n')).toBe('');
+    expect(tried.stops).toBeGreaterThan(TREES / 3);
+    const {back, ...most} = tried;
+    expect(back).toBeGreaterThan(0);
+    expect(Math.min(...Object.values(most)), JSON.stringify(tried)).toBeGreaterThan(TREES / 100);
+  }, 300_000);
 });

@@ -269,20 +269,18 @@ async function buildAndBindForm(page: Page): Promise<void> {
 async function publishWithShareDialog(page: Page, instance: ClaimedInstance, pageId: string): Promise<void> {
   await page.getByRole('button', {name: 'Share', exact: true}).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('Share this page')).toBeVisible();
+  await expect(dialog.getByRole('heading', {name: /^Share “/})).toBeVisible();
   await expect(dialog.getByText('This page accepts public submissions')).toBeVisible();
 
-  await page.locator('#share-scope').click();
-  await page.locator('[role="option"][data-value="public"]').click({force: true});
+  await dialog.getByRole('radio', {name: /^Anyone with the link/}).click();
   await expect
     .poll(async () => (await ownerJson<{visibility: string}>(instance, `/api/pages/${pageId}/visibility`)).visibility)
     .toBe('public');
   const formRow = dialog.locator('[data-form-public-submissions]');
-  await expect(formRow.getByText('Ready')).toBeVisible();
   await openInfoTip(
     page,
     formRow.getByRole('button', {name: 'More info'}),
-    /Signed-out visitors.*public page can submit/,
+    /Anyone who can open this shared page can send the form, without signing in/,
   );
   await page.mouse.move(0, 0, {steps: 5});
   await expect(page.getByRole('tooltip')).toHaveCount(0);

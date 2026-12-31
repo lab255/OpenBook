@@ -25,8 +25,8 @@ Shorter, never weaker. A caveat must keep saying what is exposed, what stays pri
 ## Placeholders and sync rules
 
 - Never rename, add, or drop a `{var}` placeholder; each appears exactly once.
-- Some strings must mirror others word-for-word (e.g. `sharing.accessPublished` ↔ `forwarding.visibility.publishedOption`; the "Everything else stays private." echo). These are marked with code comments in `en.ts` — change both or neither, in every locale.
-- `guestOffCaveat`/`guestOffCaveatPublic` quote live UI control names (`sharing.title` "Guests & access", `sharing.defaultAccess` "Default access", `sharing.accessPublished` "Only published pages", `sharing.accessView` "Anyone can view") — renaming any of those controls requires updating the caveats in the same change.
+- Some strings must mirror others word-for-word (e.g. a text that names a switch by its label). These are marked with code comments in `en.ts` — change both or neither, in every locale.
+- Sharing uses one set of words everywhere: a page is "shared", the library has a "web address", and both are set in Share or in Settings → Access. Texts that quote those names (`visitors.*`, `networkView.*`, `agents.remoteClosed`) change together with them.
 - An English-only rewrite may leave a locale stale, but never leave one asserting something English no longer claims.
 
 ## Before / after

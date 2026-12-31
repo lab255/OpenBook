@@ -19,6 +19,7 @@ import {
   type ForwardingClaimOutcome,
 } from './forwardingAudience';
 import {
+  asksToSignIn,
   librarySwitch,
   markStopped,
   readSignedOut,
@@ -26,6 +27,8 @@ import {
   SIGNED_OUT_KEY,
   STOPPED_KEY,
   writeSignedOut,
+  type LibrarySwitch,
+  type SignInRule,
 } from './webSwitch';
 import {findSharer, libraryHere, ownerHere, printOf, readSharer, sharerName, sharerSubject, updateSharer, writeSharer} from './forwardingAccount';
 import {useData} from '@/data/DataProvider';
@@ -115,10 +118,63 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
   return info;
 };
 
+interface Gate {
+  now?: SiteVisibility;
+  behind?: 'open' | 'unread';
+}
+
+/**
+ * Who the web address lets in: what the account's service in front of it says, and the
+ * library's own rule behind that. It counts as closed to people who aren't signed in only
+ * once the library turns them away itself, since the service can go on by an older answer for
+ * a while. A library that doesn't yet, although the service does, is told to. It is never
+ * told to let people in here. `now` is undefined if it can't be known. `behind` means that
+ * only the library is known to be closed.
+ */
+async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Promise<Gate> {
+  const [there, rule] = await Promise.all([
+    client.getSiteVisibility().catch(() => undefined),
+    web?.readSignIn().catch(() => undefined),
+  ]);
+  const closed = there !== undefined && asksToSignIn(there);
+  if (rule?.on) return closed ? {now: there} : {now: 'restricted', behind: there ? 'open' : 'unread'};
+  if (closed) return await web?.askSignIn().catch(() => false) ? {now: there} : {};
+  return rule ? {now: there} : {};
+}
+
+/**
+ * Lets people through who aren't signed in: the account's service first, and the library once
+ * that is known to do it. `seen` is what the library had before. If somebody closed the
+ * address in the meantime, in another window say, that is the newer choice: the library stays
+ * closed, and the service gets back what it had, or is closed if that isn't known.
+ */
+async function openGate(client: ForwardingClient, web: LibrarySwitch, seen: SignInRule, to: SiteVisibility, stillHere: () => boolean): Promise<void> {
+  const was = await client.getSiteVisibility().catch(() => undefined);
+  await client.setSiteVisibility(to).catch(() => undefined);
+  const there = await client.getSiteVisibility().catch(() => undefined);
+  if (there && asksToSignIn(there)) return;
+  const newer = there && stillHere()
+    ? await web.endSignIn(seen).then((is) => is === 'newer', () => false)
+    : await web.readSignIn().then((now) => now.on && now.turn !== seen.turn, () => false);
+  if (newer) await closeGate(client, was && asksToSignIn(was) ? was : 'restricted', true);
+}
+
+/**
+ * Has the account's service ask people to sign in. One that says it does already is left as it
+ * is, since `members` lets fewer people through than `restricted`. So is one that doesn't
+ * answer: the library is closed by then, and it can be tried again.
+ */
+async function closeGate(client: ForwardingClient, to: SiteVisibility, onlyOpen = to === 'restricted'): Promise<void> {
+  const there = await client.getSiteVisibility().catch(() => undefined);
+  if (there === undefined || there === to || (onlyOpen && asksToSignIn(there))) return;
+  await client.setSiteVisibility(to).catch(() => undefined);
+}
+
 /** Combined provisioning/tunnel status. `idle` = never started this session. */
 export type ForwardingStatus = TunnelStatus | 'idle';
 
 type MayMove = (account: string) => Promise<boolean>;
+type StillSo = () => Promise<boolean>;
 
 interface ForwardingContextValue {
   /** The host can forward (desktop with keychain + IPC fetch). */
@@ -152,15 +208,27 @@ interface ForwardingContextValue {
    * in. Optional, so the default below, which exported pages carry, keeps its bytes.
    */
   siteVisibilityUnread?: boolean;
+  /**
+   * The library asks everyone to sign in, but the account's service in front of it hasn't
+   * confirmed that it does too. Nobody gets in without signing in, and yet they may not be
+   * shown the way to sign in. `unread` if the service didn't answer: then nobody can say what
+   * opening the address would do. Optional for the same reason.
+   */
+  siteVisibilityBehind?: 'open' | 'unread' | null;
   /** A {@link setSiteVisibility} PATCH is in flight. */
   siteVisibilityBusy: boolean;
   /**
    * Set the published site's audience scope via the existing account route
-   * (`PATCH /api/sites/:id`, owner-only + whitelist-validated server-side). A no-op
-   * when not published. The desktop only ever runs this on the owner's own device
-   * under their device bearer token, so it can't widen anyone else's exposure.
+   * (`PATCH /api/sites/:id`, owner-only + whitelist-validated server-side). The desktop
+   * only ever runs this on the owner's own device under their device bearer token, so it
+   * can't widen anyone else's exposure. The answer is what the account says afterwards,
+   * whatever became of the request, or `undefined` if that can't be read.
    */
-  setSiteVisibility: (v: SiteVisibility) => Promise<void>;
+  setSiteVisibility: (v: SiteVisibility) => Promise<SiteVisibility | undefined>;
+  /** Read the audience scope again. `undefined` if it can't be, or without an address; it is
+   *  then {@link siteVisibilityUnread}. With `toOpen`, also while the service doesn't answer and
+   *  only the library is known to be closed. Optional for the same reason as that. */
+  readSiteVisibility?: (toOpen?: boolean) => Promise<SiteVisibility | undefined>;
   busy: boolean;
   error: string | null;
   errorClass: ForwardingErrorClass | null;
@@ -211,8 +279,9 @@ interface ForwardingContextValue {
   needsTurn?: {owner: string | null} | null;
   /** Turn forwarding on: claim the address (sign-in first if needed) + dial out.
    *  `mayMove` asks the person before the library leaves another owner for the account
-   *  named. A no turns nothing on. Without it the library stays with its owner. */
-  enable: (mayMove?: MayMove) => Promise<void>;
+   *  named. A no turns nothing on. Without it the library stays with its owner. `stillSo` says
+   *  whether what somebody agreed to still holds, right before it is turned on. */
+  enable: (mayMove?: MayMove, stillSo?: StillSo) => Promise<void>;
   /** Turn forwarding off: drop the tunnel but keep the site key (stable address). */
   disable: () => void;
   /**
@@ -331,6 +400,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const [claimRefusal, setClaimRefusal] = useState<'unverified' | 'issuance-disabled' | 'claim-failed' | null>(null);
   const [siteVisibility, setSiteVis] = useState<SiteVisibility | null>(null);
   const [siteVisibilityUnread, setSiteVisUnread] = useState(false);
+  const [siteVisibilityBehind, setSiteVisBehind] = useState<'open' | 'unread' | null>(null);
   const [siteVisibilityBusy, setSiteVisBusy] = useState(false);
   const [signInPending, setSignInPending] = useState(false);
   /** The library's owner, when no account is recorded and that one isn't signed in here. */
@@ -850,42 +920,60 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // for anyone not signed in. Reading the true scope here lets the Share dialog /
   // Sharing tab say so honestly (and offer the one-flip fix) instead of implying
   // "anyone with the link" works. Cleared the moment we're not published.
-  useEffect(() => {
+  const visReads = useRef(0);
+  const lastVisRead = useRef<Promise<Gate> | null>(null);
+  const readSiteVisibility = useCallback(async (toOpen = false): Promise<SiteVisibility | undefined> => {
     const client = clientRef.current;
+    const read = ++visReads.current;
+    const reading = (async (): Promise<Gate> => {
+      const gate = client ? await gateNow(client, web) : {};
+      const {now, behind = null} = gate;
+      // Only the last answer counts, and only for the address it is about. Whoever asked
+      // earlier gets that one too.
+      if (client !== clientRef.current) return {};
+      if (read !== visReads.current) return lastVisRead.current ?? {};
+      if (now) setSiteVis(now);
+      setSiteVisUnread(!!client && !now); // the last value may no longer hold
+      setSiteVisBehind(behind);
+      return gate;
+    })();
+    lastVisRead.current = reading;
+    const {now, behind} = await reading;
+    return toOpen && behind === 'unread' ? undefined : now;
+  }, [web]);
+  useEffect(() => {
+    visReads.current += 1;
+    lastVisRead.current = null;
+    setSiteVis(null);
     setSiteVisUnread(false);
-    if (!publishedHost || !client) {
-      setSiteVis(null);
-      return;
-    }
-    let live = true;
-    client
-      .getSiteVisibility()
-      .then((v) => live && setSiteVis(v))
-      .catch(() => live && setSiteVisUnread(true)); // the control stays unshown; no false claim
-    return () => {
-      live = false;
-    };
-  }, [publishedHost]);
+    setSiteVisBehind(null);
+    if (publishedHost) void readSiteVisibility();
+  }, [publishedHost, readSiteVisibility]);
 
   // Flip the published site's audience scope through the EXISTING owner-only account
   // route. This never changes an access DEFAULT and only ever runs on the owner's own
   // device (their device bearer token), so it can't widen anyone else's exposure — the
   // account still whitelist-validates + enforces ownership server-side.
   const setSiteVisibility = useCallback(async (v: SiteVisibility) => {
-    const client = clientRef.current;
-    if (!client) return;
     setSiteVisBusy(true);
     try {
-      setSiteVis(await client.setSiteVisibility(v));
-      setSiteVisUnread(false);
-    } catch {
-      // Leave the shown value as the last-known server truth (never optimistic) and
-      // tell the owner it didn't stick, so the UI can't imply a change that didn't land.
-      showToast({message: t('forwarding.visibility.error')});
+      // The answer can get lost after the change was made, so it is what is read then that counts.
+      const client = clientRef.current;
+      if (asksToSignIn(v)) {
+        // The library first: from then on it answers nobody who isn't signed in, whatever the
+        // account's service still lets through, and also if that can't be reached.
+        await web?.askSignIn().catch(() => undefined);
+        if (client) await closeGate(client, v);
+      } else {
+        const seen = await web?.readSignIn().catch(() => undefined);
+        // Without the library, nothing opens anyway.
+        if (client && web && seen) await openGate(client, web, seen, v, () => client === clientRef.current);
+      }
+      return await readSiteVisibility();
     } finally {
       setSiteVisBusy(false);
     }
-  }, []);
+  }, [readSiteVisibility, web]);
 
   /** Turned on by a person: the address is that of the account in use. One that is on
    *  already keeps its account, and is only tried again. */
@@ -911,7 +999,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   /** Asks first if that would take the library from another owner. One that can't say who
    *  owns it, or an account that isn't known yet, moves nothing. */
   const turningOnRef = useRef(false);
-  const turnOn = useCallback(async (mayMove?: MayMove): Promise<boolean> => {
+  const turnOn = useCallback(async (mayMove?: MayMove, stillSo?: StillSo): Promise<boolean> => {
     if (turningOnRef.current) return false;
     turningOnRef.current = true;
     try {
@@ -926,6 +1014,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         }
         if (activeAccountIdRef.current !== id) return false; // it was asked about that one
       }
+      if (!enabledRef.current && stillSo && !(await stillSo() && activeAccountIdRef.current === id)) return false;
       clearAllPendingUnbinds();
       terminalStartErrorRef.current = false;
       shareAsActive(takes);
@@ -934,9 +1023,9 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       turningOnRef.current = false;
     }
   }, [here, shareAsActive]);
-  const mayMoveRef = useRef<MayMove | undefined>(undefined);
+  const askedRef = useRef<[MayMove?, StillSo?]>([]);
 
-  const enable = useCallback(async (mayMove?: MayMove) => {
+  const enable = useCallback(async (mayMove?: MayMove, stillSo?: StillSo) => {
     const own = enabledRef.current ? findSharer(accountsRef.current) : null;
     if (own && !own.needsSignIn) {
       // On, and its account is signed in: a sign-in wouldn't help, whatever is wrong.
@@ -951,13 +1040,13 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       // The intent is deliberately not persisted (unlike ENABLED_KEY) and is bounded
       // (cleared on a cancelled/failed attempt, and after a TTL) so a later, unrelated
       // sign-in in the same session can't silently perform the irreversible claim.
-      mayMoveRef.current = mayMove;
+      askedRef.current = [mayMove, stillSo];
       setSignInPending(true);
       signIn();
       return;
     }
     setSignInPending(false);
-    await turnOn(mayMove);
+    await turnOn(mayMove, stillSo);
   }, [connected, token, signIn, shareAsActive, turnOn]);
 
   // Auto-resume the interrupted first flip (P1-6): the user flipped "Forward this
@@ -967,13 +1056,13 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // sets `enabled`, and the single resume-on-launch effect above opens the one
   // ForwardingClient (so `disable()` can always stop it — a client started here
   // would be orphaned and stay published after an off flip). The claim warning is
-  // shown before the flip even when signed out (see SharingPublishingSettings), so
+  // shown before the flip even when signed out (see Settings → Access), so
   // the irreversible claim this may perform was consented to by that flip.
   useEffect(() => {
     if (!signInPending || !connected || !token) return;
     setSignInPending(false);
     resumedRef.current = true; // announce it once the address is live (may be off-screen)
-    void turnOn(mayMoveRef.current).then((on) => { if (!on) resumedRef.current = false; });
+    void turnOn(...askedRef.current).then((on) => { if (!on) resumedRef.current = false; });
   }, [signInPending, connected, token, turnOn]);
 
   // The account whose signing out took the library off the web is back, so the address is
@@ -1037,7 +1126,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         onAction: () =>
           setHud((draft) => {
             draft.settings.open = true;
-            draft.settings.tab = 'sharing';
+            draft.settings.tab = 'access';
             draft.settings.section = null;
             return draft;
           }),
@@ -1143,12 +1232,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const value = useMemo<ForwardingContextValue>(
     () => ({
       supported, enabled, status, host, publishedHost, otherLibrary,
-      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBehind, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     }),
     [
       supported, enabled, status, host, publishedHost, otherLibrary,
-      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBehind, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     ],
   );

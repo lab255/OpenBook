@@ -115,32 +115,15 @@ html.ob-app .ob-cut-off-tip > p {
    viewed (see RowValueCell.tsx). Every button in such a cell changes something. */
 html.ob-app .ob-cell-still button { display: none; }
 
-/* The row to add somebody in the Share dialog: the level is as wide as its words, and
-   what doesn't fit goes to a second line. */
-html.ob-app [data-share-add] > input { min-width: 8rem; }
-html.ob-app [data-share-add] > div { width: auto; }
-
-/* A name comes first, of a page or a person, so its note goes under it where both don't fit. */
+/* The name of a page comes first, so its note goes under it where both don't fit. */
 html.ob-app [data-share-name] { flex-wrap: wrap; row-gap: 0; }
 html.ob-app [data-share-name] > :first-child { flex: none; max-width: 100%; }
 html.ob-app [data-share-name] > :nth-child(2) { flex: 0 1 auto; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 
-/* With room for it, each person is one line, and all lines are as high as those with a button. */
-@media (min-width: 30.01rem) {
-  html.ob-app [data-share-person] { min-height: 2.625rem; }
-  html.ob-app [data-share-name]:is([data-share-person], [data-share-person] > *) { flex-wrap: nowrap; }
-  html.ob-app [data-share-name]:is([data-share-person], [data-share-person] > *) > :first-child { flex: 1 1 0; min-width: 0; }
-  html.ob-app [data-share-name]:is([data-share-person], [data-share-person] > *) > :nth-child(2) { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-
 /* The three answers to a move, one under the other at every width. */
 html.ob-app [data-share-answers] { flex-flow: column-reverse nowrap; }
 
-/* On a phone a picker goes under its label. */
+/* On a phone the button goes under its text. */
 @media (max-width: 30rem) {
-  html.ob-app [data-share-line] { flex-direction: column; align-items: stretch; gap: 0.375rem; }
-  html.ob-app [data-share-line] > span:last-child { justify-content: flex-end; }
   html.ob-app [data-share-stack] { flex-direction: column; align-items: flex-start; gap: 0.375rem; }
-  html.ob-app [data-share-add] > input { flex-basis: 100%; }
-  html.ob-app [data-share-add] > div { flex: 1; }
 }

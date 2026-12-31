@@ -1,7 +1,6 @@
 # LAN-hosted web UI (STAB-7)
 
-When you turn on **Open to this network** in the desktop app (Settings → Sharing →
-_This network_), the OpenBook sidecar now serves the **full web
+When you turn on **This network** in the desktop app (Settings → Access), the OpenBook sidecar now serves the **full web
 app**, not just its `/api`. Anyone on your network can open the address in a plain
 browser — no OpenBook install needed:
 
@@ -20,19 +19,19 @@ a private per-browser copy).
 Another device on the network can view **exactly what anyone with the link can open**, and
 nothing else. The rule is the one the web address uses for a visitor who isn't signed in:
 
-| Default access (Settings → Sharing) | A device on the network can view |
-| ----------------------------------- | -------------------------------- |
-| **Anyone can view** or **Anyone can view and comment** | every page, unless a page says otherwise |
-| **Only published pages** | public pages |
-| **Private (members only)** | nothing (401) |
+| People who aren’t signed in can open (Settings → Access) | A device on the network can view |
+| ------------------------------------------------------- | -------------------------------- |
+| **Every page** | every page, unless a page says otherwise |
+| **Only pages shared by link** | pages shared with anyone with the link |
+| **Nothing** | nothing (401) |
 
 Rows of a database open with its page. If the web address asks everyone to sign in, the
-network still doesn't: the panel says so.
+network still doesn't: the question about people who aren't signed in says so.
 
 Everything else is refused (403, code `network-view-only`, with a sentence that says where to
 go instead), whatever the request carries: signing in, agent tokens, MCP, comments, edits,
 sending a form, searching inside pages, page history and exports. People and
-apps that need more use the web address (Settings → Sharing → _Publish to the web_). It works on
+apps that need more use the web address (Settings → Access → _Web address_). It works on
 the same network too, but needs an internet connection.
 
 The desktop app asks for this with `--network-view-only`, and the server enforces it in
@@ -47,10 +46,10 @@ not affected:
   tokens on its port as before.
 
 There is **no access token on the LAN web bind** — this is enforced, not just the
-default. A LAN publish is deliberately **tokenless**: publishing always serves the web
+default. Opening to the network is deliberately **tokenless**: it always serves the web
 UI, and the shared-secret gate runs *before* the guest gate, so a token would `401`
 every `/api` call the served shell makes and leave an empty page. The desktop never
-mints or passes one on publish, and the server refuses to combine a served UI with an
+mints or passes one for it, and the server refuses to combine a served UI with an
 access token at all (`createApp` throws — see `uiDir` × `accessToken` in `app.ts`). The
 browser opens straight into the public pages.
 Only open a library to networks you trust — the panel says the same.

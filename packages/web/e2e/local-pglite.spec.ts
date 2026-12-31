@@ -300,28 +300,26 @@ test('web sharing surfaces disclose the in-browser workspace honestly', {tag: ['
 
   // Share dialog: the browser-local disclosure replaces the unclaimed-instance
   // one, and the copy-link hint admits the link opens the recipient's OWN
-  // library. The controls stay functional (scope picker + invite field).
+  // library. The controls stay functional (who can open it + adding people).
   await page.getByRole('button', {name: 'Share', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/Only this browser can reach this library/)).toBeVisible();
-  await expect(dialog.getByText(/for anyone else it opens their own library/)).toBeVisible();
-  await expect(dialog.getByText(/These settings take effect once this library has an owner/)).toHaveCount(0);
-  await expect(dialog.locator('#share-scope')).toBeVisible();
+  await expect(dialog.getByText(/For anyone else it opens their own library/)).toBeVisible();
+  await expect(dialog.getByText(/These choices start to count once this library has an owner/)).toHaveCount(0);
+  await expect(dialog.getByRole('radiogroup', {name: 'Who can open this page?'})).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Sharing & publishing settings: no "publish it to the web" promise — a
-  // desktop-app pointer instead, with the (real) guest gate still present.
+  // Settings → Access: only this browser has the library, and there is no question
+  // about visitors, a web address or the network.
   // Opened through the UI: a `?settings=…` goto races the first-run `?page=`
   // rewrite on a fresh local store, which drops the param and closes the panel.
   await page.getByRole('button', {name: 'Settings'}).first().click();
-  await page.getByRole('button', {name: 'Sharing & publishing'}).click();
-  await expect(page.getByText('Publish to the web')).toBeVisible();
-  await expect(page.getByText(/isn’t hosted anywhere/)).toBeVisible();
-  await expect(page.getByText('Guests & access')).toBeVisible();
+  await page.getByRole('button', {name: 'Access', exact: true}).click();
+  await expect(page.getByText('Only in this browser', {exact: true})).toBeVisible();
+  await expect(page.getByRole('radiogroup', {name: 'People who aren’t signed in can open'})).toHaveCount(0);
+  await expect(page.getByRole('switch', {name: 'Web address'})).toHaveCount(0);
 
-  // Members: the roster (now a section of the same Sharing tab, SHR-5) stays
-  // usable but says invitees can't reach it yet.
-  await expect(page.getByRole('heading', {name: 'Members', exact: true})).toBeVisible();
+  // Adding a member stays possible, but says that they can't reach it yet.
+  await page.getByRole('button', {name: 'Add a member'}).click();
   await expect(page.getByText(/people you add here can’t open it yet/)).toBeVisible();
-  await expect(page.getByLabel('Invite a member')).toBeVisible();
 });

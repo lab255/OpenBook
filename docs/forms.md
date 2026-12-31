@@ -65,19 +65,19 @@ compatible column** previews the proposed property; **Save database changes**
 creates the selected columns and records their IDs in the form. Fields without
 a bound column are validated but are not written to the response row.
 
-## Publish and control access
+## Share it and control access
 
-Open **Share** on the form's page and set **Who can access** to **Anyone with the
-link**. On desktop, publish the library and make sure its address serves
-**Published pages** (or is fully public). The Share dialog shows **This page
-accepts public submissions** for an enabled form and explains whether signed-out
-visitors can actually reach it.
+Open **Share** on the form's page and set **Who can open this page?** to **Anyone
+with the link**. In the desktop app, turn on the web address, which the same dialog
+offers. The dialog shows **This page accepts public submissions** for an enabled
+form and explains whether people who aren't signed in can actually reach it.
 
 The page remains locked for visitors: they can fill the live form but cannot
 edit its blocks or database. Page access still wins over the form capability.
-A restricted page is not anonymously submittable, and **Guest access: Off**
-returns a 404 to signed-out visitors even when both the page and published
-address are public.
+A restricted page is not anonymously submittable. With **People who aren't signed in
+can open** set to **Nothing** in Settings → Access, or with **Everyone signs in at the
+web address**, nobody can send the form without signing in, even when the page itself is
+shared with anyone with the link.
 
 The submission key is managed in the form's settings and is never shown in the
 Share dialog or MCP reads. Regenerating it immediately stops the current public

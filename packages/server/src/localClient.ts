@@ -755,6 +755,8 @@ export class LocalDataClient implements DataClient {
       audience: config.audience ?? null,
       requireAudience: config.requireAudience ?? false,
       webAddressOff: config.webAddressOff ?? false,
+      webAddressSignIn: config.webAddressSignIn ?? false,
+      webAddressSignInTurn: config.webAddressSignInTurn,
       you: localPrincipal(),
       // The in-webview caller is the implicit loopback owner (`verifiedVia==='local'`),
       // so its effective role is `owner` — it keeps full write chrome and the
@@ -830,6 +832,11 @@ export class LocalDataClient implements DataClient {
 
   getPageSharing(pageId: string): Promise<PageSharing> {
     return this.store.pageSharing(pageId, localPrincipal());
+  }
+
+  async stopSharing(pageId: string): Promise<PageVisibilitySettings> {
+    await this.store.stopSharing(pageId);
+    return (await this.store.getPageVisibility(pageId))!;
   }
 
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean> {

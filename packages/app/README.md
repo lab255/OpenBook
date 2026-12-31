@@ -67,11 +67,11 @@ app:
    second, `state: Running, attempts: 1`. Re-run the `ps` command and confirm the
    sidecar has a new PID. Reload the page, make another edit, and confirm it saves
    without restarting the app.
-5. Open **Settings → Sharing**, change the library access setting, reload, and
+5. Open **Settings → Access**, change who can open the library, reload, and
    confirm the change persisted. This is an owner-gated server mutation and
    verifies that the app-run `OPENBOOK_LOCAL_OWNER_SECRET` still authenticates
    after the process respawn.
-6. Trigger a deliberate restart by toggling **Settings → Publish on LAN** or by
+6. Trigger a deliberate restart by toggling **Settings → Access → This network** or by
    changing the book directory. The old generation may log an
    `expected/stale termination`, but the next surfaced state must be
    `Running, attempts: 0`; it must not schedule an automatic backoff.

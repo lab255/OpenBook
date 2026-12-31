@@ -10,11 +10,11 @@ export type CopyLinkAnchor = {row?: string; group?: string};
 
 /**
  * Copy a page's deep link, guarding the desktop dead-link case (SHR-1). On a
- * publish-capable host (desktop) that isn't currently published, `window.location`
+ * host with a web address (desktop) that isn't turned on, `window.location`
  * is `tauri://localhost`, so a copied link is dead for anyone else — the bare
  * "Copy link" buttons used to copy it and report success silently. Instead of
- * that quiet lie, surface a toast that points at publishing (with an action that
- * opens Settings → Sharing & publishing). Once published — or anywhere the link
+ * that quiet lie, surface a toast that points at the web address (with an action that
+ * opens Settings → Access). Once that is on — or anywhere the link
  * is genuinely reachable (the standalone web app, a LAN/remote server) — the
  * normal forwarded/absolute link is copied exactly as before.
  *
@@ -36,7 +36,7 @@ export function useCopyPageLink(): (pageId: string, anchor?: CopyLinkAnchor) => 
           onAction: () =>
             setHud((draft) => {
               draft.settings.open = true;
-              draft.settings.tab = 'sharing';
+              draft.settings.tab = 'access';
               return draft;
             }),
         });

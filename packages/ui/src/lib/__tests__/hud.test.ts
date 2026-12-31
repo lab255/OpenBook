@@ -28,11 +28,11 @@ describe('normalizeTab', () => {
     expect(isTabParam('connection')).toBe(true);
   });
 
-  it('folds the retired Members tab into Sharing (SHR-5)', () => {
-    expect(normalizeTab('members')).toBe('sharing');
-    // No standalone `members` tab remains in the rail.
-    expect(isSettingsTab('members')).toBe(false);
-    expect(SETTINGS_TABS).not.toContain('members');
+  it.each(['members', 'sharing'])('leads from the retired tab %s to Access', (tab) => {
+    expect(normalizeTab(tab)).toBe('access');
+    expect(isTabParam(tab)).toBe(true);
+    expect(isSettingsTab(tab)).toBe(false);
+    expect(SETTINGS_TABS).not.toContain(tab);
   });
 
   it('passes a current tab through unchanged', () => {
@@ -70,7 +70,7 @@ describe('isTabParam', () => {
 });
 
 describe('alias sections', () => {
-  it('routes the members deep-link to the Sharing tab People section', () => {
+  it('routes the members deep-link to the people in Access', () => {
     expect(SETTINGS_ALIAS_SECTIONS.members).toBe(SETTINGS_SECTION_PEOPLE);
   });
 });
