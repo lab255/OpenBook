@@ -146,16 +146,17 @@ async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Pro
  * Lets people through who aren't signed in: the account's service first, and the library once
  * that is known to do it. `seen` is what the library had before. If somebody closed the
  * address in the meantime, in another window say, that is the newer choice: the library stays
- * closed, and the service is closed again.
+ * closed, and the service gets back what it had, or is closed if that isn't known.
  */
 async function openGate(client: ForwardingClient, web: LibrarySwitch, seen: SignInRule, to: SiteVisibility, stillHere: () => boolean): Promise<void> {
+  const was = await client.getSiteVisibility().catch(() => undefined);
   await client.setSiteVisibility(to).catch(() => undefined);
   const there = await client.getSiteVisibility().catch(() => undefined);
   if (there && asksToSignIn(there)) return;
   const newer = there && stillHere()
     ? await web.endSignIn(seen).then((is) => is === 'newer', () => false)
     : await web.readSignIn().then((now) => now.on && now.turn !== seen.turn, () => false);
-  if (newer) await closeGate(client, 'restricted');
+  if (newer) await closeGate(client, was && asksToSignIn(was) ? was : 'restricted', true);
 }
 
 /**
@@ -163,9 +164,9 @@ async function openGate(client: ForwardingClient, web: LibrarySwitch, seen: Sign
  * is, since `members` lets fewer people through than `restricted`. So is one that doesn't
  * answer: the library is closed by then, and it can be tried again.
  */
-async function closeGate(client: ForwardingClient, to: SiteVisibility): Promise<void> {
+async function closeGate(client: ForwardingClient, to: SiteVisibility, onlyOpen = to === 'restricted'): Promise<void> {
   const there = await client.getSiteVisibility().catch(() => undefined);
-  if (there === undefined || there === to || (to === 'restricted' && asksToSignIn(there))) return;
+  if (there === undefined || there === to || (onlyOpen && asksToSignIn(there))) return;
   await client.setSiteVisibility(to).catch(() => undefined);
 }
 

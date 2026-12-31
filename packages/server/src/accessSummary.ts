@@ -1,6 +1,5 @@
 /** Collects every grant in the library for Settings → Access. */
 
-
 import type {AccessForm, AccessSummary} from '@book.dev/sdk';
 import {isAgentApiEnabled, isAgentRemoteEnabled} from './agentTokens';
 import {currentDatabaseFormView, findFormInPage, formIdsInPage} from './formAccess';

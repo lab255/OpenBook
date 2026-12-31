@@ -548,9 +548,9 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
   describe('in two windows', () => {
     const PUBLISH = 'published';
     /** The first window opens, and what it asks of `where` hangs until the second has closed. */
-    const race = async (hang: (until: Promise<void>) => void) => {
-      service.scope = 'restricted';
-      const [first, second] = [await online('restricted'), await online('restricted')];
+    const race = async (hang: (until: Promise<void>) => void, was = 'restricted') => {
+      service.scope = was;
+      const [first, second] = [await online(was), await online(was)];
       let go!: () => void;
       hang(new Promise<void>((resolve) => {go = resolve;}));
       let opening!: Promise<string | undefined>;
@@ -558,22 +558,22 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
         opening = first.result.current.setSiteVisibility(PUBLISH);
         await new Promise((r) => setTimeout(r));
       });
-      expect(await change(second, 'restricted')).toBe('restricted');
+      expect(await change(second, 'restricted')).toBe(was);
       await act(async () => {
         go();
-        expect(await opening).toBe('restricted');
+        expect(await opening).toBe(was);
       });
-      expect([service.scope, h.library.signIn]).toEqual(['restricted', true]);
-      expect([first, second].map((one) => [one.result.current.siteVisibility, one.result.current.siteVisibilityBehind])).toEqual([['restricted', null], ['restricted', null]]);
+      expect([service.scope, h.library.signIn]).toEqual([was, true]);
+      expect([first, second].map((one) => [one.result.current.siteVisibility, one.result.current.siteVisibilityBehind])).toEqual([[was, null], [was, null]]);
     };
 
-    it('drops an older “open” whose request reaches the service only after the newer “close”', () => race((until) => {
+    it.each(['restricted', 'members'])('drops an older “open” whose request reaches the service, set to %s, only after the newer “close”', (was) => race((until) => {
       const set = h.setVisibility.getMockImplementation()!;
       h.setVisibility.mockImplementation(async (to) => {
         if (to === PUBLISH) await until;
         return set(to);
       });
-    }));
+    }, was));
 
     it('drops one that reaches the library only then', () => race((until) => {
       const answers = h.localFetch.getMockImplementation()!;
