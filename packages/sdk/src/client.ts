@@ -722,6 +722,15 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
  */
 export const globalFetch: FetchLike = (input, init) => fetch(input, init);
 
+/** Says so when a request failed because it may not follow a redirect. A browser doesn't tell. */
+function sayRedirect(error: unknown): never {
+  const causes = [error, (error as {cause?: unknown} | null)?.cause];
+  if (causes.some((one) => one instanceof Error && /redirect/i.test(one.message))) {
+    throw Object.assign(new TypeError('This server redirects; use its final address.'), {cause: error});
+  }
+  throw error;
+}
+
 /**
  * The slice of `EventSource` {@link LiveStream} uses (named events + open/error
  * via `addEventListener`, plus `close`). Defaults to a real `EventSource`; the
@@ -1394,7 +1403,7 @@ export class HttpDataClient implements DataClient {
     const stays = this.staysThere(request.headers);
     Object.assign(request, stays);
     const heedAnswer = heedAddressRefusal(this, request.headers[IDENTITY_HEADER], method, path);
-    return sendTracked(method, path, request, (sent) => this.fetchImpl(input, sent)).then((res) => res.status !== 403 ? heedAnswer(res) : heedNetworkView(
+    return sendTracked(method, path, request, (sent) => this.fetchImpl(input, sent)).catch(sayRedirect).then((res) => res.status !== 403 ? heedAnswer(res) : heedNetworkView(
       this, res, isChange(method, path), () => this.live?.updateUrl(this.buildLiveUrl()),
       method === 'GET' && signedIn ? () => this.fetchImpl(input, {...init, ...stays, headers: this.authHeaders(init)}) : undefined,
     ));
@@ -2602,6 +2611,7 @@ export class HttpDataClient implements DataClient {
       await this.readAgentEvents(res, onEvent);
     } catch (error) {
       void cancel();
+      if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__)) sayRedirect(error);
       throw error;
     } finally {
       signal?.removeEventListener('abort', cancel);

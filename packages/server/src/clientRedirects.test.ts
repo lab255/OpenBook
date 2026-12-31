@@ -34,11 +34,18 @@ describe('a key and a sign-in stay with the server they are for', () => {
     ['a sign-in', undefined, {getIdentity: () => ({jws: 'a.b.c'})}],
   ])('so a request with %s doesn’t follow a redirect', async (_what, key, options) => {
     const client = new HttpDataClient(library, key, options);
-    await expect(client.listPages()).rejects.toThrow();
-    await expect(client.savePage({name: 'Trip', data: {} as never})).rejects.toThrow();
-    await expect(client.agentChat([{role: 'user', content: 'Hello'}], () => undefined)).rejects.toThrow();
+    const why = {message: 'This server redirects; use its final address.', cause: {cause: {message: 'unexpected redirect'}}};
+    await expect(client.listPages()).rejects.toMatchObject(why);
+    await expect(client.savePage({name: 'Trip', data: {} as never})).rejects.toMatchObject(why);
+    await expect(client.agentChat([{role: 'user', content: 'Hello'}], () => undefined)).rejects.toMatchObject(why);
     client.dispose();
     expect(elsewhere).toEqual([]);
+  });
+
+  it('and another failure keeps its own words', async () => {
+    const client = new HttpDataClient('http://127.0.0.1:1', 'the-key');
+    await expect(client.listPages()).rejects.toMatchObject({message: 'fetch failed'});
+    client.dispose();
   });
 
   it('while one with neither goes on as before', async () => {
