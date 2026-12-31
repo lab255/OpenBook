@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
+import {REMOVE_ON_TOUCH} from '@/components/ui/menu-app-classes';
 import LibrarySelectMenu from '../LibrarySelectMenu';
 
 const library = {id: 'local', name: 'My Library', serverUrl: null, icon: '📚'};
@@ -104,10 +105,81 @@ describe('LibrarySelectMenu titlebar trigger', () => {
   });
 });
 
+/** What a browser sends for a press that is released on the same element. */
+const pressOn = (target: Element, pointerType: string): void => {
+  fireEvent.pointerDown(target, {pointerType, button: 0});
+  if (pointerType === 'mouse') fireEvent.mouseDown(target);
+  fireEvent.pointerUp(target, {pointerType, button: 0});
+  if (pointerType === 'mouse') fireEvent.mouseUp(target);
+  fireEvent.click(target);
+};
+
 const openMenu = (): void => {
   render(<LibrarySelectMenu variant="titlebar" />);
   fireEvent.contextMenu(screen.getByRole('button', {name: /My Library/}));
 };
+
+describe('the button that removes a library', () => {
+  const removeButton = (): HTMLElement => {
+    openMenu();
+    return screen.getByRole('button', {name: 'Remove Remote Library'});
+  };
+  const removedOnly = (): void => {
+    expect(removeLibrary.mock.calls).toEqual([[remoteLibrary.id]]);
+    expect(selectLibrary).not.toHaveBeenCalled();
+    expect(screen.getByRole('menu')).toBeTruthy();
+  };
+
+  it.each(['mouse', 'touch'])('removes it and doesn’t open it when pressed (%s)', (pointerType) => {
+    pressOn(removeButton(), pointerType);
+    removedOnly();
+  });
+
+  it.each(['Enter', ' '])('does the same with the key “%s”', (key) => {
+    const button = removeButton();
+    button.focus();
+    // The browser clicks a button unless somebody has taken the key.
+    if (fireEvent.keyDown(button, {key})) fireEvent.click(button);
+    removedOnly();
+  });
+
+  it('does nothing when a press that began elsewhere ends on it', () => {
+    fireEvent.pointerUp(removeButton(), {pointerType: 'mouse', button: 0});
+    expect(removeLibrary).not.toHaveBeenCalled();
+    expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
+  it('leaves both alone when the press ends beside it', async () => {
+    const button = removeButton();
+    const row = button.closest('[role="menuitem"]')!;
+    fireEvent.pointerDown(button, {pointerType: 'mouse', button: 0});
+    fireEvent.pointerUp(row, {pointerType: 'mouse', button: 0});
+    fireEvent.click(row); // the browser clicks what holds both places
+    expect(removeLibrary).not.toHaveBeenCalled();
+    expect(selectLibrary).not.toHaveBeenCalled();
+    await new Promise((done) => void setTimeout(done));
+    pressOn(row, 'mouse');
+    expect(selectLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes only one with a double click', () => {
+    const button = removeButton();
+    fireEvent.click(button, {detail: 1});
+    fireEvent.click(button, {detail: 2});
+    expect(removeLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('can be pressed where nothing hovers', () => {
+    expect(removeButton().classList.contains(REMOVE_ON_TOUCH)).toBe(true);
+  });
+
+  it('leaves the rest of the row to open it', () => {
+    openMenu();
+    pressOn(screen.getByText('Remote Library'), 'mouse');
+    expect(selectLibrary.mock.calls).toEqual([[remoteLibrary.id]]);
+    expect(removeLibrary).not.toHaveBeenCalled();
+  });
+});
 
 describe('LibrarySelectMenu rows', () => {
   it('says nothing beside the name while there is only one library', () => {
