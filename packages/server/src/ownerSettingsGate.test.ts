@@ -86,6 +86,7 @@ const INSTANCE_FIELDS = {
   requireAudience: true,
   webAddressOff: true,
   webAddressSignIn: true,
+  webAddressSignInTurn: 'attacker-turn',
   defaultVisibility: 'public',
   usualBefore: 'restricted',
   emailAuthority: ISS,

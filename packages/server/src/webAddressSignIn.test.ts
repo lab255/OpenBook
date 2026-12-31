@@ -47,7 +47,8 @@ const web = async (path: string, init: RequestInit & {as?: string; token?: strin
 };
 const change = async (body: unknown, headers: Record<string, string> = here, to = a) =>
   (await to.request(API.instance, {method: 'PUT', headers: {...client, ...headers}, body: JSON.stringify(body)})).status;
-const everyoneSignsIn = (on: boolean, to = a) => change({webAddressSignIn: on}, here, to);
+const turn = async () => (await store.getInstanceConfig()).webAddressSignInTurn;
+const everyoneSignsIn = async (on: boolean, to = a) => change({webAddressSignIn: on, ...(!on && {webAddressSignInTurn: await turn()})}, here, to);
 const send = (body: unknown): RequestInit => ({method: 'POST', body: JSON.stringify(body)});
 
 beforeEach(async () => {
@@ -161,6 +162,31 @@ describe('while everyone signs in at the web address', () => {
     await change({webAddressOff: false});
     expect((await web(API.pages)).status).toBe(401);
     expect((await web(API.pages, {as: 'owner'})).status).toBe(200);
+  });
+
+  it('ends only for the newest choice', async () => {
+    const off = (webAddressSignInTurn?: string) => change({webAddressSignIn: false, webAddressSignInTurn});
+    const seen = async () => (await (await a.request(API.instance, {headers: here})).json() as {webAddressSignInTurn?: string}).webAddressSignInTurn;
+    // Seen while it was off, then somebody turned it on.
+    expect(await seen()).toBeUndefined();
+    await everyoneSignsIn(true);
+    expect(await off()).toBe(409);
+    // Turned on once more, although it was on already.
+    const first = await seen();
+    await everyoneSignsIn(true);
+    expect(await seen()).not.toBe(first);
+    expect(await off(first)).toBe(409);
+    expect((await web(API.pages)).status).toBe(401);
+    // Other changes are no newer choice.
+    const last = await seen();
+    await change({guestAccess: 'read', webAddressSignInTurn: 'mine'});
+    expect(await seen()).toBe(last);
+    expect(await off(last)).toBe(200);
+    expect([await seen(), (await web(API.pages)).status]).toEqual([undefined, 200]);
+    expect(await off(first)).toBe(200); // it is off
+    // Nobody makes one up.
+    expect(await change({webAddressSignIn: true, webAddressSignInTurn: 'mine'})).toBe(400);
+    expect(await change({webAddressSignIn: false, webAddressSignInTurn: 1})).toBe(400);
   });
 
   it('is only changed on this device, by its owner, and by itself', async () => {

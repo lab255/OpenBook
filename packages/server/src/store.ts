@@ -5903,7 +5903,15 @@ export class PageStore {
         ...DEFAULT_INSTANCE_CONFIG,
         ...parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}),
       };
-      const merged = {...current, ...patch, usualBefore: current.usualBefore};
+      const merged = {...current, ...patch, usualBefore: current.usualBefore, webAddressSignInTurn: current.webAddressSignInTurn};
+      if (patch.webAddressSignIn) merged.webAddressSignInTurn = randomUUID();
+      else if (patch.webAddressSignIn === false) {
+        // Whoever turns it off saw it as it was before. By now somebody may have turned it on again.
+        if (current.webAddressSignIn && patch.webAddressSignInTurn !== current.webAddressSignInTurn) {
+          throw new HTTPException(409, {message: 'everyone signs in at the web address since a newer choice'});
+        }
+        delete merged.webAddressSignInTurn;
+      }
       // Remembered while every page is public, and only then.
       if (merged.defaultVisibility !== 'public') delete merged.usualBefore;
       else if (current.defaultVisibility === 'restricted') merged.usualBefore = 'restricted';

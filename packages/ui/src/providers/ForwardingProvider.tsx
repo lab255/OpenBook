@@ -28,6 +28,7 @@ import {
   STOPPED_KEY,
   writeSignedOut,
   type LibrarySwitch,
+  type SignInRule,
 } from './webSwitch';
 import {findSharer, libraryHere, ownerHere, printOf, readSharer, sharerName, sharerSubject, updateSharer, writeSharer} from './forwardingAccount';
 import {useData} from '@/data/DataProvider';
@@ -126,14 +127,41 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
  * only the library is known to be closed.
  */
 async function gateNow(client: ForwardingClient, web: LibrarySwitch | null): Promise<{now?: SiteVisibility; behind?: true}> {
-  const [there, signIn] = await Promise.all([
+  const [there, rule] = await Promise.all([
     client.getSiteVisibility().catch(() => undefined),
     web?.readSignIn().catch(() => undefined),
   ]);
   const closed = there !== undefined && asksToSignIn(there);
-  if (signIn) return closed ? {now: there} : {now: 'restricted', behind: true};
-  if (closed) return await web?.setSignIn(true).catch(() => false) ? {now: there} : {};
-  return signIn === undefined ? {} : {now: there};
+  if (rule?.on) return closed ? {now: there} : {now: 'restricted', behind: true};
+  if (closed) return await web?.askSignIn().catch(() => false) ? {now: there} : {};
+  return rule ? {now: there} : {};
+}
+
+/**
+ * Lets people through who aren't signed in: the account's service first, and the library once
+ * that is known to do it. `seen` is what the library had before. If somebody closed the
+ * address in the meantime, in another window say, that is the newer choice: the library stays
+ * closed, and the service is closed again.
+ */
+async function openGate(client: ForwardingClient, web: LibrarySwitch, seen: SignInRule, to: SiteVisibility, stillHere: () => boolean): Promise<void> {
+  await client.setSiteVisibility(to).catch(() => undefined);
+  const there = await client.getSiteVisibility().catch(() => undefined);
+  if (there && asksToSignIn(there)) return;
+  const newer = there && stillHere()
+    ? await web.endSignIn(seen).then((is) => is === 'newer', () => false)
+    : await web.readSignIn().then((now) => now.on && now.turn !== seen.turn, () => false);
+  if (newer) await closeGate(client, 'restricted');
+}
+
+/**
+ * Has the account's service ask people to sign in. One that says it does already is left as it
+ * is, since `members` lets fewer people through than `restricted`. So is one that doesn't
+ * answer: the library is closed by then, and it can be tried again.
+ */
+async function closeGate(client: ForwardingClient, to: SiteVisibility): Promise<void> {
+  const there = await client.getSiteVisibility().catch(() => undefined);
+  if (there === undefined || there === to || (to === 'restricted' && asksToSignIn(there))) return;
+  await client.setSiteVisibility(to).catch(() => undefined);
 }
 
 /** Combined provisioning/tunnel status. `idle` = never started this session. */
@@ -924,13 +952,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       if (asksToSignIn(v)) {
         // The library first: from then on it answers nobody who isn't signed in, whatever the
         // account's service still lets through, and also if that can't be reached.
-        await web?.setSignIn(true).catch(() => undefined);
-        await client?.setSiteVisibility(v).catch(() => undefined);
-      } else if (client) {
-        // The library last, once the account's service is known to let people through.
-        await client.setSiteVisibility(v).catch(() => undefined);
-        const there = await client.getSiteVisibility().catch(() => undefined);
-        if (there && !asksToSignIn(there) && client === clientRef.current) await web?.setSignIn(false).catch(() => undefined);
+        await web?.askSignIn().catch(() => undefined);
+        if (client) await closeGate(client, v);
+      } else {
+        const seen = await web?.readSignIn().catch(() => undefined);
+        // Without the library, nothing opens anyway.
+        if (client && web && seen) await openGate(client, web, seen, v, () => client === clientRef.current);
       }
       return await readSiteVisibility();
     } finally {

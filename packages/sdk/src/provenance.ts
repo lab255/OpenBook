@@ -99,6 +99,11 @@ export interface InstanceConfig {
    */
   webAddressSignIn?: boolean;
   /**
+   * Which time {@link webAddressSignIn} was turned on last. The server writes it, anew each time.
+   * Turning it off has to name it, so that an older choice never undoes a newer one.
+   */
+  webAddressSignInTurn?: string;
+  /**
    * Default audience scope a page's `visibility='inherit'` resolves to at the root
    * (OB-182 §2.4, Fork 1). Set to `'members'` (private) when the instance is
    * claimed; an unclaimed instance never reaches the access path. Never `'inherit'`.
@@ -281,6 +286,8 @@ export interface InstanceInfo {
   /** Everyone signs in at the web address, see {@link InstanceConfig.webAddressSignIn}. Absent
    *  on an older server, which has no such switch. */
   webAddressSignIn?: boolean;
+  /** See {@link InstanceConfig.webAddressSignInTurn}. Absent while that is off. */
+  webAddressSignInTurn?: string;
   /**
    * The audience scope a page's `visibility='inherit'` resolves to at the root once
    * the instance is claimed (OB-182 §2.4) — the TRUE effective default behind the

@@ -2307,6 +2307,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       requireAudience: config.requireAudience ?? false,
       webAddressOff: config.webAddressOff ?? false,
       webAddressSignIn: config.webAddressSignIn ?? false,
+      webAddressSignInTurn: config.webAddressSignInTurn,
       // What `visibility='inherit'` resolves to at the root once claimed — so a
       // client can show the TRUE effective default behind "Library default"
       // (SHR-6), not just the unclaimed-only guest gate. Never `inherit`.
@@ -2345,7 +2346,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     for (const key of ['webAddressOff', 'webAddressSignIn'] as const) {
       if (patch[key] === undefined) continue;
       // By itself, so that the claim and repair paths below never carry it along.
-      if (typeof patch[key] !== 'boolean' || Object.keys(patch).length !== 1) {
+      const {webAddressSignInTurn: turn, ...rest} = patch;
+      const named = key === 'webAddressSignIn' && patch[key] === false && typeof turn === 'string';
+      if (typeof patch[key] !== 'boolean' || Object.keys(named ? rest : patch).length !== 1) {
         return c.json({error: `${key} must be a boolean, and sent by itself`}, 400);
       }
       // Decided where the library is. Through the address itself it could only be turned

@@ -47,7 +47,7 @@ const h = vi.hoisted(() => ({
   setHud: vi.fn(),
   data: {setInstancePolicy: vi.fn(), getInstanceInfo: vi.fn()},
   /** The library's own switch for its web address, as the server keeps it. */
-  library: {off: false, signIn: false, writes: [] as boolean[], fails: 0},
+  library: {off: false, signIn: false, turn: 0, writes: [] as boolean[], fails: 0},
   platform: {} as object, // one object, as the app gives it
   localFetch: vi.fn(async (_input: string, init?: RequestInit) => {
     if (h.library.fails > 0) {
@@ -55,11 +55,13 @@ const h = vi.hoisted(() => ({
       throw new Error('ipc connect failed');
     }
     if (init?.method === 'PUT') {
-      const {webAddressOff, webAddressSignIn} = JSON.parse(String(init.body)) as {webAddressOff?: boolean; webAddressSignIn?: boolean};
+      const {webAddressOff, webAddressSignIn, webAddressSignInTurn} = JSON.parse(String(init.body)) as {webAddressOff?: boolean; webAddressSignIn?: boolean; webAddressSignInTurn?: string};
+      if (webAddressSignIn === false && h.library.signIn && webAddressSignInTurn !== `${h.library.turn}`) return new Response('{}', {status: 409});
+      if (webAddressSignIn) h.library.turn += 1;
       h.library.signIn = webAddressSignIn ?? h.library.signIn;
       if (webAddressOff !== undefined) h.library.writes.push(h.library.off = webAddressOff);
     }
-    return new Response(JSON.stringify({webAddressOff: h.library.off, webAddressSignIn: h.library.signIn, ownerSubject: null, claimed: false}));
+    return new Response(JSON.stringify({webAddressOff: h.library.off, webAddressSignIn: h.library.signIn, ...(h.library.signIn && {webAddressSignInTurn: `${h.library.turn}`}), ownerSubject: null, claimed: false}));
   }),
 }));
 
@@ -466,6 +468,7 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
   const service = {scope: 'published', away: false};
   /** What was asked of whom, with what each had at that moment. */
   let order: string[] = [];
+  const libraryAnswers = h.localFetch.getMockImplementation()!;
   const reach = () => { if (service.away) throw new Error('away'); };
   beforeEach(() => {
     Object.assign(service, {scope: 'published', away: false});
@@ -478,6 +481,7 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
     });
   });
   afterEach(() => {
+    h.localFetch.mockImplementation(libraryAnswers);
     h.readVisibility.mockReset().mockImplementation(async () => 'restricted');
     h.setVisibility.mockReset().mockImplementation(async () => undefined);
   });
@@ -541,12 +545,69 @@ describe('ForwardingProvider — everyone signs in at the web address', () => {
     expect([service.scope, view.result.current.siteVisibilityBehind]).toEqual(['restricted', false]);
   });
 
+  describe('in two windows', () => {
+    const PUBLISH = 'published';
+    /** The first window opens, and what it asks of `where` hangs until the second has closed. */
+    const race = async (hang: (until: Promise<void>) => void) => {
+      service.scope = 'restricted';
+      const [first, second] = [await online('restricted'), await online('restricted')];
+      let go!: () => void;
+      hang(new Promise<void>((resolve) => {go = resolve;}));
+      let opening!: Promise<string | undefined>;
+      await act(async () => {
+        opening = first.result.current.setSiteVisibility(PUBLISH);
+        await new Promise((r) => setTimeout(r));
+      });
+      expect(await change(second, 'restricted')).toBe('restricted');
+      await act(async () => {
+        go();
+        expect(await opening).toBe('restricted');
+      });
+      expect([service.scope, h.library.signIn]).toEqual(['restricted', true]);
+      expect([first, second].map((one) => [one.result.current.siteVisibility, one.result.current.siteVisibilityBehind])).toEqual([['restricted', false], ['restricted', false]]);
+    };
+
+    it('drops an older “open” whose request reaches the service only after the newer “close”', () => race((until) => {
+      const set = h.setVisibility.getMockImplementation()!;
+      h.setVisibility.mockImplementation(async (to) => {
+        if (to === PUBLISH) await until;
+        return set(to);
+      });
+    }));
+
+    it('drops one that reaches the library only then', () => race((until) => {
+      const answers = h.localFetch.getMockImplementation()!;
+      h.localFetch.mockImplementation(async (input, init) => {
+        if (String(init?.body).includes('"webAddressSignIn":false')) await until;
+        return answers(input, init);
+      });
+    }));
+
+    it('drops one that can’t tell whether the service opened', () => race((until) => {
+      const set = h.setVisibility.getMockImplementation()!;
+      h.setVisibility.mockImplementation(async (to) => {
+        if (to === PUBLISH) {
+          await until;
+          h.readVisibility.mockImplementationOnce(async () => {throw new Error('away');});
+        }
+        return set(to);
+      });
+    }));
+  });
+
   it('doesn’t open the library when the service says that it stays closed', async () => {
     service.scope = 'restricted';
     const view = await online('restricted');
     h.setVisibility.mockImplementation(async () => undefined); // says yes, and does nothing
     expect(await change(view, 'published')).toBe('restricted');
     expect(h.library.signIn).toBe(true);
+  });
+
+  it('leaves an address alone that lets fewer people through', async () => {
+    service.scope = 'members';
+    const view = await online('members');
+    expect(await change(view, 'restricted')).toBe('members');
+    expect([order, h.library.signIn]).toEqual([[], true]);
   });
 
   it.each(['restricted', 'members', 'authenticated'])('brings a library in line that is behind an address set to %s', async (scope) => {

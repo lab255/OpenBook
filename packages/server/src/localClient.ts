@@ -756,6 +756,7 @@ export class LocalDataClient implements DataClient {
       requireAudience: config.requireAudience ?? false,
       webAddressOff: config.webAddressOff ?? false,
       webAddressSignIn: config.webAddressSignIn ?? false,
+      webAddressSignInTurn: config.webAddressSignInTurn,
       you: localPrincipal(),
       // The in-webview caller is the implicit loopback owner (`verifiedVia==='local'`),
       // so its effective role is `owner` — it keeps full write chrome and the

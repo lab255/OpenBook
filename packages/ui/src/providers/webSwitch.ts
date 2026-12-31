@@ -42,15 +42,24 @@ const SWITCH_LIMIT_MS = 10_000;
 /** Whether an address with this audience lets nobody through who isn't signed in. */
 export const asksToSignIn = (audience: SiteVisibility): boolean => audience !== 'public' && audience !== 'published';
 
-type Switches = Pick<InstanceInfo, 'webAddressOff' | 'webAddressSignIn'>;
+type Switches = Pick<InstanceInfo, 'webAddressOff' | 'webAddressSignIn' | 'webAddressSignInTurn'>;
+
+/** Whether everyone signs in at the web address, as the library itself has it, and since which
+ *  choice. */
+export interface SignInRule {
+  on: boolean;
+  turn?: string;
+}
 
 export interface LibrarySwitch {
   turnOff(): Promise<void>;
   turnOn(): Promise<void>;
-  /** Whether everyone signs in at the web address, as the library itself has it. */
-  readSignIn(): Promise<boolean>;
-  /** Changes that, and says what the library has afterwards. */
-  setSignIn(on: boolean): Promise<boolean>;
+  readSignIn(): Promise<SignInRule>;
+  /** Everyone signs in from now on. Says whether the library has it that way afterwards. */
+  askSignIn(): Promise<boolean>;
+  /** Ends that, if `seen` is still the newest choice. Otherwise the library keeps it, and this
+   *  is `newer`. */
+  endSignIn(seen: SignInRule): Promise<'done' | 'newer'>;
 }
 
 /** The library's switches, asked over the app's own way to it, so it needs no network and
@@ -75,14 +84,26 @@ export function librarySwitch(identity: () => string | null, localFetch: FetchLi
     return done;
   };
   // Only what a library says when it is asked counts: an older one takes the change, and does nothing.
-  const readSignIn = async () => (await ask()).webAddressSignIn === true;
+  const readSignIn = async (): Promise<SignInRule> => {
+    const {webAddressSignIn, webAddressSignInTurn} = await ask();
+    return {on: webAddressSignIn === true, turn: webAddressSignInTurn};
+  };
   return {
     turnOff: () => inTurn(async () => { await set({webAddressOff: true}); }),
     turnOn: () => inTurn(async () => { if ((await ask()).webAddressOff) await set({webAddressOff: false}); }),
     readSignIn: () => inTurn(readSignIn),
-    setSignIn: (webAddressSignIn) => inTurn(async () => {
-      await set({webAddressSignIn});
-      return readSignIn();
+    askSignIn: () => inTurn(async () => {
+      await set({webAddressSignIn: true});
+      return (await readSignIn()).on;
+    }),
+    endSignIn: ({turn}) => inTurn(async () => {
+      try {
+        await set({webAddressSignIn: false, webAddressSignInTurn: turn});
+        return 'done';
+      } catch (e) {
+        if ((e as {status?: number}).status === 409) return 'newer';
+        throw e;
+      }
     }),
   };
 }
