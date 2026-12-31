@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import * as Y from 'yjs';
 import {
   blockType,
@@ -415,6 +415,24 @@ describe('legacy migration — full app coverage', () => {
     expect(blocks[5].props).toEqual({source: 'speed * 2 + speed'});
     // chart leaves an honest marker
     expect(blocks[6].props).toMatchObject({variant: 'warn'});
+  });
+});
+
+describe('reading stored or pasted HTML', () => {
+  it('reads it in a document of its own, never in the page', async () => {
+    const {htmlToBlocks, htmlToRuns, migrateLegacyBlocks} = await import('../../blockeditor/model');
+    const {body} = document;
+    const made = vi.spyOn(document, 'createElement');
+    try {
+      expect(htmlToRuns('a <b>b</b><img src="x">')).toEqual([{t: 'a '}, {t: 'b', a: {b: true}}]);
+      expect(htmlToBlocks('<p>one</p><img src="x">')).toEqual([{type: 'paragraph', text: [{t: 'one'}]}]);
+      expect(migrateLegacyBlocks([{type: 'paragraph', data: {text: 'old <i>text</i><img src="x">'}}]))
+        .toEqual([{type: 'paragraph', text: [{t: 'old '}, {t: 'text', a: {i: true}}]}]);
+      expect(made).not.toHaveBeenCalled();
+      expect(body.querySelector('img')).toBeNull();
+    } finally {
+      made.mockRestore();
+    }
   });
 });
 

@@ -5,7 +5,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/reac
 // whose file list is DERIVED from the package by glob (never hand-listed).
 import {storedLedgerPlugin as storedPlugin} from './ledgerPluginFixture';
 import type {DataClient, LedgerReconciliation, LedgerTransaction} from '@book.dev/sdk';
-import {syncPlugins} from '../host';
+import {syncPlugins} from './inLocalLibrary';
 import {getCustomBlock} from '../../blockeditor/registry';
 
 /**

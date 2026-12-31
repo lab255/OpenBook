@@ -2454,6 +2454,7 @@ export const zh: PartialMessages = {
   },
   extensions: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      onlyHere: '扩展只在这台电脑上的资料库中运行。',
       store: '扩展商店',
       storeHint: '浏览并安装固定商店中的扩展。商店通过网址和密钥固定，请先与可信来源核对指纹。',
       storeUrl: '商店网址',

@@ -4,6 +4,7 @@ import {
   OPENBOOK_REGISTRY_KEYS,
   compareSemver,
   isSemver,
+  isLocalLibrary,
   type DataClient,
   type PluginPackage,
   type StoredPlugin,
@@ -23,8 +24,9 @@ import {BUNDLED_PLUGINS} from './bundled.gen';
 export interface PluginStatus {
   plugin: StoredPlugin;
   /** `revoked`: a pinned store's kill switch covers this exact version — the
-   *  plugin is disabled regardless of its enabled flag (PROTOCOL.md §6.6). */
-  state: 'active' | 'disabled' | 'error' | 'revoked';
+   *  plugin is disabled regardless of its enabled flag (PROTOCOL.md §6.6).
+   *  `elsewhere`: switched on, but its library isn't the one on this computer. */
+  state: 'active' | 'disabled' | 'error' | 'revoked' | 'elsewhere';
   error?: string;
   /** The trusted registry that vouches for this exact content, if any. */
   verifiedBy?: string;
@@ -35,6 +37,8 @@ interface ActivePlugin {
 }
 
 const active = new Map<string, ActivePlugin>();
+/** The library that is open. Only its extensions are listed, or run. */
+let current: DataClient | null = null;
 let statuses: PluginStatus[] = [];
 const subscribers = new Set<() => void>();
 
@@ -223,12 +227,49 @@ async function seedBundledPlugins(client: DataClient, existing: StoredPlugin[]):
 }
 
 /**
+ * Says which library is open. Returns what to call when it closes: that stops everything of
+ * its that runs, and an answer still on its way from it is ignored.
+ */
+export function openPlugins(client: DataClient): () => void {
+  if (current !== client) closePlugins();
+  current = client;
+  return () => {
+    if (current === client) closePlugins();
+  };
+}
+
+function closePlugins(): void {
+  current = null;
+  for (const instance of active.values()) instance.dispose();
+  active.clear();
+  statuses = [];
+  notify();
+}
+
+/**
  * Reconcile the running set against the server's list: activate newly
  * enabled plugins, dispose disabled/removed ones, verify signatures against
  * the user's trusted keys. Safe to call repeatedly (boot + after changes).
+ *
+ * Extensions run only in the library on this computer; any other library's are listed.
  */
 export async function syncPlugins(client: DataClient): Promise<PluginStatus[]> {
+  if (client !== current) return [];
+  const own = isLocalLibrary(client);
   let plugins = await client.listPlugins();
+  if (client !== current) return [];
+
+  if (!own) {
+    const listed: PluginStatus[] = [];
+    for (const plugin of plugins) {
+      const verdict = await verifyPlugin(plugin, trustedRegistryKeys());
+      listed.push({plugin, state: plugin.enabled ? 'elsewhere' : 'disabled', verifiedBy: verdict?.registry});
+    }
+    if (client !== current) return [];
+    statuses = listed;
+    notify();
+    return listed;
+  }
 
   // Auto-install bundled first-party plugins that are missing and not dismissed.
   const seeded = await seedBundledPlugins(client, plugins);
@@ -250,6 +291,7 @@ export async function syncPlugins(client: DataClient): Promise<PluginStatus[]> {
     seen.add(id);
     const verdict = await verifyPlugin(plugin, trustedRegistryKeys());
     const revoked = await revokedEntryFor(id, plugin.manifest.version);
+    if (client !== current) return [];
     if (revoked) {
       // Revoked means disabled, not merely flagged — regardless of the
       // enabled switch, and even for an already-running instance.
@@ -273,6 +315,8 @@ export async function syncPlugins(client: DataClient): Promise<PluginStatus[]> {
     }
   }
 
+  if (client !== current) return [];
+
   // Removed plugins: dispose anything no longer listed.
   for (const [id, instance] of [...active]) {
     if (!seen.has(id)) {
@@ -288,6 +332,7 @@ export async function syncPlugins(client: DataClient): Promise<PluginStatus[]> {
 
 /** Dispose + re-activate one plugin (after an update/re-install). */
 export async function reloadPlugin(id: string, client: DataClient): Promise<PluginStatus[]> {
+  if (client !== current) return [];
   active.get(id)?.dispose();
   active.delete(id);
   return syncPlugins(client);

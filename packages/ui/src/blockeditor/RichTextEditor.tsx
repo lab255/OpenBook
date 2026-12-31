@@ -1,5 +1,6 @@
 import {t as translate} from '@/i18n';
 import React, {useEffect, useRef} from 'react';
+import {linkAddress} from './linkAddress';
 import type {InlineAttrs, TextRun} from './model';
 
 /**
@@ -131,7 +132,7 @@ export function runsToHtml(runs: TextRun[]): string {
       if (a.b) out = `<strong>${out}</strong>`;
       if (a.i) out = `<em>${out}</em>`;
       if (a.u) out = `<u>${out}</u>`;
-      if (a.a) out = `<a href="${esc(a.a)}">${out}</a>`;
+      if (a.a) out = `<a href="${__OB_SAFE_EXPORT_VIEWER__ ? esc(a.a) : esc(linkAddress(a.a)).replace(/"/g, '&quot;')}">${out}</a>`;
       return out;
     })
     .join('');

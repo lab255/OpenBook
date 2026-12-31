@@ -2456,6 +2456,7 @@ export const de: PartialMessages = {
   },
   extensions: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      onlyHere: 'Erweiterungen laufen nur in der Bibliothek auf diesem Computer.',
       store: 'Erweiterungsstore',
       storeHint: 'Durchsuche angeheftete Stores und installiere Erweiterungen. Prüfe die Fingerabdrücke anhand einer vertrauenswürdigen Quelle, bevor du URL und Schlüssel festlegst.',
       storeUrl: 'Store-URL',

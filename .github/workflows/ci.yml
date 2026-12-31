@@ -315,8 +315,8 @@ jobs:
         id: specs
         run: |
           node .github/workflows/browser-shard.mjs ${{ matrix.shard }} "$RUNNER_TEMP/specs.txt"
-          # The one spec that WebKit runs too (playwright.config.ts) is in one of the shards.
-          if grep -q '^new-page\.' "$RUNNER_TEMP/specs.txt"; then echo "webkit=true" >> "$GITHUB_OUTPUT"; fi
+          # The specs that WebKit runs too (playwright.config.ts) are in some of the shards.
+          if grep -qE '^(new-page|library-content)\.' "$RUNNER_TEMP/specs.txt"; then echo "webkit=true" >> "$GITHUB_OUTPUT"; fi
       - name: Cache WebKit
         id: webkit-cache
         if: steps.specs.outputs.webkit == 'true'

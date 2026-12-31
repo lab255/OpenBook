@@ -66,6 +66,20 @@ describe('suggestionToProposal', () => {
 });
 
 describe('rich-text comment round-trip', () => {
+  it('writes a link as one address, and never one that is a script', () => {
+    const el = document.createElement('div');
+    const link = (a: string): Element => {
+      el.innerHTML = runsToHtml([{t: 'link', a: {a}}]);
+      return el.querySelector('a')!;
+    };
+    const quoted = 'https://x.example/?q="a" title="b';
+    expect(link(quoted).getAttributeNames()).toEqual(['href']);
+    expect(link(quoted).getAttribute('href')).toBe(quoted);
+    expect(domToRuns(el)).toEqual([{t: 'link', a: {a: quoted}}]);
+    for (const script of ['javascript:void 0', ' JavaScript:void 0', 'java\tscript:void 0']) expect(link(script).getAttribute('href')).toBe('#');
+    for (const fine of ['mailto:a@b.example', 'tel:123', '/page', '#part']) expect(link(fine).getAttribute('href')).toBe(fine);
+  });
+
   it('renders runs to inline HTML with formatting + links', () => {
     const html = runsToHtml([
       {t: 'plain '},

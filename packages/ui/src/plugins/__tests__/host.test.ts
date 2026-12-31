@@ -5,7 +5,8 @@ import helloManifestJson from '../../../../../examples/plugins/hello-openbook/op
 import helloIndexTs from '../../../../../examples/plugins/hello-openbook/src/index.ts?raw';
 import helloBlockTsx from '../../../../../examples/plugins/hello-openbook/src/block.tsx?raw';
 import {OPENBOOK_REGISTRY, OPENBOOK_REGISTRY_KEYS, PLUGIN_API_VERSION, type DataClient, type PluginManifest, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
-import {syncPlugins, pluginStatuses, trustedRegistryKeys, addTrustedRegistry, removeTrustedRegistry} from '../host';
+import {syncPlugins} from './inLocalLibrary';
+import {pluginStatuses, trustedRegistryKeys, addTrustedRegistry, removeTrustedRegistry} from '../host';
 import {BUNDLED_PLUGINS} from '../bundled.gen';
 import {pluginCommands} from '../commandRegistry';
 import {getCustomBlock} from '../../blockeditor/registry';

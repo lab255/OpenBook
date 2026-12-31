@@ -677,6 +677,7 @@ export {
   ASSET_IMAGE_MIMES,
   ASSET_AUDIO_MIMES,
   ASSET_MIMES,
+  safeAssetMime,
   type RehydrateUrlOptions,
   type RehydrateStoredClient,
   type RehydrateStoredOptions,
@@ -834,6 +835,7 @@ export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from '
 export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js';
 export {isForAgentsOnly, onAddressRefusal, refusedIdentity} from './addressRefusal.js';
 export {NETWORK_VIEW_CODE, isNetworkViewOnly, markNetworkViewOnly, onNetworkView, onNetworkViewRefusal} from './networkView.js';
+export {isLocalLibrary, isThisComputer, markLocalLibrary} from './localLibrary.js';
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 export {
   chooseUsualAccess, chooseVisitorAccess, endVisitorWrites, isAddressClosed, openVisitorAddress, opensWhenOwned, visitorAccess, visitorChoices, visitorPlan, visitorsInLibrary,

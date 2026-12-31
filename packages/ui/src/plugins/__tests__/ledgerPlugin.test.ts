@@ -1,7 +1,8 @@
 import {describe, expect, it, vi} from 'vitest';
 import {PLUGIN_API_VERSION, type DataClient, type LedgerAccount} from '@book.dev/sdk';
 import {ledgerManifest as manifest, loadLedgerPlugin as loadModule, storedLedgerPlugin as storedPlugin} from './ledgerPluginFixture';
-import {syncPlugins, pluginStatuses} from '../host';
+import {syncPlugins} from './inLocalLibrary';
+import {pluginStatuses} from '../host';
 import {pluginCommands} from '../commandRegistry';
 import {getCustomBlock} from '../../blockeditor/registry';
 

@@ -95,6 +95,7 @@ import type {
 } from './ledger.js';
 // Last: the exported viewer's bytes follow the order in which modules are loaded.
 import {AssetUploadError} from './assetUpload.js';
+import {safeAssetMime} from './importAssets.js';
 
 /** Handlers for a single page's live update stream. */
 export interface PageSubscription {
@@ -1785,7 +1786,8 @@ export class HttpDataClient implements DataClient {
     if (res.status === 404) return null;
     await throwIfNotOk(res);
     const body = (await res.json()) as {mime: string; data: string};
-    return {bytes: base64ToBytes(body.data), mime: body.mime};
+    // Honest servers have done this already; the app opens the file as what it says here.
+    return {bytes: base64ToBytes(body.data), mime: safeAssetMime(String(body.mime)) ?? 'application/octet-stream'};
   }
 
   // ── Databases ──────────────────────────────────────────────────────────────

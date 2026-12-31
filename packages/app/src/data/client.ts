@@ -5,6 +5,7 @@ import {
   getServerUrlOverride,
   getServerTokenOverride,
   identityFor,
+  markLocalLibrary,
   type DataClient,
   type FetchLike,
   type ServerInfo,
@@ -52,11 +53,11 @@ export const createDesktopClient = async (): Promise<DataClient> => {
     // Portless local server over host IPC (requests + live feed are tunnelled).
     // The host's IPC bridge stamps the local-owner secret on these requests, so
     // the webview never holds it in release.
-    return new HttpDataClient('', undefined, {
+    return markLocalLibrary(new HttpDataClient('', undefined, {
       fetchImpl: tauriFetch,
       createLiveSource: createTauriLiveSource,
       ...identity,
-    });
+    }));
   }
 
   // Only a development build knows that its own library is at that address.
@@ -74,8 +75,8 @@ export const createDesktopClient = async (): Promise<DataClient> => {
       return fetch(input, {...init, headers});
     }
     : undefined;
-  return new OwnLibraryClient(DEV_SERVER_URL, undefined, {
+  return markLocalLibrary(new OwnLibraryClient(DEV_SERVER_URL, undefined, {
     ...identity,
     fetchImpl: devFetch,
-  });
+  }));
 };

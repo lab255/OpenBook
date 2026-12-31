@@ -74,6 +74,22 @@ export const ASSET_AUDIO_MIMES: ReadonlySet<string> = new Set([
  */
 export const ASSET_MIMES: ReadonlySet<string> = new Set([...ASSET_IMAGE_MIMES, ...ASSET_AUDIO_MIMES]);
 
+/**
+ * The type a file may be stored, served and opened as. The server applies it to what an
+ * uploader names, and the client to what a server names. Returns `null` when the raw value
+ * carries a control char / CR / LF — a header-injection or header-set-throw (500) risk — so
+ * an upload route rejects it (400). Otherwise the parameter-stripped, lowercased base type
+ * when it's an allowlisted image or audio, else `application/octet-stream`. Because every
+ * path stores only a sanitized mime, the `ON CONFLICT DO NOTHING` first-seen-mime dedup can
+ * never be poisoned into serving an executable type.
+ */
+export function safeAssetMime(raw: string): string | null {
+  // eslint-disable-next-line no-control-regex -- intentionally rejecting control chars (CR/LF/NUL/etc)
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return null;
+  const base = raw.split(';', 1)[0].trim().toLowerCase();
+  return ASSET_MIMES.has(base) ? base : 'application/octet-stream';
+}
+
 // ── ref classification ───────────────────────────────────────────────────────
 
 const HTTP_RE = /^https?:\/\//i;

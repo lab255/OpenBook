@@ -6,6 +6,7 @@ import {
   OPENBOOK_REGISTRY_KEYS,
   compareSemver,
   fetchRegistryDocument,
+  isLocalLibrary,
   isSemver,
   registryKeyFingerprint,
   type RegistryDocument,
@@ -57,7 +58,9 @@ export default function ExtensionsSettings() {
   const client = useData();
   const {t} = useTranslation();
   const [statuses, setStatuses] = useState<PluginStatus[]>(pluginStatuses());
-  const installs = useLibraryRights().owner !== false;
+  const owner = useLibraryRights().owner !== false;
+  const own = isLocalLibrary(client);
+  const installs = owner && own;
   const [installError, setInstallError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [catalogue, setCatalogue] = useState<StoreResolution[]>([]);
@@ -118,7 +121,8 @@ export default function ExtensionsSettings() {
 
   return (
     <SettingsScreen title={t('settings.tab.extensions')} description={t('extensions.description')} scope="library">
-      {!installs && <p className="text-sm text-muted-foreground">{t('rights.ownerInstalls')}</p>}
+      {!own && <p className="text-sm text-muted-foreground" data-extensions-elsewhere>{t('extensions.onlyHere')}</p>}
+      {own && !owner && <p className="text-sm text-muted-foreground">{t('rights.ownerInstalls')}</p>}
       {installs && <SettingsSection>
         <div className="flex items-center gap-3">
           <input
@@ -161,8 +165,8 @@ export default function ExtensionsSettings() {
               key={status.plugin.manifest.id}
               status={status}
               updateTo={updates.get(status.plugin.manifest.id)?.entry.latestVersion}
-              onEnabled={installs ? setEnabled : undefined}
-              onRemove={installs ? remove : undefined}
+              onEnabled={owner ? setEnabled : undefined}
+              onRemove={owner ? remove : undefined}
             />
           ))}
         </div>
