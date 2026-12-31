@@ -1114,6 +1114,7 @@ export const ja: PartialMessages = {
       mixedContentBlocked: __OB_SAFE_EXPORT_VIEWER__ ? 'このアプリは HTTPS で配信されているため、http:// には接続できません。サーバーの https:// 転送アドレスを使ってください。' : 'このアプリでは http:// で始まるアドレスを開けないため、ブラウザーで開きます。',
       nameOptional: '名前（任意）',
       noAnswer: 'このアドレスのライブラリから応答がありません。アドレスが正しいか、相手のコンピューターで OpenBook が開いているかを確認してください。',
+      cantTell: 'このアドレスのライブラリから応答があるかどうか、OpenBook では確認できません。代わりにブラウザーで開けます。',
       opensInBrowser: 'ブラウザーで開きます',
       openInBrowser: 'ブラウザーで開く',
       webAddress: 'このライブラリにはブラウザーでサインインするため、ブラウザーで開きます。',

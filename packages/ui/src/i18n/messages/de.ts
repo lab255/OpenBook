@@ -1115,6 +1115,7 @@ export const de: PartialMessages = {
       mixedContentBlocked: __OB_SAFE_EXPORT_VIEWER__ ? 'Diese App läuft über HTTPS und kann keine http://-Adresse öffnen. Verwende die https://-Weiterleitungsadresse des Servers.' : 'Diese App kann keine Adresse öffnen, die mit http:// beginnt. Sie wird deshalb im Browser geöffnet.',
       nameOptional: 'Name (optional)',
       noAnswer: 'Unter dieser Adresse antwortet keine Bibliothek. Prüfe die Adresse und ob OpenBook auf dem anderen Computer geöffnet ist.',
+      cantTell: 'OpenBook kann nicht feststellen, ob unter dieser Adresse eine Bibliothek antwortet. Du kannst sie stattdessen im Browser öffnen.',
       opensInBrowser: 'Wird im Browser geöffnet',
       openInBrowser: 'Im Browser öffnen',
       webAddress: 'Bei dieser Bibliothek meldest du dich im Browser an. Sie wird deshalb dort geöffnet.',

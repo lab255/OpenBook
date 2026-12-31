@@ -1197,9 +1197,10 @@ export const en = {
     connectButton: 'Connect',
     urlUnsafe: __OB_SAFE_EXPORT_VIEWER__ ? 'Enter an http:// or https:// server URL.' : 'An address starts with http:// or https://.',
     mixedContentBlocked: __OB_SAFE_EXPORT_VIEWER__ ? 'This app is served over https, so it can’t reach a plain http:// address. Use the server’s https:// forwarding address instead.' : 'This app can’t open an address that starts with http://, so it opens in the browser.',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {nameOptional: string; noAnswer: string; opensInBrowser: string; openInBrowser: string; webAddress: string} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {nameOptional: string; noAnswer: string; cantTell: string; opensInBrowser: string; openInBrowser: string; webAddress: string} : {
       nameOptional: 'Name (optional)',
       noAnswer: 'No library answers at this address. Check the address, and that OpenBook is open on that computer.',
+      cantTell: 'OpenBook can’t tell whether a library answers at this address. You can open it in the browser instead.',
       opensInBrowser: 'Opens in the browser',
       openInBrowser: 'Open in the browser',
       webAddress: 'You sign in to this library in the browser, so it opens there.',

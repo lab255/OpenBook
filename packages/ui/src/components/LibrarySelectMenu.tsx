@@ -82,17 +82,21 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   const [serverUrl, setServerUrl] = useState('');
   const [icon, setIcon] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // This page can't find out whether a library answers there, but the browser can open it.
+  const [cantTell, setCantTell] = useState(false);
   // The question to the address that was typed, while no answer is here.
   const asking = useRef<AbortController | null>(null);
   const [checking, setChecking] = useState(false);
   const stopAsking = () => {
     asking.current?.abort();
     asking.current = null;
+    setCantTell(false);
     setChecking(false);
   };
   useEffect(() => () => asking.current?.abort(), []);
 
   const openForm = (from?: Library) => {
+    stopAsking();
     setName(from?.name ?? '');
     setServerUrl(from?.serverUrl ?? '');
     setIcon(from?.icon ?? '');
@@ -106,6 +110,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   };
 
   const openOutside = (url: string) => {
+    if (!isSafeServerUrl(url)) return;
     if (accountPlatform?.openSignIn) accountPlatform.openSignIn(url);
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
@@ -138,8 +143,9 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
       const answers = await libraryAnswers(url, mine.signal);
       if (mine.signal.aborted) return;
       stopAsking();
-      if (!answers) {
-        setError(t('library.noAnswer'));
+      if (answers !== 'yes') {
+        if (answers === 'no') setError(t('library.noAnswer'));
+        else setCantTell(true);
         return;
       }
     }
@@ -149,6 +155,11 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   };
 
   const typed = serverUrl.trim();
+  const submit = () => {
+    if (!cantTell) return void connectTo(serverUrl, {name, icon});
+    openOutside(typed);
+    closeAdd();
+  };
   const typedOpensInBrowser = isSafeServerUrl(typed) && typed !== '' && opensInBrowser(typed);
 
   // ── Group the switcher list (LM-4). ─────────────────────────────────────────
@@ -346,12 +357,12 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
                   setServerUrl(e.target.value);
                   setError(null);
                 }}
-                onKeyDown={(e) => e.key === 'Enter' && void connectTo(serverUrl, {name, icon})}
+                onKeyDown={(e) => e.key === 'Enter' && submit()}
               />
               <p id="ws-url-note" role="status" className={error ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
                 {error ?? (checking
                   ? t('library.status.checking')
-                  : typedOpensInBrowser && t(isMixedContentBlocked(typed) ? 'library.mixedContentBlocked' : 'library.webAddress'))}
+                  : cantTell ? t('library.cantTell') : typedOpensInBrowser && t(isMixedContentBlocked(typed) ? 'library.mixedContentBlocked' : 'library.webAddress'))}
               </p>
             </div>
             <div className="flex gap-3">
@@ -381,8 +392,8 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
             <Button variant="ghost" onClick={closeAdd}>
               {t('common.cancel')}
             </Button>
-            <Button disabled={checking} onClick={() => void connectTo(serverUrl, {name, icon})}>
-              {t(typedOpensInBrowser ? 'library.openInBrowser' : 'library.connectButton')}
+            <Button disabled={checking} onClick={submit}>
+              {t(typedOpensInBrowser || cantTell ? 'library.openInBrowser' : 'library.connectButton')}
             </Button>
           </DialogFooter>
         </DialogContent>

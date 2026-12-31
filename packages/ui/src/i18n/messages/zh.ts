@@ -1114,6 +1114,7 @@ export const zh: PartialMessages = {
       mixedContentBlocked: __OB_SAFE_EXPORT_VIEWER__ ? '此应用通过 HTTPS 提供，无法连接到 http:// 地址。请使用服务器的 https:// 转发地址。' : '此应用无法打开以 http:// 开头的地址，因此会在浏览器中打开。',
       nameOptional: '名称（可选）',
       noAnswer: '此地址没有资料库响应。请检查地址，并确认那台电脑上已打开 OpenBook。',
+      cantTell: 'OpenBook 无法确定此地址是否有资料库响应。你可以改为在浏览器中打开。',
       opensInBrowser: '在浏览器中打开',
       openInBrowser: '在浏览器中打开',
       webAddress: '你需要在浏览器中登录此资料库，因此会在浏览器中打开。',

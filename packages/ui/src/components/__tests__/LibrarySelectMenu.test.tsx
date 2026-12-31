@@ -124,6 +124,14 @@ describe('LibrarySelectMenu rows', () => {
     expect(screen.getByText('library.fromAccount')).toBeTruthy();
   });
 
+  it('opens nothing but http and https in the browser', () => {
+    libraries = [library, {...remoteLibrary, serverUrl: 'javascript://x.book.cloud/%0aalert(1)'}];
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', {name: /Remote Library/}));
+    expect(openSignIn).not.toHaveBeenCalled();
+    expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
   it('opens a web address in the browser and stays here', () => {
     libraries = [library, {...remoteLibrary, serverUrl: 'https://recipes.book.cloud'}];
     openMenu();
@@ -162,7 +170,7 @@ describe('connecting to a library', () => {
     expect(asked).toHaveBeenCalledTimes(1);
     const [url, init] = asked.mock.calls[0];
     expect(url).toBe('http://192.168.1.20:4319/health');
-    expect(init).toMatchObject({credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'});
+    expect(init).toMatchObject({credentials: 'omit', redirect: 'manual', referrerPolicy: 'no-referrer'});
     expect(init.headers).toBeUndefined();
   });
 
@@ -178,6 +186,29 @@ describe('connecting to a library', () => {
     expect(screen.getByLabelText('library.serverUrl').getAttribute('aria-invalid')).toBe('true');
     expect(addLibrary).not.toHaveBeenCalled();
     expect(getServerUrlOverride()).toBeNull();
+  });
+
+  it('offers the browser where this page cannot tell who answers', async () => {
+    vi.stubGlobal('location', {...window.location, protocol: 'https:', hostname: 'app.example'});
+    answer(async () => { throw new TypeError('Failed to fetch'); });
+    await type('https://library.example');
+    press('library.connectButton');
+    expect(await screen.findByText('library.cantTell')).toBeTruthy();
+    expect(screen.queryByText('library.noAnswer')).toBeNull();
+    press('library.openInBrowser');
+    expect(openSignIn).toHaveBeenCalledWith('https://library.example');
+    expect(addLibrary).not.toHaveBeenCalled();
+    expect(getServerUrlOverride()).toBeNull();
+  });
+
+  it('offers the browser, too, where the address sends us on', async () => {
+    const asked = answer(async () => ({type: 'opaqueredirect', ok: false}) as Response);
+    await type('http://library.example');
+    press('library.connectButton');
+    expect(await screen.findByText('library.cantTell')).toBeTruthy();
+    expect(asked).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText('library.serverUrl'), {target: {value: 'http://other.example'}});
+    expect(screen.queryByText('library.cantTell')).toBeNull();
   });
 
   it('does not switch when the answer comes after Cancel', async () => {
