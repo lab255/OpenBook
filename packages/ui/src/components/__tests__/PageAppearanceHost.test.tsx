@@ -27,6 +27,15 @@ it('says that an icon was refused, and tries it again when asked to', async () =
   expect(screen.queryByText('The icon couldn’t be saved')).toBeNull();
 });
 
+it('says nothing about an old icon that only this device had', async () => {
+  const send = setup();
+  localStorage.setItem('openbook.icon.old', '🍇');
+  await act(async () => hydratePageIcons([{id: 'old', icon: null}]));
+  expect(send).toHaveBeenCalledWith('old', {sys_icon: '🍇'});
+  await settle();
+  expect(screen.queryByText('The icon couldn’t be saved')).toBeNull();
+});
+
 it('doesn’t put a refused icon over one that somebody chose since', async () => {
   const send = setup();
   await act(async () => writePageIcon('b', '🍎'));

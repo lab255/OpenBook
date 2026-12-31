@@ -88,12 +88,13 @@ const canStore = (one: Waiting): boolean => pages.includes(one) && here?.library
 function tell(): void {
   const late = pages.filter((one) => one.late && isTheirs(one));
   const last = late[late.length - 1];
-  const text = !last || !here ? undefined
+  // Closing asks about text of somebody who isn't here now, too. So it says why, and no more.
+  const text = !here ? undefined : !last ? pages.some((one) => one.late) ? t('unsaved.others') : undefined
     : late.length > 1 ? t('unsaved.pages', {count: late.length})
       : last.page.library === here.library ? t('unsaved.page', {name: last.page.name}) : t('unsaved.aPage');
   if (text === message?.text) return;
   if (message) dismissToast(message.id);
-  message = text === undefined ? undefined : {text, id: showToast({message: text, actionLabel: t('unsaved.showNewPage'), durationMs: Infinity, keep: true, onAction: () => {
+  message = text === undefined ? undefined : {text, id: showToast(!last ? {message: text, durationMs: Infinity} : {message: text, actionLabel: t('unsaved.showNewPage'), durationMs: Infinity, keep: true, onAction: () => {
     wanted = pages.filter(isTheirs).pop()?.page ?? null;
     if (wanted && wanted.library !== here?.library) setServerUrlOverride(wanted.library);
     else showWanted();
@@ -157,6 +158,9 @@ export function unsavedPage(pageId: string, library = getServerUrlOverride()): {
   const one = pages.find((one) => one.page.pageId === pageId && one.page.library === library && isTheirs(one));
   return one && {page: one.page, take: () => one.end()};
 }
+
+/** Offers a copy, for a page that finds out by itself that it can't take something. */
+export const offerCopy = (copy: PageCopy, by: string | null): void => here?.offer(copy, by);
 
 /** The window shows this library. Returns what to call when it doesn't any more. */
 export function openForUnsaved(library: Here): () => void {

@@ -37,7 +37,7 @@ export function PageAppearanceHost() {
       unsay(pageId);
       return client.setPageProperties(pageId, {[ICON_PROPERTY_ID]: emoji}).then(() => unsay(pageId), (error: unknown) => {
         unsay(pageId);
-        if (!gone) said.set(pageId, showToast({
+        if (!gone && !isIconStored(pageId, emoji ?? '')) said.set(pageId, showToast({
           message: t('unsaved.icon'), actionLabel: t('unsaved.tryAgain'), durationMs: Infinity,
           onAction: () => { if (!isIconStored(pageId, emoji ?? '')) writePageIcon(pageId, emoji ?? ''); },
         }));

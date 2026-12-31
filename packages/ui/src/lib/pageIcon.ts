@@ -91,7 +91,8 @@ export function hydratePageIcons(entries: Array<{id: string; icon?: string | nul
           cache.set(id, legacy);
           changed = true;
         }
-        store(id, legacy, ''); // migrate into the document
+        // Migrate into the document. Nobody chose it just now, so a refusal is nothing to tell.
+        void persist?.(id, legacy)?.catch(() => undefined);
         continue;
       }
     }

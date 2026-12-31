@@ -1900,6 +1900,7 @@ export const de: PartialMessages = {
     page: '„{name}“ ist noch nicht gespeichert',
     pages: '{count} Seiten sind noch nicht gespeichert',
     aPage: 'Eine Seite ist noch nicht gespeichert',
+    others: 'Text aus einem anderen Konto ist noch nicht gespeichert',
     copy: 'Ein Teil deines Textes konnte nicht gespeichert werden',
     copyText: '„{name}“ kann das nicht mehr aufnehmen. Dein Text ist noch hier.',
     copyMake: 'Als neue Seite speichern',

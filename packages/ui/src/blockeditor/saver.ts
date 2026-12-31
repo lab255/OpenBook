@@ -132,6 +132,18 @@ function contains(have: Y.Snapshot, want: Y.Snapshot): boolean {
   }
   return true;
 }
+type Range = {clock: number; len: number};
+/** The parts of `want` that `have` lacks. */
+const uncovered = (have: Range[], want: Range[]): Range[] => want.flatMap(({clock, len}) => {
+  const parts: Range[] = [];
+  let at = clock;
+  for (const known of have) {
+    if (known.clock + known.len <= at || known.clock >= clock + len) continue;
+    if (known.clock > at) parts.push({clock: at, len: known.clock - at});
+    at = known.clock + known.len;
+  }
+  return at < clock + len ? [...parts, {clock: at, len: clock + len - at}] : parts;
+});
 const empty = (): Y.Snapshot => Y.createSnapshot(Y.createDeleteSet(), new Map());
 function summary(update: Uint8Array, incremental = false): Y.Snapshot {
   const decoded = Y.decodeUpdate(update);
@@ -509,7 +521,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       const from = (client: number) => durable.sv.get(client) ?? 0;
       return {
         since: new Map([...edits.sv].filter(([client, clock]) => clock > from(client)).map(([client]) => [client, from(client)])),
-        deleted: [...edits.ds.clients].flatMap(([client, ranges]) => ranges.map(({clock, len}): [number, number, number] => [client, clock, len])),
+        deleted: [...edits.ds.clients].flatMap(([client, ranges]) => uncovered(durable.ds.clients.get(client) ?? [], ranges).map(({clock, len}): [number, number, number] => [client, clock, len])),
       };
     },
     suspendConflict(error) { checkpoint.conflict = error; checkpoint.lastFailure = error; cancel(); refreshStatus(); },

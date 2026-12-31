@@ -361,7 +361,11 @@ it('keeps it from everybody else, and stores it when its writer is back', async 
   await go('b');
   await screen.findByText('“A” isn’t saved yet');
   await signIn('noor');
-  await nothingSaid();
+  // Closing still asks, so it says why, without what or whose.
+  const reason = await screen.findByText('Text from another account isn’t saved yet');
+  expect(within(reason.parentElement!).queryByRole('button', {name: 'Show'})).toBeNull();
+  await waitFor(() => expect(screen.queryByText('“A” isn’t saved yet')).toBeNull());
+  expect(closing()).toBe('asks');
   await again();
   await go('a');
   expect(lines()).toEqual(['first', 'second']);
@@ -402,6 +406,57 @@ it('leaves a title alone that somebody else has given since, and offers the type
   expect(title().value).toBe('Mine');
   screen.getByText('“Theirs” can’t take this any more. What you wrote is still here.');
   expect(books.pages.get('a')!.name).toBe('Theirs');
+  await discard();
+});
+
+it.each(['stays open', 'is left again', 'is closed'])('doesn’t put a title that came back while the library was away over a newer one: the page %s', async (then) => {
+  books.answers(503, 503);
+  name('Mine');
+  await go('b');
+  books.pages.set('a', {...books.pages.get('a')!, name: 'Theirs'});
+  await show('“Mine” isn’t saved yet');
+  await waitFor(() => expect(title().value).toBe('Mine'));
+  expect(closing()).toBe('asks');
+  books.sent.length = 0;
+  if (then === 'is left again') await go('b');
+  books.answers('ok');
+  if (then === 'is closed') await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  else await act(async () => { window.dispatchEvent(new Event('online')); });
+  await copyShown();
+  expect(title().value).toBe('Mine');
+  expect(books.pages.get('a')!.name).toBe('Theirs');
+  expect(books.sent).not.toContain('title');
+  await discard();
+  await act(async () => nav.selectPage('a'));
+  await waitFor(() => expect(title().value).toBe('Theirs'));
+});
+
+it('stores a title that came back while the library was away, if nobody has given another', async () => {
+  books.answers(503, 503);
+  name('Mine');
+  await go('b');
+  await act(async () => nav.selectPage('a'));
+  await waitFor(() => expect(title().value).toBe('Mine'));
+  name('Mine too');
+  books.answers('ok');
+  await allStored();
+  expect(books.pages.get('a')!.name).toBe('Mine too');
+});
+
+it('leaves out of a copy what was saved already', async () => {
+  await type('first', '1');
+  const el = document.activeElement!;
+  const erase = () => act(async () => { el.dispatchEvent(new InputEvent('beforeinput', {inputType: 'deleteContentForward', bubbles: true, cancelable: true})); });
+  await erase(); // the f, and that is saved
+  await waitFor(() => expect(books.lines('a')).toEqual(['1irst', 'second']));
+  await allStored();
+  books.answers(503);
+  await type('second', 'my ');
+  await go('b');
+  replaced();
+  await again();
+  await copyShown();
+  expect(lines()).toEqual(['my second']);
   await discard();
 });
 
