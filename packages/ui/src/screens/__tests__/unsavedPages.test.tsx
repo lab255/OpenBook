@@ -25,8 +25,12 @@ const docOf = (page: StoredPage) => decodeSnapshot(page.data.blockdoc as BlockDo
 function library() {
   const pages = new Map<string, StoredPage>();
   /** What it answers to a change, and when page `a` is read. */
-  let writes: number | 'lost' | 'silent' | 'ok' = 'ok', reads: number | 'ok' = 'ok';
+  let writes: number | 'lost' | 'silent' | 'ok' = 'ok', reads: number | 'silent' | 'ok' = 'ok';
   const sent: string[] = [];
+  /** Every name that was sent, with a title or with the text. */
+  const names: (string | null)[] = [];
+  /** How long each of the next properties is on its way. */
+  const delays: number[] = [];
   const unanswered: (() => void)[] = [];
   const say = (status: number) => { throw Object.assign(new Error(`OpenBook request failed (${status})`), {status}); };
   const snapshot = (doc: Y.Doc) => ({editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: encodeSnapshot(doc)}) as unknown as PageSnapshot;
@@ -67,19 +71,24 @@ function library() {
     listPages: async () => [...pages.values()],
     getInstanceInfo: async () => ({claimed: true, youRole: 'owner', you: {name: 'Me', subject: 'me', verifiedVia: 'local'}}),
     getMyPageAccess: undefined,
-    getPage: async (id: string) => { if (typeof reads === 'number' && id === 'a') say(reads); return pages.get(id) ?? null; },
-    setPageProperties: async (id: string, properties: object) => write('properties', id, () => {
-      const page = pages.get(id)!;
-      if (page.deletedAt) say(409);
-      pages.set(id, {...page, properties: {...page.properties, ...properties}});
-      return pages.get(id)!;
-    }),
-    renamePage: async (id: string, name: string | null) => write('title', id, () => { pages.set(id, {...pages.get(id)!, name}); return pages.get(id)!; }),
+    getPage: async (id: string) => { if (id === 'a' && reads === 'silent') await new Promise<void>((done) => { unanswered.push(done); }); if (typeof reads === 'number' && id === 'a') say(reads); return pages.get(id) ?? null; },
+    setPageProperties: async (id: string, properties: object) => {
+      const arrive = () => {
+        const page = pages.get(id)!;
+        if (page.deletedAt) say(409);
+        pages.set(id, {...page, properties: {...page.properties, ...properties}});
+        return pages.get(id)!;
+      };
+      const delay = delays.shift();
+      return delay ? write('properties', id, () => {}).then(() => new Promise((done) => { setTimeout(done, delay); })).then(arrive) : write('properties', id, arrive);
+    },
+    renamePage: async (id: string, name: string | null) => write('title', id, () => { names.push(name); pages.set(id, {...pages.get(id)!, name}); return pages.get(id)!; }),
     applyPageUpdate: async (id: string, update: string) => write('text', id, () => { merge(id, bytes(update)); return true; }),
     savePage: async (input: PageInput & {expectedRev?: number}) => write(input.id ? 'page' : 'new', input.id, () => {
       if (!input.id) { const id = `p${++count}`; put(id, input.name ?? null, [text('')]); return pages.get(id)!; }
       const page = pages.get(input.id)!;
       if (input.expectedRev !== undefined && input.expectedRev !== page.rev) throw new PageRevisionConflictError(page, 'stale-base');
+      names.push(input.name ?? null);
       merge(input.id, bytes((input.data.blockdoc as BlockDocSnapshot).update!));
       pages.set(input.id, {...pages.get(input.id)!, name: input.name ?? null});
       return pages.get(input.id)!;
@@ -91,7 +100,7 @@ function library() {
     has: (all, key) => key in all,
   }) as unknown as DataClient;
   return {
-    client, pages, put, text, change, sent,
+    client, pages, put, text, change, sent, names, delays,
     answers: (next: typeof writes, alsoReads: typeof reads = 'ok') => { writes = next; reads = alsoReads; unanswered.splice(0).forEach((end) => end()); },
     lines: (id: string) => linesOf(docToJSON(docOf(pages.get(id)!))),
   };
@@ -666,4 +675,120 @@ it('says nothing about an old cover that only this device had', async () => {
   await settle(300);
   expect(screen.queryByText(/couldn’t be saved/)).toBeNull();
   expect(closing()).toBe('closes');
+});
+
+/** Title and text come back to the page while the library is away, and somebody has renamed it since. */
+const bringBackBoth = async () => {
+  books.answers(503, 503);
+  await type('second', 'my ');
+  name('Mine');
+  await go('b');
+  books.pages.set('a', {...books.pages.get('a')!, name: 'Theirs'});
+  await show('“Mine” isn’t saved yet');
+  await waitFor(() => expect([title().value, ...lines()]).toEqual(['Mine', 'first', 'my second']));
+  books.sent.length = books.names.length = 0;
+};
+const online = () => act(async () => { window.dispatchEvent(new Event('online')); });
+it.each<[string, () => unknown]>([
+  ['the page stays open', async () => { books.answers('ok'); await online(); }],
+  ['more is typed', async () => { books.answers('ok'); await type('my second', 'all '); }],
+  ['looking takes long', async () => {
+    books.answers('ok', 'silent');
+    await type('my second', 'all ');
+    await settle(2500);
+    expect(books.names).not.toContain('Mine');
+    books.answers('ok');
+  }],
+  ['the page is left at once', async () => { books.answers('ok'); await go('b'); }],
+  ['the page is left while looking', async () => { books.answers('ok', 'silent'); await online(); await go('b'); await settle(300); books.answers('ok'); }],
+  ['the window closes', async () => {
+    books.answers('ok');
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    expect(books.sent).toContain('text');
+  }],
+])('sends no title that came back before it has looked, not with the text either: %s', async (_, happens) => {
+  await bringBackBoth();
+  await happens();
+  await copyShown();
+  expect(title().value).toBe('Mine');
+  expect(books.names).not.toContain('Mine');
+  expect(books.pages.get('a')!.name).toBe('Theirs');
+  await discard();
+  expect(books.lines('a')[1]).toMatch(/my second$/);
+});
+
+it('doesn’t save text under an old name after the library was away', async () => {
+  books.answers(503);
+  await type('second', 'my ');
+  await waitFor(() => expect(books.sent).toContain('page'));
+  books.pages.set('a', {...books.pages.get('a')!, name: 'Theirs'});
+  books.answers('ok');
+  await online();
+  await allStored();
+  expect(books.lines('a')).toEqual(['first', 'my second']);
+  expect(books.pages.get('a')!.name).toBe('Theirs');
+  await waitFor(() => expect(title().value).toBe('Theirs'));
+});
+
+it('leaves a newer name alone when a title is typed on an open page while the library is away', async () => {
+  books.answers(503);
+  name('Mine');
+  await waitFor(() => expect(books.sent).toContain('title'));
+  books.pages.set('a', {...books.pages.get('a')!, name: 'Theirs'});
+  books.answers('ok');
+  await copyShown();
+  expect(books.pages.get('a')!.name).toBe('Theirs');
+  await discard();
+});
+
+it('knows a title of its own that arrived with the text', async () => {
+  books.answers('lost');
+  await type('second', 'my ');
+  name('Plan');
+  await waitFor(() => expect(books.pages.get('a')!.name).toBe('Plan'));
+  books.answers(503);
+  name('Plan B');
+  await settle(1000);
+  books.answers('ok');
+  await allStored();
+  expect(books.pages.get('a')!.name).toBe('Plan B');
+  await nothingSaid();
+});
+
+it('saves the last of two quick changes of a property, however long the first one takes', async () => {
+  books.delays.push(700, 0);
+  await setOwner('Kim');
+  await setOwner('Lee');
+  expect(closing()).toBe(QUIET);
+  await allStored();
+  await settle(900);
+  expect(stored()).toBe('Lee');
+  expect(owner()).toBe('Lee');
+});
+
+it('saves the last change of a property also if the first one arrives very late', async () => {
+  books.delays.push(4500, 0);
+  await setOwner('Kim');
+  await setOwner('Lee');
+  await settle(2500);
+  await allStored();
+  await settle(2500);
+  expect(stored()).toBe('Lee');
+});
+
+it('sends the last change of a property when the window closes before the first is answered', async () => {
+  books.delays.push(700, 0);
+  await setOwner('Kim');
+  await setOwner('Lee');
+  books.sent.length = 0;
+  await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  expect(books.sent).toEqual(['properties']);
+});
+
+it('doesn’t go on showing a cover that was refused when the page can’t be read any more either', async () => {
+  books.answers(403, 403);
+  await setCover();
+  const message = await screen.findByText(NOT_SAVED);
+  expect(readPageCover('a')).toBeNull();
+  fireEvent.click(within(message.closest<HTMLElement>('[data-toast-id]')!).getByRole('button', {name: 'Close'}));
 });

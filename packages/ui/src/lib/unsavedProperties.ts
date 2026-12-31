@@ -21,8 +21,8 @@ interface Unsaved extends UnsavedPage {
   changes: Map<string, Change>;
   /** The same values, to be laid over those of the library. */
   values: Record<string, unknown> | undefined;
-  /** Requests on their way. */
-  sent: Set<Promise<unknown>>;
+  /** Requests on their way. The last one to arrive wins, which needn't be the last one sent. */
+  sent: Set<{values: Record<string, unknown>; done: Promise<unknown>}>;
   /** Tries again now. Only while it waits. */
   tryNow?: () => void;
 }
@@ -104,40 +104,60 @@ function giveUp(page: Unsaved, refused: [string, Change][], has: Record<string, 
   if (!refused.length) return;
   const old = dropOffer(page);
   const changes = new Map(old?.changes);
+  // If it can't be read, what was there before.
+  const theirs = Object.fromEntries(refused.map(([key, {were}]) => [key, has ? has[key] : JSON.parse(were[0]) as unknown]));
   for (const [key, {value}] of refused) {
-    changes.set(key, {value, was: has?.[key]});
+    changes.set(key, {value, was: theirs[key]});
     page.changes.delete(key);
-    if (has) showAppearance(page.pageId, key, has[key]);
+    showAppearance(page.pageId, key, theirs[key]);
   }
   offers.push({pageId: page.pageId, library: page.library, by: page.by, changes, canTry});
-  changed(page, has && Object.fromEntries(refused.map(([key]) => [key, has[key]])));
+  changed(page, theirs);
   tellOffers();
 }
+
+function send(client: DataClient, page: Unsaved, values: Record<string, unknown>): Promise<unknown> {
+  const answer = client.setPageProperties(page.pageId, values);
+  const request = {values, done: answer.then(() => {
+    page.sent.delete(request);
+    if (page.changes.size) page.tryNow?.(); // the library is there, and nothing changes this one any more
+  }, () => { page.sent.delete(request); })};
+  page.sent.add(request);
+  return answer;
+}
+/** An older value can still arrive, and replace this one. */
+const canChange = (page: Unsaved, key: string, value: unknown): boolean =>
+  [...page.sent].some(({values}) => key in values && same(key, values[key]) !== same(key, value));
 
 /** One try. What the library has by now decides what is sent. */
 async function store(client: DataClient, page: Unsaved, goesOn: () => boolean): Promise<Stored> {
   const {pageId, changes} = page;
-  await waitForSave(page.settled(), Date.now() + SAVE_FLUSH_TIMEOUT_MS);
+  if (!await waitForSave(page.settled(), Date.now() + SAVE_FLUSH_TIMEOUT_MS)) page.stuck = true;
   let has: Record<string, unknown> | undefined;
   try {
-    while (changes.size) {
-      if (!goesOn()) return 'again';
+    for (let wait = false; changes.size;) {
+      if (wait || !goesOn()) return 'again';
       const now = await client.getPage(pageId);
       if (!goesOn() || isNetworkViewOnly(client)) return 'again';
       has = now ? now.properties ?? {} : undefined;
       if (!now || now.deletedAt) { giveUp(page, [...changes], has, false); break; }
-      const theirs: [string, Change][] = [], send: [string, Change][] = [];
+      const theirs: [string, Change][] = [], ours: [string, Change][] = [];
       for (const [key, change] of [...changes]) {
         const value = same(key, has![key]);
-        if (value === same(key, change.value)) confirm(page, key, change);
-        else (now.access?.edit !== false && change.were.includes(value) ? send : theirs).push([key, change]);
+        if (value !== same(key, change.value)) (now.access?.edit !== false && change.were.includes(value) ? ours : theirs).push([key, change]);
+        else if (canChange(page, key, change.value)) wait = true;
+        else confirm(page, key, change);
       }
       giveUp(page, theirs, has, true);
-      if (!send.length) continue;
-      await client.setPageProperties(pageId, Object.fromEntries(send.map(([key, {value}]) => [key, value])));
-      for (const [key, change] of send) confirm(page, key, change);
+      if (!ours.length) continue;
+      await send(client, page, Object.fromEntries(ours.map(([key, {value}]) => [key, value])));
+      for (const [key, change] of ours) {
+        if (canChange(page, key, change.value)) wait = true;
+        else confirm(page, key, change);
+      }
     }
   } catch (error) {
+    page.stuck = true;
     if (!isFinal(error) || !goesOn() || isNetworkViewOnly(client)) return 'again';
     giveUp(page, [...changes], has, true);
   }
@@ -149,12 +169,13 @@ export function saveProperty(client: DataClient, {pageId, own, key, value, was}:
   let page = pages.find((one) => isHere(one, pageId));
   if (!page) {
     const added: Unsaved = {
-      pageId, library: getServerUrlOverride(), by: own ? undefined : lastPerson(), name: '', properties: true, stuck: true, page: null,
+      pageId, library: getServerUrlOverride(), by: own ? undefined : lastPerson(), name: '', properties: true, stuck: false, page: null,
       changes: new Map(), values: undefined, sent: new Set(),
-      settled: () => Promise.all(added.sent),
+      settled: () => Promise.all([...added.sent].map(({done}) => done)),
       isStored: () => !added.changes.size,
       store: (library, _, goesOn) => store(library, added, goesOn),
-      send: () => {}, // that could replace a newer one of somebody else
+      // After a failure it could replace a newer one of somebody else.
+      send: (library) => { if (!added.stuck && added.values) void send(library, added, added.values).catch(() => undefined); },
     };
     pages.push(page = added);
   }
@@ -164,11 +185,12 @@ export function saveProperty(client: DataClient, {pageId, own, key, value, was}:
   dropOffer(kept, key);
   changed(kept);
   if (kept.tryNow) return kept.tryNow();
-  const sent = client.setPageProperties(pageId, {[key]: value}).then(() => confirm(kept, key, change), () => undefined);
-  kept.sent.add(sent);
-  void sent.then(() => kept.sent.delete(sent));
-  void waitForSave(sent, Date.now() + ANSWER_EXPECTED_MS).then(() => {
-    if (kept.changes.get(key) === change) kept.tryNow ??= keepUnsaved(kept);
+  const keep = (): void => { kept.tryNow ??= keepUnsaved(kept); };
+  if (canChange(kept, key, value)) return keep(); // it is sent once that is answered
+  void waitForSave(send(client, kept, {[key]: value}).then(() => confirm(kept, key, change), () => undefined), Date.now() + ANSWER_EXPECTED_MS).then(() => {
+    if (kept.changes.get(key) !== change) return;
+    kept.stuck = true;
+    keep();
   });
 }
 
