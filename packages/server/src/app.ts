@@ -13,7 +13,7 @@ import {
   ACL_LEVELS,
   AGENT_EDITS_MODES,
   AGENT_EDITS_POLICIES,
-  ASSET_MIMES,
+  safeAssetMime,
   CLIENT_HEADER,
   AGENT_TOKEN_REACH_HEADER,
   LOCAL_CREATE_HEADER,
@@ -344,29 +344,11 @@ function denyPatPolicy(c: Context<AppEnv>): void {
   }
 }
 
-// The served-asset MIME allowlist (`ASSET_MIMES`) is single-sourced
+// The served-asset MIME allowlist (`safeAssetMime`) is single-sourced
 // in the sdk since LGR-15: the backup-restore door (`store.ts`) sanitizes
 // bundle-carried asset mimes against the SAME list, and an allowlist that
 // exists twice will eventually disagree. `image/svg+xml` stays excluded there
 // for the same stored-XSS reason documented on the sdk constant.
-
-/**
- * Canonicalize an uploader-controlled mime into a value SAFE to store and echo as a
- * response `Content-Type` (stored-XSS defense — the uploader picks this string via
- * the upload `Content-Type` header or the JSON `mime` field). Returns `null` when
- * the raw value carries a control char / CR / LF — a header-injection or
- * header-set-throw (500) risk — so the route rejects it (400). Otherwise the
- * parameter-stripped, lowercased base type when it's an allowlisted image or audio, else
- * `application/octet-stream`. Because every path stores only a sanitized mime, the
- * `ON CONFLICT DO NOTHING` first-seen-mime dedup can never be poisoned into serving
- * an executable type.
- */
-function safeAssetMime(raw: string): string | null {
-  // eslint-disable-next-line no-control-regex -- intentionally rejecting control chars (CR/LF/NUL/etc)
-  if (/[\u0000-\u001f\u007f]/.test(raw)) return null;
-  const base = raw.split(';', 1)[0].trim().toLowerCase();
-  return ASSET_MIMES.has(base) ? base : 'application/octet-stream';
-}
 
 /** Strict base64 decoder for the public form-upload envelope. */
 function decodeFormUploadBase64(raw: string): Uint8Array | null {

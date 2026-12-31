@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
-import {getIdentityServer, setIdentityToken, setServerUrlOverride} from '@book.dev/sdk';
+import {getIdentityServer, isLocalLibrary, setIdentityToken, setServerUrlOverride} from '@book.dev/sdk';
 import {createDesktopClient, DEV_SERVER_URL} from './client';
 
 const h = vi.hoisted(() => {
@@ -66,4 +66,30 @@ it.each([[true, '', null], [false, DEV_SERVER_URL, DEV_SERVER_URL]])('takes the 
   h.info = () => Promise.reject(new Error('not on the desktop'));
   expect((await createDesktopClient()).connectionBaseUrl).toBe(connectionBaseUrl);
   expect(getIdentityServer()).toBe(server);
+});
+
+it('takes only the library its own server manages for the one on this computer', async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  });
+  vi.stubEnv('DEV', false);
+  h.info = () => Promise.resolve({managed: true});
+  expect(isLocalLibrary(await createDesktopClient())).toBe(true);
+
+  // Any address that was given, on this computer too, and after a restart as well.
+  for (const address of ['https://books.example', 'http://127.0.0.1:4319', 'http://localhost:4400']) {
+    setServerUrlOverride(address);
+    expect(isLocalLibrary(await createDesktopClient())).toBe(false);
+  }
+  setServerUrlOverride(null);
+  expect(isLocalLibrary(await createDesktopClient())).toBe(true);
+
+  // Its own server can't be asked, or isn't managed by the app.
+  h.info = () => Promise.reject(new Error('no answer'));
+  expect(isLocalLibrary(await createDesktopClient())).toBe(false);
+  h.info = () => Promise.resolve({managed: false});
+  expect(isLocalLibrary(await createDesktopClient())).toBe(false);
 });

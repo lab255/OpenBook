@@ -3,7 +3,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {storedLedgerPlugin as storedPlugin, loadLedgerPlugin} from './ledgerPluginFixture';
 import type {DataClient, LedgerPeriod} from '@book.dev/sdk';
-import {syncPlugins} from '../host';
+import {syncPlugins} from './inLocalLibrary';
 import {getCustomBlock} from '../../blockeditor/registry';
 
 /**

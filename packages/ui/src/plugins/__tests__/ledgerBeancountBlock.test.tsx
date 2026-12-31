@@ -4,7 +4,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/reac
 import {storedLedgerPlugin as storedPlugin, loadLedgerPlugin} from './ledgerPluginFixture';
 import type {DataClient, LedgerVerifyReport} from '@book.dev/sdk';
 import {LedgerError} from '@book.dev/sdk';
-import {syncPlugins} from '../host';
+import {syncPlugins} from './inLocalLibrary';
 import {getCustomBlock} from '../../blockeditor/registry';
 
 /**

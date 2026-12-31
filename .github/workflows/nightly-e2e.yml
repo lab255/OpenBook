@@ -81,7 +81,7 @@ jobs:
       - name: Install Chromium's system packages
         run: bash .github/workflows/browser-packages.sh chromium
 
-      # new-page runs in WebKit too (playwright.config.ts). Playwright shares out the tests here.
+      # new-page and library-content run in WebKit too (playwright.config.ts). Playwright shares out the tests here.
       - name: Look for WebKit in this shard
         id: tests
         run: |

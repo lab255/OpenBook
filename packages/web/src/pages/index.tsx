@@ -2,7 +2,7 @@ import AppShell, {WorkspaceLoading} from '@/components/AppShell';
 import {lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {GetServerSideProps} from 'next';
 import Head from 'next/head';
-import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, identityFor, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
+import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, identityFor, isThisComputer, markLocalLibrary, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
 import {
   DataProvider,
   I18nProvider,
@@ -98,6 +98,8 @@ function useWebClient(forwardedPrefix: string | null): {client: DataClient | nul
     // e.g. `X-OpenBook-Client`), not the server's static handler.
     if (forwardedPrefix || SAME_ORIGIN_UI) {
       const client = new HttpDataClient('', undefined, identityFor(null));
+      // Opened on the computer that serves it, the library is that computer's own.
+      if (!forwardedPrefix && isThisComputer(window.location.hostname)) markLocalLibrary(client);
       setState({client, browserLocal: false, connKey: forwardedPrefix ? `fwd:${forwardedPrefix}` : 'same-origin'});
       return () => client.dispose();
     }
@@ -109,6 +111,9 @@ function useWebClient(forwardedPrefix: string | null): {client: DataClient | nul
       // refreshes / lapses, so the streamed list can't out-rank content fetches
       // (cross-server "titles show, content blank").
       const client = new HttpDataClient(override, getServerTokenOverride() ?? undefined, identityFor(override));
+      // The browser tests stand their data server in for this browser's own library. Next
+      // leaves this line out of every build but the development one.
+      if (process.env.NODE_ENV === 'development' && localStorage.getItem('openbook.dev.ownServer') === override) markLocalLibrary(client);
       setState({client, browserLocal: false, connKey: `remote:${override}`});
       return () => client.dispose();
     }
@@ -116,7 +121,7 @@ function useWebClient(forwardedPrefix: string | null): {client: DataClient | nul
     let cancelled = false;
     openLocalClient()
       .then((c) => {
-        if (!cancelled) setState({client: c, browserLocal: true, connKey: 'local'});
+        if (!cancelled) setState({client: markLocalLibrary(c), browserLocal: true, connKey: 'local'});
       })
       .catch((e) => console.error('OpenBook: failed to open the local store', e));
     return () => {

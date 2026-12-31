@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {BadgeCheck, Building2, Download, Puzzle, ShieldAlert, ShieldCheck} from 'lucide-react';
+import {isLocalLibrary} from '@book.dev/sdk';
 import {useOptionalData} from '@/data';
 import {
   getBundledPlugin,
@@ -33,6 +34,8 @@ import {t} from '@/i18n';
  */
 export const MissingPluginBlock: React.FC<{type: string}> = ({type}) => {
   const client = useOptionalData();
+  // It would be installed there, and still not run.
+  const elsewhere = !__OB_SAFE_EXPORT_VIEWER__ && !!client && !isLocalLibrary(client);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resolution, setResolution] = useState<StoreResolution | null>(null);
@@ -180,7 +183,9 @@ export const MissingPluginBlock: React.FC<{type: string}> = ({type}) => {
         )}
         {error && <p className="obe-missing-plugin-error">{error}</p>}
       </div>
-      {bundled && client ? (
+      {elsewhere ? (
+        <span className="obe-missing-plugin-hint">{t('extensions.onlyHere')}</span>
+      ) : bundled && client ? (
         <button type="button" className="obe-missing-plugin-install" disabled={busy} onClick={() => void installBundled()}>
           <Download className="h-3.5 w-3.5" />
           {busy ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Installing…' : t('editor.plugin.installing')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Install' : t('editor.plugin.install'))}

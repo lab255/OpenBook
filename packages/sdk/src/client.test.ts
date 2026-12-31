@@ -463,6 +463,17 @@ describe('HttpDataClient assets (base64-JSON is byte-exact on the http path)', (
     expect(Array.from(got!.bytes)).toEqual(Array.from(bytes));
   });
 
+  it('takes a file for what it may be opened as, whatever the server calls it', async () => {
+    const mimeOf = async (mime: unknown): Promise<string> => (await new HttpDataClient('https://x', undefined, {
+      fetchImpl: () => Promise.resolve(jsonRes({id: 'abc', mime, data: ''})),
+    }).getAsset('abc'))!.mime;
+    for (const mime of ['image/png', 'image/jpeg', 'audio/webm', 'audio/mpeg']) expect(await mimeOf(mime)).toBe(mime);
+    expect(await mimeOf('Image/PNG; charset=binary')).toBe('image/png');
+    for (const mime of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'image/png\r\ntext/html', 'image/png,text/html', '', undefined]) {
+      expect(await mimeOf(mime)).toBe('application/octet-stream');
+    }
+  });
+
   it('getAsset returns null on a 404 (missing or read-gated — no oracle)', async () => {
     const client = new HttpDataClient('https://x', undefined, {
       fetchImpl: () => Promise.resolve(jsonRes({error: 'asset not found'}, 404)),

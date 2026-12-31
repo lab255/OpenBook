@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {render, cleanup, waitFor} from '@testing-library/react';
+import {render, cleanup, fireEvent, screen, waitFor} from '@testing-library/react';
 import {createDoc, docToJSON} from '../model';
 import {BlockEditor} from '../BlockEditor';
 import {ASSET_TOO_LARGE_MESSAGE, MAX_ASSET_BYTES, imageBlockFromFile, type ImageBlockProps} from '../imageBlock';
@@ -169,5 +169,23 @@ describe('image block — legacy data-URL migration (Assets A2)', () => {
     const b = docToJSON(doc).find((x) => x.id === 'img');
     expect(b?.props?.src).toBe(TINY_PNG); // untouched
     expect(b?.props?.assetId).toBeUndefined();
+  });
+});
+
+describe('image block — what a file may be opened as', () => {
+  it.each([
+    ['image/png', 'image/png', true],
+    ['image/svg+xml', 'image/svg+xml', false], // shown as a picture, where it runs nothing
+    ['text/html', 'application/octet-stream', false],
+    ['application/xhtml+xml', 'application/octet-stream', false],
+  ])('shows %s as %s, and opens it alone: %s', async (mime, shown, opens) => {
+    const {assets} = installMockBridge();
+    assets.set('a', {bytes: new Uint8Array([1]), mime});
+    const {container} = render(<BlockEditor doc={createDoc([{id: 'img', type: 'image', props: {assetId: 'a'}}])} />);
+    await waitFor(() => expect(container.querySelector('img.obe-image-img')?.getAttribute('src')).toBe('blob:mock/1'));
+    expect((vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob).type).toBe(shown);
+    fireEvent.contextMenu(container.querySelector('img.obe-image-img')!);
+    expect(await screen.findByText('Save image as…')).toBeTruthy();
+    expect(screen.queryByText('Open original') !== null).toBe(opens);
   });
 });

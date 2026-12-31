@@ -2455,6 +2455,7 @@ export const ja: PartialMessages = {
   },
   extensions: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      onlyHere: '拡張機能は、このコンピューターにあるライブラリでのみ動作します。',
       store: '拡張機能ストア',
       storeHint: '固定したストアから拡張機能を探してインストールできます。URL と鍵を固定する前に、信頼できる情報源で指紋を確認してください。',
       storeUrl: 'ストア URL',

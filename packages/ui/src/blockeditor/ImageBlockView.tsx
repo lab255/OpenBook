@@ -12,6 +12,8 @@ import {
   imageBlockFromFile,
   isDataUrl,
   isImageFile,
+  opensAlone,
+  shownMime,
   type ImageBlockProps,
 } from './imageBlock';
 import {assetBridge} from '@/lib/assetBridge';
@@ -133,6 +135,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
   // the loading state on the FIRST frame — never a flash of the empty "add image"
   // placeholder before the resolve effect runs.
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const shownAs = __OB_SAFE_EXPORT_VIEWER__ ? null : useState('');
   const [resolving, setResolving] = useState(Boolean(assetId));
   // A failed/limited ingest: `soft` (a size cap) reads as a muted info note, a
   // hard error as destructive red — both are announced (role="alert").
@@ -166,7 +169,8 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           setBroken(true); // missing / unreadable → broken state
           return;
         }
-        created = URL.createObjectURL(new Blob([asset.bytes as BlobPart], {type: asset.mime}));
+        created = URL.createObjectURL(new Blob([asset.bytes as BlobPart], {type: __OB_SAFE_EXPORT_VIEWER__ ? asset.mime : shownMime(asset.mime)}));
+        if (!__OB_SAFE_EXPORT_VIEWER__) shownAs?.[1](shownMime(asset.mime));
         setObjectUrl(created);
       })
       .catch(() => {
@@ -386,9 +390,9 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
       <MenuItem onSelect={() => saveImage(displaySrc!, alt)}>
         <Download className="mr-2 h-3.5 w-3.5" /> {t('blocks.image.saveAs')}
       </MenuItem>
-      <MenuItem onSelect={() => window.open(displaySrc!, '_blank', 'noopener,noreferrer')}>
+      {(__OB_SAFE_EXPORT_VIEWER__ || !assetId || opensAlone(shownAs?.[0] ?? '')) && <MenuItem onSelect={() => window.open(displaySrc!, '_blank', 'noopener,noreferrer')}>
         <ExternalLink className="mr-2 h-3.5 w-3.5" /> {t('blocks.image.openOriginal')}
-      </MenuItem>
+      </MenuItem>}
       {!readOnly && (
         <>
           <MenuItem onSelect={pickFile}>

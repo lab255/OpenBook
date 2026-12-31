@@ -2100,6 +2100,7 @@ export const en = {
     },
   },
   extensions: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {onlyHere: string} : {onlyHere: 'Extensions run only in the library on this computer.'}),
     description: 'Extend OpenBook with plugins: custom blocks, commands, and integrations, installed from a zip of TypeScript source.',
     install: 'Install from .zip…',
     installing: 'Installing…',

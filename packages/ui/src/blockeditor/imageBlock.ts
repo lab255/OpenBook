@@ -1,3 +1,4 @@
+import {ASSET_MIMES, safeAssetMime} from '@book.dev/sdk';
 import type {NewBlock} from './model';
 import {assetBridge} from '@/lib/assetBridge';
 
@@ -69,6 +70,13 @@ export function isImageFile(file: File | null | undefined): file is File {
 // NB: the old image-only `imageFilesFromTransfer` was superseded by
 // `editorFilesFromTransfer` (htmlArtifactBlock.ts), which extracts every
 // block-ingestible file (images + HTML documents) for the one mixed funnel.
+
+/** The type a stored picture is shown as. A drawing (SVG) can be shown, but not {@link opensAlone}. */
+export const shownMime = (mime: string): string =>
+  mime === 'image/svg+xml' ? mime : safeAssetMime(mime) ?? 'application/octet-stream';
+
+/** Whether a file of this type may be opened in a window of its own, where a page or a drawing could run scripts. */
+export const opensAlone = (mime: string): boolean => ASSET_MIMES.has(mime);
 
 /** Read a File to a `data:` URL (works without canvas/createImageBitmap). */
 export function fileToDataUrl(file: File): Promise<string> {

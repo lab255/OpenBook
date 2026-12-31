@@ -8,7 +8,7 @@ import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library
 // to ACTIVATE, surfacing as every block in this file being undefined.
 import {storedLedgerPlugin as storedPlugin} from './ledgerPluginFixture';
 import type {DataClient, LedgerTransaction} from '@book.dev/sdk';
-import {syncPlugins} from '../host';
+import {syncPlugins} from './inLocalLibrary';
 import {getCustomBlock} from '../../blockeditor/registry';
 
 /**

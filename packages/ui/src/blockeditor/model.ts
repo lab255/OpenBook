@@ -3126,10 +3126,13 @@ interface LegacyBlock {
   data: Record<string, unknown>;
 }
 
+/** A document to read HTML in: it loads nothing and runs nothing. */
+const readingDocument = (): Document => document.implementation.createHTMLDocument('');
+
 /** Strip a legacy HTML string into rich runs (b/i/code/links survive). */
 export function htmlToRuns(html: string): TextRun[] {
   if (typeof document === 'undefined') return [{t: html.replace(/<[^>]+>/g, '')}];
-  const el = document.createElement('div');
+  const el = (__OB_SAFE_EXPORT_VIEWER__ ? document : readingDocument()).createElement('div');
   el.innerHTML = html;
   const runs: TextRun[] = [];
   const visit = (node: Node, attrs: InlineAttrs): void => {
@@ -3330,7 +3333,7 @@ const imageRefOf = (img: HTMLElement): HtmlImageRef => {
  */
 export function htmlToBlocks(html: string, opts: HtmlToBlocksOptions = {}): NewBlock[] {
   if (typeof document === 'undefined') return [{type: 'paragraph', text: html.replace(/<[^>]+>/g, '')}];
-  const root = document.createElement('div');
+  const root = (__OB_SAFE_EXPORT_VIEWER__ ? document : readingDocument()).createElement('div');
   root.innerHTML = html;
   const out: NewBlock[] = [];
 

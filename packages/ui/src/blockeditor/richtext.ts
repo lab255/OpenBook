@@ -2,6 +2,7 @@ import type * as Y from 'yjs';
 import type {InlineAttrs} from './model';
 import {isColorToken} from './colors';
 import {escapeAttr, escapeText, highlightCode} from './highlight';
+import {linkAddress} from './linkAddress';
 
 /**
  * The DOM half of text editing: rendering Y.Text runs into a contenteditable
@@ -34,7 +35,7 @@ export function runsToHtml(text: Y.Text, opts?: {code?: boolean; language?: stri
     if (isColorToken(a.tc)) piece = `<span class="obe-fg-${a.tc}">${piece}</span>`;
     if (isColorToken(a.hl)) piece = `<span class="obe-hl-${a.hl}">${piece}</span>`;
     if (a.m) piece = `<a class="obe-mention" data-page-id="${escapeAttr(a.m)}" contenteditable="false">${piece}</a>`;
-    else if (a.a) piece = `<a class="obe-link" href="${escapeAttr(a.a)}" target="_blank" rel="noreferrer">${piece}</a>`;
+    else if (a.a) piece = `<a class="obe-link" href="${escapeAttr(__OB_SAFE_EXPORT_VIEWER__ ? a.a : linkAddress(a.a))}" target="_blank" rel="noreferrer">${piece}</a>`;
     html += piece;
   }
   return html;

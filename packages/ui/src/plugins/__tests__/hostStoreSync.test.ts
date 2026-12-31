@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {DataClient, PluginPackage, StoredPlugin} from '@book.dev/sdk';
-import {syncPlugins, pluginStatuses} from '../host';
+import {syncPlugins} from './inLocalLibrary';
+import {pluginStatuses} from '../host';
 import {BUNDLED_PLUGINS} from '../bundled.gen';
 
 /**

@@ -212,8 +212,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   // ordinary page/content requests retain their original principal so access
   // control assertions (including read-only ledger pages) remain meaningful.
   _ownerGateAuth: [
-    async ({context, ownerGatedRequests}, use) => {
+    async ({context, dataServer, ownerGatedRequests}, use) => {
       if (ownerGatedRequests) {
+        // The owner's own library, so its extensions run here too (pages/index.tsx).
+        await context.addInitScript((server: string) => {
+          try {
+            localStorage.setItem('openbook.dev.ownServer', server);
+          } catch {
+            /* sandboxed frame — no storage */
+          }
+        }, dataServer);
         await context.addInitScript((secret: string) => {
           const nativeFetch = globalThis.fetch.bind(globalThis);
           globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

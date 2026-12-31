@@ -4,7 +4,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/reac
 // The REAL first-party ledger plugin, byte-for-byte — via the shared fixture.
 import {storedLedgerPlugin as storedPlugin} from './ledgerPluginFixture';
 import type {DataClient, LedgerDraftPatch, LedgerTransaction} from '@book.dev/sdk';
-import {syncPlugins} from '../host';
+import {syncPlugins} from './inLocalLibrary';
 import {getCustomBlock} from '../../blockeditor/registry';
 
 /**

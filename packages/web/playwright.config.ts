@@ -59,9 +59,10 @@ export default defineConfig({
   },
   projects: [
     {name: 'chromium', use: {...devices['Desktop Chrome']}},
-    // The Mac app's engine, for what depends on the order of keys, focus and history. In CI, or
+    // The Mac app's engine, for what depends on the order of keys, focus and history, and for what
+    // a stored file or text may do. In CI, or
     // with OPENBOOK_WEBKIT=1 after `playwright install webkit`.
-    ...process.env.CI || process.env.OPENBOOK_WEBKIT ? [{name: 'webkit', testMatch: /new-page\.spec\.ts$/, use: {...devices['Desktop Safari']}}] : [],
+    ...process.env.CI || process.env.OPENBOOK_WEBKIT ? [{name: 'webkit', testMatch: /(new-page|library-content)\.spec\.ts$/, use: {...devices['Desktop Safari']}}] : [],
   ],
   webServer: {
     command: `pnpm --filter @book.dev/web exec next dev -p ${WEB_PORT}`,
