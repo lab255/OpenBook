@@ -4,9 +4,9 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {getServerUrlOverride, onServerOverrideChange, setIdentityToken, setServerUrlOverride} from '@book.dev/sdk';
 import {AccountProvider, useAccount} from '../AccountProvider';
 import {LibraryProvider, useLibrary, type Library} from '../LibraryProvider';
-import {NOTHING_HERE, unsentIn, writeDevice, type EarlierNotes, type LibraryRecord} from '../accountLibraries';
+import {NOTHING_HERE, hear, unsentIn, writeDevice, type EarlierNotes, type LibraryRecord} from '../accountLibraries';
 import {PreferencesProvider, usePreferences} from '../PreferencesProvider';
-import {PlatformCapabilitiesProvider} from '../PlatformCapabilitiesProvider';
+import {PlatformCapabilitiesProvider, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import * as toasts from '@/components/ui/toast';
 
 // Two windows, two accounts, and a server that can be slow or away. Whatever happens in
@@ -56,8 +56,17 @@ const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   return json(200, {settings: {...others[who], libraries: server[who].libraries}, updatedAt: server[who].updatedAt});
 };
 
+/** Where the keys are, if storing or deleting one takes this long. Null: where the app puts them. */
+let slowKeys: number | null = null;
+const keyOf = (id: string): string => `openbook.account.token.${id}`;
+const slowly = (): Promise<unknown> => new Promise((done) => void setTimeout(done, slowKeys ?? 0));
+const secretStore = {
+  get: async (id: string) => localStorage.getItem(keyOf(id)),
+  set: async (id: string, key: string) => { await slowly(); localStorage.setItem(keyOf(id), key); },
+  delete: async (id: string) => { await slowly(); localStorage.removeItem(keyOf(id)); },
+};
 const Providers = ({children}: {children: React.ReactNode}) => (
-  <PlatformCapabilitiesProvider value={{}}>
+  <PlatformCapabilitiesProvider value={slowKeys === null ? {} : {account: {secretStore}} as unknown as PlatformCapabilities}>
     <PreferencesProvider><LibraryProvider><AccountProvider>{children}</AccountProvider></LibraryProvider></PreferencesProvider>
   </PlatformCapabilitiesProvider>
 );
@@ -99,6 +108,7 @@ beforeEach(() => {
   slow = new Map();
   away.clear();
   nobodyNamed = false;
+  slowKeys = null;
   refusesSaves.clear();
   asked = [];
   others = {work: {librariesHeard: true}, home: {librariesHeard: true}};
@@ -296,6 +306,7 @@ describe.each([['on the web, where the providers stay', true], ['on the desktop,
     await during(10 * 60_000);
     expect(await during(10 * 60_000)).toBeLessThanOrEqual(3);
     refusesSaves.clear();
+    vi.setSystemTime(Date.now() - 24 * 60 * 60_000); // the clock was ahead
     change('🎈');
     await inSteps(5 * 60_000);
     expect(server.work.libraries[0].icon).toBe('🎈');
@@ -461,6 +472,13 @@ describe.each([['on the web, where the providers stay', true], ['on the desktop,
     });
   });
 
+  it('counts a library as new only until its clock is set back', () => {
+    const [seen, both, at] = [[LOCAL], [LOCAL, lib('new')], Date.parse('2027-01-01')];
+    const ahead = hear({libraries: seen, heardLibraries: seen}, both, stamp(), at + 60 * 60_000);
+    expect(hear(ahead, seen, stamp(), at + 2 * 60 * 60_000, true).libraries).toEqual(both);
+    expect(hear(ahead, seen, stamp(), at, true).libraries).toEqual(seen);
+  });
+
   it('is not kept as an older one by a window that signs out after another one has', async () => {
     const one = openWindow(stays);
     await signIn(one, 'work');
@@ -496,6 +514,66 @@ describe.each([['on the web, where the providers stay', true], ['on the desktop,
     await pass(1_400);
     expect([onServer('home'), shown(two)]).toEqual([['My Library', 'renamed', 'new'], ['My Library', 'renamed', 'new']]);
     expect(onServer('work')).toEqual(['My Library', 'w1', 'w2']);
+  });
+
+  describe('while the key of an account is still being deleted', () => {
+    const meanwhile: Record<string, (one: Win) => Promise<Win> | Win> = {
+      'another window starts': (one) => { openWindow(stays); return one; },
+      'another library is opened': (one) => { openAddress('https://h1.example'); return one; },
+      'the app quits': async (one) => {
+        slowKeys = 60 * 60_000; // this one never gets to it
+        one.unmount();
+        await pass(50);
+        slowKeys = 200;
+        return openWindow(stays);
+      },
+    };
+    const signsOut = async (what: string, who: Who, leave: 'signOut' | 'removeAccount', others: boolean): Promise<Win> => {
+      const one = openWindow(stays);
+      if (others) await signIn(one, who === 'work' ? 'home' : 'work');
+      await signIn(one, who);
+      await pass(1_400);
+      slowKeys = what === 'the app quits' ? 60 * 60_000 : 200;
+      one.rerender();
+      second.adds[0](one);
+      second.removes[0](one);
+      const id = one.result.current.account.activeAccountId!;
+      act(() => one.result.current.account[leave](id));
+      await pass(50);
+      expect(localStorage.getItem(keyOf(id))).toBe(`tok-${who}`);
+      const next = await meanwhile[what](one);
+      await inSteps(3_000);
+      expect(localStorage.getItem(keyOf(id))).toBeNull();
+      return next;
+    };
+    it.each(Object.keys(meanwhile))('what it hasn’t sent waits for it if %s', async (what) => {
+      const one = await signsOut(what, 'work', 'signOut', true);
+      expect([whoIn(one), shown(one)]).toEqual(['home', ['My Library', 'h1', 'h2']]);
+      expect(onServer('work')).toEqual(['My Library', 'w1', 'w2']);
+      await signIn(one, 'work');
+      await inSteps(3_000);
+      expect([onServer('work'), shown(one)]).toEqual([['My Library', 'w2', 'new'], ['My Library', 'w2', 'new']]);
+      expect(onServer('home')).toEqual(['My Library', 'h1', 'h2']);
+    });
+    it.each(Object.keys(meanwhile))('nothing of one that was removed stays if %s', async (what) => {
+      await signsOut(what, 'work', 'removeAccount', true);
+      expect(localStorage.getItem('openbook.libraries.device')).not.toContain('new');
+    });
+  });
+
+  it('gets the device’s own if the window that signs in is gone before it is done, and another one goes on', async () => {
+    const [one, two] = [openWindow(stays), openWindow(stays)];
+    await signIn(one, 'home');
+    second.adds[0](two);
+    slowKeys = 200;
+    two.rerender();
+    await signIn(two, 'home');
+    two.unmount();
+    await pass(200);
+    expect(JSON.parse(localStorage.getItem('openbook.accounts')!)).toHaveLength(2);
+    act(() => one.result.current.account.syncNow());
+    await inSteps(3_000);
+    expect([onServer('home'), shown(one)]).toEqual([['My Library', 'h1', 'h2', 'new'], ['My Library', 'h1', 'h2', 'new']]);
   });
 
   it('takes in what waited for the person once it is known who that is', async () => {

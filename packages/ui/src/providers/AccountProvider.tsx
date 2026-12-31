@@ -309,6 +309,8 @@ interface StoredIndexRow extends LibraryRecord, EarlierNotes {
   /** The settings on this device are still those of the account before, as this one's
    *  couldn't be read yet. */
   awaitsSettings?: boolean;
+  /** While it leaves: the person removed it, rather than signing it out. */
+  removed?: boolean;
 }
 
 /** Identity facts decoded from a freshly minted JWS (for labelling/dedup). */
@@ -873,8 +875,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setAccounts(rows);
     indexStored.current = writeIndex(rows.filter((row) => row.id === added || !removed.some((other) => other.id === row.id)));
   }, []);
+  /** Adds or replaces an account. Another entry of the same person gets its list, too. */
   const upsertRow = useCallback(
-    (row: StoredIndexRow) => changeIndex((rows) => [...rows.filter((r) => r.id !== row.id), row], row.id),
+    (row: StoredIndexRow) => changeIndex((rows) => [
+      ...rows.filter((r) => r.id !== row.id).map((r) => (personOf(r) === personOf(row) ? {...r, ...inRow(recordIn(row))} : r)),
+      row,
+    ], row.id),
     [changeIndex],
   );
   const patchRow = useCallback(
@@ -1011,6 +1017,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     const before = device.former[personOf(row)]?.shown ?? [];
     writeDevice({...device, former: {...device.former, [personOf(row)]: {...recordIn(record), shown: (shown && record.libraries) || before}}});
   }, []);
+  /** Whether a list has to be kept while others are signed in: what it hasn't sent yet waits
+   *  for the account to come back, or all of it if it has no list on a server. */
+  const mustKeep = useCallback((row: StoredIndexRow, record: LibraryRecord): boolean =>
+    !!record.libraries && (row.identityOnly || mayDiffer(record) || !!readDevice()?.former[personOf(row)]), []);
   /** The list an account starts with here when it signs in: one it has here already, and the
    *  device's own libraries if nobody was signed in where it does (`fromDevice`). */
   const listFor = useCallback((row: StoredIndexRow, fromDevice: boolean): LibraryRecord => {
@@ -1564,6 +1574,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const forgetAccount = useCallback(
     async (id: string, removed = false): Promise<void> => {
       const leaver = indexRef.current.find((candidate) => candidate.id === id);
+      if (removed || leaver?.removed) patchRow(id, {removed}); // for a window that starts meanwhile
       noteUndeleted(id, leaver?.identityOnly === true); // from here on it is gone, even if the app quits
       if (!__OB_SAFE_EXPORT_VIEWER__ && leaver?.subject) forgetPersonsAnswers(leaver.subject);
       for (const listener of leaveListeners.current) listener(id, removed);
@@ -1604,9 +1615,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       });
       const back = (): boolean => indexRef.current.some((r) => r.id === id); // signed in anew
       if (back()) return;
-      // What it hasn't sent yet waits for it to come back, or all if it has no list on a server.
       // Signed out twice at once, the second time finds nothing, and the first has kept it.
-      if (leaver && !removed && left.libraries && (leaver.identityOnly || mayDiffer(left) || readDevice()?.former[personOf(leaver)])) keepFormer(leaver, left, false);
+      if (leaver && !removed && mustKeep(leaver, left)) keepFormer(leaver, left, false);
       dropIdentity(); // it may have come into use, or been used, during the waits
       // It isn't the one in use, or another one is about to be: that one stays.
       const stays = (): boolean => activeIdRef.current !== id || !!arriving.current || back();
@@ -1635,7 +1645,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       goOnAs(null);
       setStatus('disconnected');
     },
-    [changeIndex, goOnAs, leftBy, keepFormer, clearIdentity, refuse, forwarding, whileLeaving, eraseKey],
+    [changeIndex, goOnAs, leftBy, mustKeep, keepFormer, patchRow, clearIdentity, refuse, forwarding, whileLeaving, eraseKey],
   );
   forgetRef.current = forgetAccount;
 
@@ -1895,8 +1905,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     void (async () => {
       let rows = readIndexAtStart();
       if (rows.length < readIndex().length) {
-        // Signed out before, but the app quit too early. Its list stays, if nobody else is signed in.
-        if (rows.length === 0) for (const row of readIndex()) if (row.libraries) keepFormer(row, row, true);
+        // Signed out, but the app quit too early, or another window is still at it. This drops
+        // the account, so it also keeps its list, as at the end of signing out.
+        for (const row of readIndex()) {
+          if (rows.some((other) => other.id === row.id)) continue;
+          if (rows.length === 0 ? row.libraries : !row.removed && mustKeep(row, row)) keepFormer(row, row, rows.length === 0);
+        }
         writeIndex(rows);
       }
       let activeId = readActiveId();
@@ -1999,7 +2013,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setStatus('error');
           setError(t('account.error.syncFailed'));
         });
-    }, Math.max(1200, (failedSaves.current.get(id)?.until ?? 0) - Date.now()));
+    }, Math.max(1200, Math.min((failedSaves.current.get(id)?.until ?? 0) - Date.now(), LONGEST_SAVE_PAUSE_MS)));
     return () => clearTimeout(timer);
   }, [token, preferences, libraries, activations, recordOf, sync, inUse]);
 

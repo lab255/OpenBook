@@ -49,8 +49,8 @@ export interface SentList {
 
 /** For this long a list on the server that is exactly one sent from here is taken for that one. */
 const ANSWER_EXPECTED_MS = 60_000;
-/** For this long a library is new to the account: an earlier version that was open all the
- *  while may not know it yet. */
+/** For about this long a library is new to the account: an earlier version that was open all
+ *  the while may not know it yet. Each device counts from when it heard of it. */
 const NEW_FOR_MS = 7 * 24 * 60 * 60_000;
 
 const isLocal = (lib: Partial<Library>): boolean => lib.serverUrl === null;
@@ -87,10 +87,11 @@ export function hasUnsent(record: LibraryRecord): boolean {
 /** Whether the server has to be asked: it may also have one that was sent and then removed here. */
 export const mayDiffer = (record: LibraryRecord): boolean => hasUnsent(record) || unsentIn(record).removed.length > 0;
 
-/** Which libraries are new, now that the server has `listed`. On a first list, none is. */
+/** Which libraries are new, now that the server has `listed`. On a first list, none is. One
+ *  from the future, by a clock that was ahead, no longer counts. */
 function newOnes({heardLibraries, newLibraries = {}}: LibraryRecord, listed: Library[], now: number): Record<string, number> | undefined {
   if (!heardLibraries) return undefined;
-  const still = Object.entries(newLibraries).filter(([, since]) => now - since < NEW_FOR_MS);
+  const still = Object.entries(newLibraries).filter(([, since]) => since <= now && now - since < NEW_FOR_MS);
   const added = listed.filter((lib) => !isLocal(lib) && newLibraries[lib.id] === undefined && !heardLibraries.some((other) => other.id === lib.id));
   const all = [...still, ...added.map((lib): [string, number] => [lib.id, now])];
   return all.length > 0 ? Object.fromEntries(all) : undefined;
