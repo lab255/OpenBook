@@ -1895,6 +1895,7 @@ export const ja: PartialMessages = {
     newPage: '新しいページを保存できませんでした',
     newPageText: 'このページを保存できませんでした。入力した内容は残っています。',
     showNewPage: '表示',
+    icon: 'アイコンを保存できませんでした',
     row: '「{name}」は保存されませんでした',
     rows: '{count}件の名前は保存されませんでした',
     count: '{count}件の名前が未保存',

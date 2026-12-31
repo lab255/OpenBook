@@ -2,7 +2,10 @@ import {useEffect} from 'react';
 import {ICON_PROPERTY_ID} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {hydratePageAppearance, setAppearanceBackend} from '@/lib/pageAppearance';
-import {setIconPersister} from '@/lib/pageIcon';
+import {isIconStored, setIconPersister, writePageIcon} from '@/lib/pageIcon';
+import {useLastPerson} from '@/lib/person';
+import {t} from '@/i18n';
+import {dismissToast, showToast} from '@/components/ui/toast';
 
 /**
  * Wires the per-page appearance store (lib/pageAppearance) and the icon store
@@ -13,7 +16,12 @@ import {setIconPersister} from '@/lib/pageIcon';
  */
 export function PageAppearanceHost() {
   const client = useData();
+  const person = useLastPerson();
   useEffect(() => {
+    /** What is said about icons that weren't saved, to the person who chose them. */
+    const said = new Map<string, number>();
+    const unsay = (pageId: string): void => { if (said.has(pageId)) dismissToast(said.get(pageId)!); said.delete(pageId); };
+    let gone = false;
     setAppearanceBackend({
       persist: (pageId, propertyKey, value) => {
         void client.setPageProperties(pageId, {[propertyKey]: value}).catch(() => undefined);
@@ -26,13 +34,23 @@ export function PageAppearanceHost() {
       },
     });
     setIconPersister((pageId, emoji) => {
-      void client.setPageProperties(pageId, {[ICON_PROPERTY_ID]: emoji}).catch(() => undefined);
+      unsay(pageId);
+      return client.setPageProperties(pageId, {[ICON_PROPERTY_ID]: emoji}).then(() => unsay(pageId), (error: unknown) => {
+        unsay(pageId);
+        if (!gone) said.set(pageId, showToast({
+          message: t('unsaved.icon'), actionLabel: t('unsaved.tryAgain'), durationMs: Infinity,
+          onAction: () => { if (!isIconStored(pageId, emoji ?? '')) writePageIcon(pageId, emoji ?? ''); },
+        }));
+        throw error;
+      });
     });
     return () => {
+      gone = true;
+      [...said.keys()].forEach(unsay);
       setAppearanceBackend(null);
       setIconPersister(null);
     };
-  }, [client]);
+  }, [client, person]);
   return null;
 }
 

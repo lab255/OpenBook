@@ -1652,10 +1652,11 @@ export const en = {
     trashEmpty: 'Pages you move to the trash appear here.',
     noPages: 'There are no pages here that you can open.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardNewPage: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardNewPage: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string; icon: string}} : {unsaved: {
     newPage: 'A new page couldn’t be saved',
     newPageText: 'This page couldn’t be saved. What you wrote is still here.',
     showNewPage: 'Show',
+    icon: 'The icon couldn’t be saved',
     row: '“{name}” wasn’t saved',
     rows: '{count} names weren’t saved',
     count: '{count} names not saved',

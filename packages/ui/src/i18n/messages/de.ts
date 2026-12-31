@@ -1896,6 +1896,7 @@ export const de: PartialMessages = {
     newPage: 'Eine neue Seite konnte nicht gespeichert werden',
     newPageText: 'Diese Seite konnte nicht gespeichert werden. Dein Text ist noch hier.',
     showNewPage: 'Anzeigen',
+    icon: 'Das Symbol konnte nicht gespeichert werden',
     row: '„{name}“ wurde nicht gespeichert',
     rows: '{count} Namen wurden nicht gespeichert',
     count: '{count} nicht gespeichert',

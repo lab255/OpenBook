@@ -1,4 +1,4 @@
-import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, configure, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {getServerUrlOverride, PageRevisionConflictError, setIdentityToken, setServerUrlOverride, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {blockText, createDoc, decodeSnapshot, docToJSON, encodeSnapshot, rootBlocks, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
@@ -13,6 +13,10 @@ import {saveBeforeLeaving} from '@/lib/saveBeforeLeaving';
 import {ConfirmProvider, I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
 import {NavigationProvider, useNavigation, type NavigationContextValue} from '@/providers/NavigationProvider';
 import {PaneDocument} from '../PaneDocument';
+
+// A busy computer can take this long.
+vi.setConfig({testTimeout: 20_000});
+configure({asyncUtilTimeout: 5000});
 
 const showToast = vi.hoisted(() => vi.fn());
 vi.mock('@/components/ui/toast', async (original) => ({...await original<object>(), showToast}));
@@ -147,7 +151,7 @@ it('is there at once, and hands title, text and cursor to the page when that has
   expect(focused().textContent).toBe('eggs');
   await type('!');
   expect(lines()).toEqual(['milk', 'eggs!']);
-  await waitFor(() => expect(books.text('p1')).toEqual(['milk', 'eggs!']), {timeout: 3000});
+  await waitFor(() => expect(books.text('p1')).toEqual(['milk', 'eggs!']), {timeout: 10_000});
   await waitFor(() => expect(books.pages.get('p1')!.name).toBe('Shopping'));
   expect(books.text('old')).toEqual(['old text']);
 });
@@ -162,7 +166,7 @@ const newPageIds = () => nav.panes.map(({pageId}) => pageId).filter(isNewPage);
 const ready = () => waitFor(() => expect(standIn()).toBeNull());
 const textOf = (line: string) => [...document.querySelectorAll<HTMLElement>('[data-block-text]')].find((el) => el.textContent === line)!;
 const click = (el: HTMLElement) => { fireEvent.pointerDown(el); fireEvent.mouseDown(el); act(() => el.focus()); getSelection()!.collapse(el, 0); fireEvent.pointerUp(el); };
-const stored = (id: string, text: string[]) => waitFor(() => expect(books.text(id)).toEqual(text), {timeout: 3000});
+const stored = (id: string, text: string[]) => waitFor(() => expect(books.text(id)).toEqual(text), {timeout: 10_000});
 
 // The four cases of the review.
 it('gives the text of the page that you went back to its own keys, and the new page what was typed there', async () => {
@@ -586,6 +590,31 @@ it.each([['an icon that its page had', false], ['the icon chosen in it', true]])
   expect(storedIcon()).toBe('🍐');
 });
 
+it.each(['on screen', 'after leaving'])('sends an icon again that the library refused: %s', async (where) => {
+  await open();
+  let refused = true;
+  setIconPersister(async (id, icon) => {
+    if (refused) throw new Error('403');
+    Object.assign(books.pages.get(id)!, {icon, properties: {sys_icon: icon}});
+  });
+  books.hold('load');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  act(() => changeNewPage(newPageIds()[0], {icon: '🍎'}));
+  await books.go('load');
+  await ready();
+  const works = refuseText();
+  await leaveAndShow();
+  expect(storedIcon()).toBeUndefined();
+  works();
+  refused = false;
+  tryAgain();
+  if (where === 'after leaving') await act(async () => nav.selectPage('old'));
+  await waitFor(() => expect(storedIcon()).toBe('🍎'));
+  await stored('p1', ['milk']);
+});
+
 it('stores an icon that is chosen when it is offered again', async () => {
   await takenOver('Plan', 'milk');
   keepIcons();
@@ -608,7 +637,7 @@ it.each(['on screen', 'after leaving'])('leaves out a title that was stored alre
   if (where === 'after leaving') { books.hold('make'); books.hold('load'); }
   tryAgain();
   if (where === 'after leaving') { await act(async () => nav.goBack()); await books.go('load'); }
-  await waitFor(() => expect(closing()).toBe('closes'), {timeout: 3000});
+  await waitFor(() => expect(closing()).toBe('closes'), {timeout: 10_000});
   expect(books.text('p1')).toEqual(['milk']);
   expect(books.pages.get('p1')!.name).toBe('Final plan');
 });

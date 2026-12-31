@@ -32,9 +32,24 @@ export const subscribePageIcon = (cb: () => void): (() => void) => {
 
 // Persist a page's icon to the document (`null` clears it). Registered by a host
 // component that holds the data client (see PageAppearanceHost).
-let persist: ((pageId: string, emoji: string | null) => void) | null = null;
-export function setIconPersister(fn: ((pageId: string, emoji: string | null) => void) | null): void {
+type Persist = (pageId: string, emoji: string | null) => Promise<unknown> | void;
+let persist: Persist | null = null;
+export function setIconPersister(fn: Persist | null): void {
   persist = fn;
+}
+
+/** Icons chosen here that the library hasn't confirmed, and what the page had before. */
+const unstored = new Map<string, {icon: string; was: string}>();
+/** False if `icon` was chosen here for this page and the library hasn't confirmed it. */
+export const isIconStored = (pageId: string, icon: string): boolean => unstored.get(pageId)?.icon !== icon;
+
+function store(pageId: string, icon: string, was: string): void {
+  const own = {icon, was: unstored.get(pageId)?.was ?? was};
+  unstored.set(pageId, own);
+  const confirmed = (): void => { if (unstored.get(pageId) === own) unstored.delete(pageId); };
+  const sent = persist?.(pageId, icon || null);
+  if (sent) sent.then(confirmed, () => undefined);
+  else confirmed();
 }
 
 /** The emoji a page has been given, or `null` when none is set. Lets callers
@@ -48,9 +63,10 @@ export const readPageIcon = (pageId: string): string => {
 
 export const writePageIcon = (pageId: string, emoji: string): void => {
   const next = emoji || '';
-  if (cache.get(pageId) === next) return;
+  const was = cache.get(pageId);
+  if (was === next && isIconStored(pageId, next)) return;
   cache.set(pageId, next);
-  persist?.(pageId, next || null);
+  store(pageId, next, was ?? '');
   notify();
 };
 
@@ -75,10 +91,12 @@ export function hydratePageIcons(entries: Array<{id: string; icon?: string | nul
           cache.set(id, legacy);
           changed = true;
         }
-        persist?.(id, legacy); // migrate into the document
+        store(id, legacy, ''); // migrate into the document
         continue;
       }
     }
+    const own = unstored.get(id);
+    if (own && value !== own.was) unstored.delete(id); // it arrived, or somebody chose another one since
     if (cache.get(id) !== value) {
       cache.set(id, value);
       changed = true;

@@ -3,7 +3,7 @@ import type * as Y from 'yjs';
 import type {DataClient} from '@book.dev/sdk';
 import {createDoc, docToJSON} from '@/blockeditor/model';
 import {lastPerson} from './person';
-import {DEFAULT_PAGE_ICON} from './pageIcon';
+import {DEFAULT_PAGE_ICON, isIconStored} from './pageIcon';
 
 /**
  * A new page is there at once, before the library has it: a title and an editor with a document
@@ -97,8 +97,9 @@ export function placeTitle({title, name, sent, had}: Pick<NewPage, 'title' | 'na
   return [title, name, ...sent?.names ?? []].includes(now) ? {name: title, lead: ''} : {lead: title};
 }
 
-/** The icon that was chosen in it, if one was. */
-export const chosenIcon = ({icon, had}: Pick<NewPage, 'icon' | 'had'>): string | undefined => icon === (had?.icon ?? DEFAULT_PAGE_ICON) ? undefined : icon;
+/** The icon that was chosen in it, if one was and its page doesn't have it yet. */
+export const chosenIcon = ({icon, had, pageId}: Pick<NewPage, 'icon' | 'had' | 'pageId'>): string | undefined =>
+  icon === (had?.icon ?? DEFAULT_PAGE_ICON) && (!pageId || isIconStored(pageId, icon)) ? undefined : icon;
 
 /** The id of its page in the library, as soon as there is one. */
 export const whenMade = (id: string): Promise<string> => new Promise((resolve, reject) => {
