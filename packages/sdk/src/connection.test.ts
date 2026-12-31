@@ -9,7 +9,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   getForwardingAudience, getIdentityCredential, getIdentityServer, getServerToken, identityFor, isSameServer, onIdentityChange, onServerOverrideChange,
-  setForwardingAudience, setIdentityToken, setServerToken, setServerUrlOverride,
+  getServerTokenOverride, setForwardingAudience, setIdentityToken, setServerToken, setServerTokenOverride, setServerUrlOverride,
 } from './connection';
 
 const KEY = 'openbook.forwarding.audience';
@@ -166,5 +166,19 @@ describe('each library gets only its own access key', () => {
     }
     setServerToken('https://one.example', 'key');
     expect(getServerToken('https://one.example')).toBe('key');
+  });
+
+  it('and the older functions, without an address, are about the open one only', () => {
+    setServerUrlOverride('https://one.example');
+    setServerTokenOverride(' key of one ');
+    setServerUrlOverride('https://two.example');
+    expect(getServerTokenOverride()).toBeNull();
+    setServerTokenOverride('key of two');
+    expect(getServerTokenOverride()).toBe('key of two');
+    setServerTokenOverride(null);
+    expect([getServerToken('https://one.example'), getServerToken('https://two.example')]).toEqual(['key of one', null]);
+    setServerUrlOverride(null); // the library on this device needs none
+    setServerTokenOverride('key');
+    expect(getServerTokenOverride()).toBeNull();
   });
 });

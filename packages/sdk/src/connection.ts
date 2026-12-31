@@ -154,6 +154,14 @@ export function setServerToken(server: string | null, token: string | null): voi
   if (isSameServer(server, getServerUrlOverride())) notifyConnectionChange();
 }
 
+/** @deprecated Use {@link getServerToken}, which says whose key it is. This is the one for the
+ *  server that is set as open. */
+export const getServerTokenOverride = (): string | null => getServerToken(getServerUrlOverride());
+
+/** @deprecated Use {@link setServerToken}. This sets the key for the server that is set as open:
+ *  set another one with {@link setServerUrlOverride} first. */
+export const setServerTokenOverride = (token: string | null): void => setServerToken(getServerUrlOverride(), token);
+
 /**
  * The caller's identity, sent on every data-server request (OB-165). Distinct
  * from the access token above: that's the instance reachability secret, this is

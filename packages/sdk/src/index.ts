@@ -339,7 +339,7 @@ export {
   type DatabaseFormSubmissionMarker,
   type VerificationValue,
 } from './pageProperties.js';
-export {getServerUrlOverride, setServerUrlOverride, getServerToken, setServerToken, isSameServer, getIdentityCredential, getIdentityServer, identityFor, isChosenServer, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked} from './connection.js';
+export {getServerUrlOverride, setServerUrlOverride, getServerToken, setServerToken, getServerTokenOverride, setServerTokenOverride, isSameServer, getIdentityCredential, getIdentityServer, identityFor, isChosenServer, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked} from './connection.js';
 export {
   AccountClient,
   AccountError,
