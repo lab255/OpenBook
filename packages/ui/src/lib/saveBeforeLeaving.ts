@@ -30,6 +30,8 @@ export function leaveField(): () => void {
 // An open page, one that was left before it was saved, and a column or view change try again by
 // themselves, and know how it ended.
 const judgedElsewhere = ({method, path}: PendingWrite): boolean => {
+  const row = /^\/api\/databases\/[^/]+\/rows\/([^/]+)(\/links)?$/.exec(path);
+  if (row) return isStoringUnsaved(decodeURIComponent(row[1]));
   const [, kind, id, part] = /^\/api\/(pages|databases)\/([^/]+?)(\/updates\/apply|\/properties)?$/.exec(path) ?? [];
   if (kind === 'databases') return method === 'PATCH' && schemaSaves.running(decodeURIComponent(id));
   if (kind === 'pages' && isStoringUnsaved(decodeURIComponent(id))) return true;

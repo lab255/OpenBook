@@ -49,6 +49,7 @@ import {useData} from '@/data';
 import {getLocale, t} from '@/i18n';
 import {useNavigation} from '@/providers';
 import type {UseDatabase} from './useDatabase';
+import {RowName} from './unsavedCells';
 import {RowMenuItems} from './databaseMenuItems';
 import {cellValue, formatCellValue, SelectChip} from './databaseCells';
 import {dotStyle, swatchColor} from './databaseColors';
@@ -516,7 +517,7 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
           <div className={cn('flex flex-col gap-2', view.coverPropertyId ? 'px-3 pb-3' : 'p-3')}>
             <div className="flex items-center gap-1.5">
               {!view.coverPropertyId && <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />}
-              <span className="truncate text-sm font-medium">{row.name?.trim() || t('common.untitled')}</span>
+              <RowName row={row} className="text-sm font-medium" />
             </div>
             <RowChips row={row} properties={cardProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />
           </div>
@@ -704,7 +705,7 @@ const BoardColumnCards: React.FC<{
               )}
               <div className="mb-1 flex items-center gap-1.5">
                 <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
-                <span className="truncate text-sm font-medium">{row.name?.trim() || t('common.untitled')}</span>
+                <RowName row={row} className="text-sm font-medium" />
                 <PanelRightOpen className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground/0 transition group-hover:text-muted-foreground/80" />
               </div>
               <RowChips row={row} properties={cardProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />
@@ -1483,7 +1484,7 @@ export const CalendarView: React.FC<{
                       >
                         <span className="flex items-center gap-1 truncate">
                           <PageIcon value={readPageIcon(row.id)} className="shrink-0 leading-none" />
-                          <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
+                          <RowName row={row} />
                         </span>
                         {tileProps.length > 0 && <RowChips row={row} properties={tileProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />}
                       </button>

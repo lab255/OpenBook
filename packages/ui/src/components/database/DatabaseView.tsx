@@ -64,7 +64,7 @@ import {useSharingCapability} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
 import {isComposing} from '@/lib/composing';
 import {useFolds, usePrinting, type Folds} from '@/lib/printing';
-import {ROW_TOOLS, TOOLBAR, UNDER_TOOLBAR, UNSAVED_NAME} from '@/screens/page-app-classes';
+import {KEPT_VALUE, ROW_TOOLS, TOOLBAR, UNDER_TOOLBAR, UNSAVED_NAME} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
@@ -72,8 +72,8 @@ import {addQuickFilter, ColumnMenuItems, RowMenuItems, type RowMenuBulk} from '.
 import {CutOffTip} from './CutOffTip';
 import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, rowsToCsv} from './databaseCells';
-import {RowValueCell} from './RowValueCell';
-import {UnsavedMark, useUnsavedCell} from './unsavedCells';
+import {hasPinnedButton, RowValueCell} from './RowValueCell';
+import {KeptMark, UnsavedMark, useUnsavedCell} from './unsavedCells';
 import {rowNames, useUnsavedNames, useUnsavedRename, type UnsavedName, type UnsavedNewRow} from './rowNames';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
@@ -503,11 +503,12 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
           />
         );
         return (
-          <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
+          <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className={cn('border-l border-border/70 align-middle', KEPT_VALUE.cell)}>
             {headings?.names.has(key) && <span className="ob-print-group" data-lined={headings.lined || undefined}>{headings.names.get(key)}</span>}
             <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk} onAddSub={tree?.onAddSub}>
               {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
             </CellContextMenu>
+            <KeptMark rowId={row.id} propertyId={property.id} pinned={hasPinnedButton(property.type)} />
           </td>
         );
       })}
@@ -618,7 +619,8 @@ const UnsavedRename: React.FC<{databaseId: string; row: DatabaseRow; unsaved: Un
  *  narrow table, in the rest of the row in a wide one. */
 const UnsavedNames: React.FC<{db: UseDatabase; names: UnsavedNewRow[]; alone: boolean; inset: React.ReactNode; colSpan: number}> = ({db, names, alone, inset, colSpan}) => {
   const all = rowNames(useData(), db.database!.id);
-  return names.map(({key, name, trying}) => {
+  return names.map(({key, name: typed, trying}) => {
+    const name = typed || t('common.untitled');
     const retry = () => void all.retry(key).then((id) => id && focusRow(id));
     const cross = (
       <IconButton
@@ -666,7 +668,7 @@ const UnsavedNames: React.FC<{db: UseDatabase; names: UnsavedNewRow[]; alone: bo
 /** At the table's foot: what is there to be done about names that weren't saved, in one line. */
 const UnsavedFoot: React.FC<{databaseId: string; colSpan: number}> = ({databaseId, colSpan}) => {
   const names = rowNames(useData(), databaseId);
-  const {count, trying, others} = useUnsavedNames(databaseId);
+  const {count, named, trying, others} = useUnsavedNames(databaseId);
   const confirm = useConfirm();
   const discardOthers = async () => {
     if (await confirm({title: t('unsaved.discardTitle'), description: t('unsaved.othersNames'), confirmText: t('unsaved.discardConfirm'), destructive: true})) names.discardOthers();
@@ -690,7 +692,7 @@ const UnsavedFoot: React.FC<{databaseId: string; colSpan: number}> = ({databaseI
   if (count < 2 && !others) return null;
   return (
     <tbody ref={foot}>
-      {count > 1 && line('mine', t('unsaved.count', {count}), <RetryButton trying={trying} onClick={() => retry(foot.current?.closest('table') ?? null)} />)}
+      {count > 1 && line('mine', t(named ? 'unsaved.count' : 'unsaved.pages', {count}), <RetryButton trying={trying} onClick={() => retry(foot.current?.closest('table') ?? null)} />)}
       {/* Names typed by whoever used this window before. They can't be read or saved by who is
           here now, but they keep the window from closing. Whose they are isn't said. */}
       {others > 0 && line('others', t('unsaved.othersNames'), (
@@ -878,7 +880,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
     colSpan,
     unsaved: unsavedNames.filter((n) => n.group === group),
     unsavedAlone: unsavedCount === 1,
-    add: () => (parentId ? db.addSubItem(parentId) : db.addRow(properties)),
+    add: () => (parentId ? db.addSubItem(parentId, group) : db.addRow(properties, group)),
     addNamed: (name: string) => db.addNamedRow(group, name, {properties, parentId}),
     drafting: draftIn === group,
     onDraftEnd: () => setDraftIn((now) => (now === group ? null : now)),

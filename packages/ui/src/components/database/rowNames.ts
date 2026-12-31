@@ -5,6 +5,8 @@ import {useData} from '@/data';
 import {t} from '@/i18n';
 import {registerPageSaver, setPageSaveStatus, type PageSaveLifecycle} from '@/lib/pageSaveStatus';
 import {lastPerson, watchPerson} from '@/lib/person';
+import {sayRefused} from '@/lib/sayRefused';
+import {isRefused} from '@/components/settings/adminGate';
 
 /** A name that was typed and that the library doesn't have. */
 export interface UnsavedName {
@@ -53,12 +55,14 @@ interface Unsaved {
   renames: Map<string, UnsavedName>;
   /** All of the above. "Try again" is for all of them. */
   count: number;
+  /** Whether each of them is a name that was typed. */
+  named: boolean;
   trying: boolean;
   /** How many belong to somebody who isn't here now. */
   others: number;
 }
 
-const NOTHING: Unsaved = {rows: [], renames: new Map(), count: 0, trying: false, others: 0};
+const NOTHING: Unsaved = {rows: [], renames: new Map(), count: 0, named: true, trying: false, others: 0};
 /** A library can come back without the browser noticing, so it is looked for, ever less often. */
 const RETRY_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
@@ -102,10 +106,10 @@ class RowNames implements PageSaveLifecycle {
 
   constructor(private readonly client: DataClient, private readonly databaseId: string) {}
 
-  /** The new row's id, or nothing if it couldn't be added. Never rejects. */
-  add(group: string, input: RowInput & {name: string}): Promise<string | undefined> {
+  /** The new row's id, or nothing if it couldn't be added. Never rejects. The row can have no name yet. */
+  add(group: string, input: RowInput & {name: string | null}): Promise<string | undefined> {
     const added = new Promise<string | undefined>((answer) => {
-      this.put({name: input.name, row: {group, input, answer}, queued: true, failed: false});
+      this.put({name: input.name ?? '', row: {group, input, answer}, queued: true, failed: false});
     });
     this.changed();
     void this.run();
@@ -287,6 +291,11 @@ class RowNames implements PageSaveLifecycle {
         entry.refused = isFinal(error);
         entry.row?.answer(undefined);
         if (!entry.row) this.renameFailed(entry, error);
+        else if (entry.refused && !entry.name) {
+          // Nothing was typed that could be lost.
+          this.entries = this.entries.filter((e) => e !== entry);
+          sayRefused(isRefused(error) ? t('rights.refused') : t('unsaved.row', {name: label('')}));
+        }
         return undefined;
       }
     })().finally(() => {
@@ -362,7 +371,7 @@ class RowNames implements PageSaveLifecycle {
     const hidden = this.entries.filter((e) => e.failed && this.mine(e) && !this.shown.has(e.row ? '' : e.rowId!));
     if (hidden.every((e) => e.told)) return;
     for (const entry of hidden) entry.told = true;
-    this.say(hidden.length === 1 ? t('unsaved.row', {name: label(hidden[0].name)}) : t('unsaved.rows', {count: hidden.length}), () => void this.retry());
+    this.say(hidden.length === 1 ? t('unsaved.row', {name: label(hidden[0].name)}) : t(hidden.every((e) => e.name) ? 'unsaved.rows' : 'unsaved.pages', {count: hidden.length}), () => void this.retry());
   }
 
   private say(message: string, onAction?: () => void): void {
@@ -419,6 +428,7 @@ class RowNames implements PageSaveLifecycle {
       rows: mine.flatMap((e) => e.row ? [{...shown(e), group: e.row.group}] : []),
       renames: new Map(mine.flatMap((e) => e.row ? [] : [[e.rowId!, shown(e)] as const])),
       count: mine.length,
+      named: mine.every((e) => !e.row || !!e.name),
       trying: mine.some((e) => e.asked),
       others,
     };

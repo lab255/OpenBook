@@ -11,6 +11,7 @@ import {
 import {readPageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import type {UseDatabase} from './useDatabase';
+import {RowName} from './unsavedCells';
 import {dotStyle, swatchHex} from './databaseColors';
 import {RowChips, RowContextMenu} from './databaseLayouts';
 import {cachedGeocode, geocodeAddress, locationFromGeocode} from './geocode';
@@ -203,7 +204,7 @@ const UnplacedRows: React.FC<{
                 className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-sm transition-colors hover:bg-hover"
               >
                 <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
-                <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
+                <RowName row={row} />
                 {chipProps.length > 0 && (
                   <span className="ml-1 min-w-0 flex-1 overflow-hidden">
                     <RowChips row={row} properties={chipProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />

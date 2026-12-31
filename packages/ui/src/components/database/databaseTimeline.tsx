@@ -18,6 +18,7 @@ import {useReadOnlyHere} from '@/lib/readOnlyHere';
 import {cn} from '@/lib/utils';
 import {Select} from '@/components/ui/select';
 import type {UseDatabase} from './useDatabase';
+import {RowName} from './unsavedCells';
 import {dotStyle, swatchColor} from './databaseColors';
 import {foldsEmptyGroups, groupCollapsed, GroupContextMenu, groupGlyph, groupHeading, RowChips, RowContextMenu, setAllGroupsCollapsed, useRelationGroupTitles} from './databaseLayouts';
 import {ViewSetupCard} from './ViewSetupCard';
@@ -754,7 +755,7 @@ const TimelineCanvas: React.FC<{
                         >
                           <span className="flex w-full items-center gap-1.5">
                             <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
-                            <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
+                            <RowName row={row} />
                           </span>
                           {railProps.length > 0 && (
                             <span className="flex h-[18px] items-center overflow-hidden">

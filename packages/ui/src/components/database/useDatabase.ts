@@ -1,6 +1,6 @@
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
-import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {
   applyView,
@@ -41,13 +41,33 @@ import {useSchemaSaveStatus} from './useSchemaSaveStatus';
 import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type ColumnInsertion} from './saveDatabaseSchema';
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
-import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
+import {dropUnsavedCell, keepUnsavedCell, SentChanges, unsavedCell} from './unsavedCells';
 import {rowNames} from './rowNames';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 import {sayRefused} from '@/lib/sayRefused';
 import {t as bareT} from '@/i18n';
 import {inTurn, otherEndOf, saveChanged, saveLinks} from './rowLinks';
+import {isAnswer, saveValues, unsavedValues, watchProperties, type RowWay} from '@/lib/unsavedProperties';
+import {ANSWER_EXPECTED_MS, waitForSave} from '@/lib/saveDeadline';
+
+/** Rows with what was changed in this window and the library doesn't have yet. */
+const withUnsaved = (rows: DatabaseRow[]): DatabaseRow[] => {
+  let some = false;
+  const next = rows.map((row) => {
+    const values = unsavedValues(row.id);
+    if (!values) return row;
+    some = true;
+    return {...row, properties: {...row.properties, ...values}};
+  });
+  return some ? next : rows;
+};
+
+/** Text fields report their value whenever they are left. An empty one is as good as none. */
+const isSameValue = (a: unknown, b: unknown): boolean => {
+  const plain = (value: unknown) => JSON.stringify(value === '' ? null : value ?? null);
+  return plain(a) === plain(b);
+};
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
 
@@ -165,8 +185,9 @@ export interface UseDatabase {
   setSearch: (query: string) => void;
 
   // Row mutations
-  /** Create a row, optionally pre-setting property values. Returns the new id. */
-  addRow: (initial?: Record<string, unknown>) => Promise<string | undefined>;
+  /** Create a row, optionally pre-setting property values. Returns the new id. If that fails, the
+   *  row is kept and shown as not saved, in `group` where a table has it, and there is no id. */
+  addRow: (initial?: Record<string, unknown>, group?: string) => Promise<string | undefined>;
   /** Create a row whose name was typed in `group`. If that fails, the name is kept and shown
    *  as not saved, and there is no id. */
   addNamedRow: (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}) => Promise<string | undefined>;
@@ -174,7 +195,7 @@ export interface UseDatabase {
    *  stream. The table view will load it when the user switches back. */
   submitFormRow: (initial: Record<string, unknown>, name?: string) => Promise<string | undefined>;
   /** Create a sub-item nested under `parentId`. Returns the new row id. */
-  addSubItem: (parentId: string) => Promise<string | undefined>;
+  addSubItem: (parentId: string, group?: string) => Promise<string | undefined>;
   /** Re-parent a row (`null` = top level). Reverts if the server refuses (e.g. a cycle). */
   setRowParent: (rowId: string, parentId: string | null) => Promise<void>;
   renameRow: (rowId: string, name: string) => Promise<void>;
@@ -307,7 +328,11 @@ export function useDatabase(
   const ownsUrlView = !!opts?.syncViewToUrl && pageId === primaryPageId;
 
   const [database, setDatabase] = useState<StoredDatabase | null>(null);
-  const [rows, setRows] = useState<DatabaseRow[]>([]);
+  /** The rows as the library has them. */
+  const [saved, setRows] = useState<DatabaseRow[]>([]);
+  const [unsavedVersion, countUnsaved] = useReducer((n: number) => n + 1, 0);
+  /** With what was changed here and isn't saved yet. */
+  const rows = useMemo(() => withUnsaved(saved), [saved, unsavedVersion]);
   const [rowsLoaded, setRowsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeViewId, setActiveViewIdState] = useState<string | null>(null);
@@ -331,6 +356,8 @@ export function useDatabase(
   // Latest rows for read-modify-write of a single row's properties.
   const rowsRef = useRef<DatabaseRow[]>(rows);
   rowsRef.current = rows;
+  const savedRef = useRef<DatabaseRow[]>(saved);
+  savedRef.current = saved;
   // Bumped on every optimistic row mutation. The add-row fallback refetch only
   // applies its (possibly stale) snapshot when nothing changed while it was in
   // flight — otherwise naming a row right after creating it gets clobbered back
@@ -503,7 +530,7 @@ export function useDatabase(
     if (!database || rowBlind) return;
     const idProps = database.schema.properties.filter((p) => p.type === 'unique_id');
     if (idProps.length === 0) return;
-    let next = rows;
+    let next = saved;
     for (const prop of idProps) {
       const numbered = (r: DatabaseRow): boolean => typeof r.properties[prop.id] === 'number';
       let max = Math.max(0, ...next.filter(numbered).map((r) => r.properties[prop.id] as number));
@@ -515,15 +542,15 @@ export function useDatabase(
       for (const r of missing) assign.set(r.id, (max += 1));
       next = next.map((r) => (assign.has(r.id) ? {...r, properties: {...r.properties, [prop.id]: assign.get(r.id)}} : r));
     }
-    if (next !== rows) {
+    if (next !== saved) {
       setRows(next);
       next.forEach((r, i) => {
         // Background assignment — swallow transient failures (e.g. a row removed
         // mid-flight) so the effect never surfaces an unhandled rejection.
-        if (r !== rows[i]) void saveChanged(client, database, r.id, r.properties, idProps.map(({id}) => id).filter((id) => r.properties[id] !== rows[i].properties[id])).catch(() => {});
+        if (r !== saved[i]) void saveChanged(client, database, r.id, r.properties, idProps.map(({id}) => id).filter((id) => r.properties[id] !== saved[i].properties[id])).catch(() => {});
       });
     }
-  }, [database, rows, client, rowBlind]);
+  }, [database, saved, client, rowBlind]);
 
   const setActiveViewId = useCallback(
     (viewId: string) => {
@@ -604,14 +631,19 @@ export function useDatabase(
   // reconnect gap, or an environment where SSE is unavailable). Apply it only
   // if no local mutation raced it (see rowsMutationVersion), nor a later refetch.
   // The row is there either way, so a refetch that fails is no failure.
+  // One that a later one has overtaken is done when that is: then the rows are there.
   const refetches = useRef(0);
-  const refetchRows = useCallback(async (): Promise<void> => {
-    if (!database) return;
+  const lastRefetch = useRef<Promise<void> | undefined>(undefined);
+  const refetchRows = useCallback((): Promise<void> => {
+    if (!database) return Promise.resolve();
     const before = rowsMutationVersion.current;
     const turn = (refetches.current += 1);
     const named = rowNames(client, database.id).keepInRows();
-    const fresh = await client.listRows(database.id).catch(() => undefined);
-    if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? named(fresh) : prev));
+    return lastRefetch.current = client.listRows(database.id).catch(() => undefined).then((fresh) => {
+      if (refetches.current !== turn) return lastRefetch.current;
+      if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? named(fresh) : prev));
+      return undefined;
+    });
   }, [client, database]);
 
   // Does something to a row, and says so if that is refused: the server says no, or `action` gives
@@ -640,24 +672,34 @@ export function useDatabase(
     }
   }, [client, database]);
 
-  const addRow = useCallback(
-    async (initial?: Record<string, unknown>): Promise<string | undefined> => {
-      if (!database) return undefined;
-      const page = await client.createRow(database.id, {name: null, properties: initial});
-      await refetchRows();
-      return page.id;
-    },
-    [client, database, refetchRows],
-  );
+  // Values that were changed anywhere in the window, and those the library has since.
+  useEffect(() => watchProperties((id, confirmed) => {
+    if (!savedRef.current.some((r) => r.id === id)) return;
+    countUnsaved();
+    if (!confirmed) return;
+    rowsMutationVersion.current += 1;
+    setRows((prev) => prev.map((r) => (r.id === id ? {...r, properties: {...r.properties, ...confirmed}} : r)));
+    if (database && Object.keys(confirmed).some((key) => otherEndOf(database, key))) void inTurn(client, refetchRows);
+  }), [client, database, refetchRows]);
 
-  const addNamedRow = useCallback(
-    async (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}): Promise<string | undefined> => {
+  const addNew = useCallback(
+    async (group: string, input: {name: string | null; properties?: Record<string, unknown>; parentId?: string}): Promise<string | undefined> => {
       if (!database) return undefined;
-      const id = await rowNames(client, database.id).add(group, {...input, name});
+      const id = await rowNames(client, database.id).add(group, input);
       if (id) await refetchRows();
       return id;
     },
     [client, database, refetchRows],
+  );
+
+  const addRow = useCallback(
+    (initial?: Record<string, unknown>, group = ''): Promise<string | undefined> => addNew(group, {name: null, properties: initial}),
+    [addNew],
+  );
+
+  const addNamedRow = useCallback(
+    (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}): Promise<string | undefined> => addNew(group, {...input, name}),
+    [addNew],
   );
 
   // A name that couldn't be saved at first can arrive at any time.
@@ -689,13 +731,8 @@ export function useDatabase(
   );
 
   const addSubItem = useCallback(
-    async (parentId: string): Promise<string | undefined> => {
-      if (!database) return undefined;
-      const page = await client.createRow(database.id, {name: null, parentId});
-      await refetchRows();
-      return page.id;
-    },
-    [client, database, refetchRows],
+    (parentId: string, group = ''): Promise<string | undefined> => addNew(group, {name: null, parentId}),
+    [addNew],
   );
 
   const setRowParent = useCallback(
@@ -830,40 +867,71 @@ export function useDatabase(
     [client, database, setPageHint, isKept],
   );
 
-  // Save values already shown in a row. If they are refused, the row
-  // goes back to what it has, and the cells keep what was put in. `false` if so.
-  const saveValues = useCallback(
-    async (rowId: string, properties: Record<string, unknown>, before: Record<string, unknown>, changed: string[]): Promise<boolean> => {
-      for (const id of changed) changes.sent(rowId, id, before[id], properties[id]);
-      try {
-        await saveChanged(client, database!, rowId, properties, changed);
-        for (const id of changed) {
-          if (changes.accepted(rowId, id, properties[id])) dropUnsavedCell(client, rowId, id);
-        }
-        return true;
-      } catch (error) {
-        const refused = changed.map((id) => ({id, ...changes.refused(rowId, id)}));
-        if (!isKept(error)) throw error;
-        const had = Object.fromEntries(refused.map(({id, saved}) => [id, saved]));
-        setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...had}} : r)));
-        for (const {id, saved, latest} of refused) keepUnsavedCell(client, rowId, id, saved, latest);
-        return false;
-      }
+  // The library doesn't take these, and trying again doesn't help. The row shows what the library
+  // has, and the cells go on showing what was put in, marked.
+  const markRefused = useCallback(
+    (to: object, rowId: string, had: Record<string, unknown>, values: Record<string, unknown>, error: unknown): void => {
+      const why = isKept(error) ? undefined : bareT('networkView.mark');
+      for (const [id, value] of Object.entries(values)) keepUnsavedCell(to, rowId, id, had[id], value, why);
     },
-    [client, database, changes, isKept],
+    [isKept],
+  );
+
+  // How the values of a row are saved, now or once the library can be reached again.
+  const wayOf = useCallback(
+    (rowId: string): RowWay => {
+      const db = database!;
+      return {
+        on: hostPageId ?? pageId,
+        name: rowsRef.current.find((r) => r.id === rowId)?.name?.trim() ?? '',
+        links: db.schema.properties.filter(({id}) => otherEndOf(db, id)).map(({id}) => id),
+        save: async (to, values, has) => {
+          const rest = Object.keys(values).filter((id) => !otherEndOf(db, id));
+          for (const id of Object.keys(values)) if (!rest.includes(id)) await saveLinks(to, db, {id: rowId, properties: has}, id, values[id]);
+          if (rest.length) await saveChanged(to, db, rowId, {...has, ...values}, rest);
+        },
+        refused: (to, values, has, error) => markRefused(to, rowId, has, values, error),
+      };
+    },
+    [database, hostPageId, pageId, markRefused],
+  );
+
+  // Save values of a row. If the library can't be reached they are kept, and go on showing.
+  // The answer is the error if they are refused.
+  const saveCells = useCallback(
+    async (rowId: string, values: Record<string, unknown>, had: Record<string, unknown>): Promise<{error: unknown} | null> => {
+      for (const id of Object.keys(values)) dropUnsavedCell(client, rowId, id);
+      const outcome = await saveValues(client, {rowId, values, was: had, has: {...had, ...unsavedValues(rowId)}, row: wayOf(rowId)});
+      if (typeof outcome !== 'object') return null;
+      markRefused(client, rowId, had, values, outcome.error);
+      return outcome;
+    },
+    [client, wayOf, markRefused],
   );
 
   // Save a two-way link that the row already shows. The rows at the other end show it once the
-  // library has it. If it isn't saved, the row goes back too. If not, gives
-  // whether it was `said` why.
+  // library has it. It is kept if the library can't be reached. If it is refused, the row goes
+  // back, and the answer is whether it was `said` why.
   const saveLink = useCallback(
     async (rowId: string, propertyId: string, before: Record<string, unknown>, value: unknown): Promise<{said: boolean} | null> => {
       const end = otherEndOf(database!, propertyId)!;
       const show = (id: string, property: string, links: unknown) =>
         setRows((prev) => prev.map((r) => (r.id === id ? {...r, properties: {...r.properties, [property]: links}} : r)));
       changes.sent(rowId, propertyId, before[propertyId], value);
+      const keep = (saved: unknown, latest: unknown, sent: Promise<unknown>): void => {
+        rowsMutationVersion.current += 1;
+        show(rowId, propertyId, saved);
+        dropUnsavedCell(client, rowId, propertyId);
+        void saveValues(client, {rowId, values: {[propertyId]: latest ?? null}, was: {[propertyId]: saved}, has: {...before, [propertyId]: saved}, row: wayOf(rowId), sent});
+      };
+      const answer = saveLinks(client, database!, {id: rowId, properties: before}, propertyId, value);
       try {
-        const saved = await saveLinks(client, database!, {id: rowId, properties: before}, propertyId, value);
+        if (!await waitForSave(answer, Date.now() + ANSWER_EXPECTED_MS)) {
+          const {saved, latest} = changes.refused(rowId, propertyId);
+          keep(saved, latest, answer);
+          return null;
+        }
+        const saved = await answer;
         rowsMutationVersion.current += 1;
         const own = saved.find((r) => r.id === rowId);
         const links = own ? own.properties[propertyId] : value;
@@ -875,6 +943,7 @@ export function useDatabase(
         return null;
       } catch (error) {
         const {saved, latest} = changes.refused(rowId, propertyId);
+        if (!isAnswer(error) && !isNetworkViewOnly(client)) { keep(saved, latest, answer); return null; }
         rowsMutationVersion.current += 1;
         show(rowId, propertyId, saved);
         void inTurn(client, refetchRows); // without an answer, it can have been saved
@@ -886,52 +955,63 @@ export function useDatabase(
         return {said: true};
       }
     },
-    [client, database, changes, isKept, refetchRows],
+    [client, database, changes, isKept, refetchRows, wayOf],
   );
 
   const setRowProperty = useCallback(
     async (rowId: string, propertyId: string, value: unknown): Promise<void> => {
       if (!database) return;
-      const snapshot = rowsRef.current;
-      const row = snapshot.find((r) => r.id === rowId);
-      const properties = {...(row?.properties ?? {}), [propertyId]: value};
-      // Optimistic: reflect the edit immediately, the stream confirms it.
+      const had = savedRef.current.find((r) => r.id === rowId)?.properties ?? {};
+      const shown = rowsRef.current.find((r) => r.id === rowId)?.properties[propertyId];
+      if (isSameValue(value, shown)) {
+        // The cell was only visited, or has the library's value again.
+        const refused = unsavedCell(client, rowId, propertyId);
+        if (!refused || !isSameValue(value, refused.value)) dropUnsavedCell(client, rowId, propertyId);
+        return;
+      }
+      if (!otherEndOf(database, propertyId) || unsavedValues(rowId)?.[propertyId] !== undefined) {
+        await saveCells(rowId, {[propertyId]: value ?? null}, had);
+        return;
+      }
       rowsMutationVersion.current += 1;
-      setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
-      if (otherEndOf(database, propertyId)) await saveLink(rowId, propertyId, row?.properties ?? {}, value);
-      else await saveValues(rowId, properties, row?.properties ?? {}, [propertyId]);
+      setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, [propertyId]: value}} : r)));
+      await saveLink(rowId, propertyId, had, value);
     },
-    [database, saveLink, saveValues],
+    [client, database, saveLink, saveCells],
   );
 
-  // Several properties of one row in a single optimistic update + PATCH.
-  // Two sequential setRowProperty calls each build their payload from the
-  // pre-update snapshot (rowsRef only advances after a render), so the second
-  // write silently reverts the first — a timeline drag over separate Start/End
-  // columns moved only one edge. One bag, one write.
+  // Several properties of one row in a single request, saved together or not at all: a timeline
+  // drag over separate Start/End columns must not move only one edge.
   const setRowProperties = useCallback(
     async (rowId: string, patch: Record<string, unknown>): Promise<void> => {
       if (!database) return;
-      const row = rowsRef.current.find((r) => r.id === rowId);
-      const properties = {...(row?.properties ?? {}), ...patch};
-      rowsMutationVersion.current += 1;
-      setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
+      const before = savedRef.current.find((r) => r.id === rowId)?.properties ?? {};
+      const links = Object.keys(patch).filter((id) => otherEndOf(database, id));
+      const rest = Object.fromEntries(Object.entries(patch).filter(([id]) => !links.includes(id)).map(([id, value]) => [id, value ?? null]));
+      const show = (values: Record<string, unknown>) => setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...values}} : r)));
+      if (links.length) {
+        rowsMutationVersion.current += 1;
+        show(patch);
+      }
       // For cards and bars that are dragged: they go back, and don't show what was kept.
       await unlessRefused(rowId, async () => {
-        const before = row?.properties ?? {};
-        const rest = Object.keys(patch).filter((id) => !otherEndOf(database, id));
-        for (const id of Object.keys(patch).filter((one) => !rest.includes(one))) {
-          const saved = await saveLink(rowId, id, before, patch[id]);
-          if (!saved) continue;
-          // It goes back whole.
-          const had = Object.fromEntries(rest.map((one) => [one, before[one]]));
-          setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...had}} : r)));
-          return saved.said;
+        const had = Object.fromEntries(Object.keys(rest).map((one) => [one, before[one]]));
+        for (const id of links) {
+          const refused = await saveLink(rowId, id, before, patch[id]);
+          if (!refused) continue;
+          show(had); // it goes back whole
+          return refused.said;
         }
-        return rest.length === 0 || saveValues(rowId, properties, before, rest);
+        if (!Object.keys(rest).length) return true;
+        if (links.length) show(had);
+        const refused = await saveCells(rowId, rest, before);
+        if (!refused) return true;
+        if (isRefused(refused.error) || isNetworkViewOnly(client)) return false;
+        sayRefused(bareT('unsaved.change', {name: rowsRef.current.find((r) => r.id === rowId)?.name?.trim() || bareT('common.untitled')}));
+        return true;
       });
     },
-    [database, saveLink, saveValues, unlessRefused],
+    [client, database, saveLink, saveCells, unlessRefused],
   );
 
   const reorderRows = useCallback(

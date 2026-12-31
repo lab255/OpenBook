@@ -4,11 +4,13 @@ import {ROW_LINKS_MAX, RowLinksError, type DatabaseRow, type RowLinksInput, type
 import {useDatabase} from '../useDatabase';
 import {rowNames, useUnsavedRename} from '../rowNames';
 import {useUnsavedCell} from '../unsavedCells';
+import {openPageIds} from '@/lib/pageSaveStatus';
+import {openForUnsaved} from '@/lib/unsavedPages';
 
 const {client, said, navigation} = vi.hoisted(() => ({
   navigation: {openInSplit: vi.fn(), openInNew: vi.fn(), setPageHint: vi.fn(), primaryPageId: 'page-1', activeViewParam: null, setActiveViewParam: vi.fn()},
   said: vi.fn(),
-  client: {getDatabase: vi.fn(), listRows: vi.fn(), subscribeRows: vi.fn(), updateRow: vi.fn(), linkRows: vi.fn(), getMyPageAccess: vi.fn()},
+  client: {getDatabase: vi.fn(), listRows: vi.fn(), subscribeRows: vi.fn(), updateRow: vi.fn(), linkRows: vi.fn(), getMyPageAccess: vi.fn(), getPage: vi.fn()},
 }));
 vi.mock('@/data', () => ({useData: () => client}));
 vi.mock('@/data/DataProvider', async (original) => ({...(await original<object>()), useOptionalData: () => client}));
@@ -59,6 +61,7 @@ beforeEach(() => {
   client.getDatabase.mockImplementation(async () => (replaces ? database : {...database, rev: 1}));
   client.getMyPageAccess.mockResolvedValue({edit: true});
   client.subscribeRows.mockReturnValue(vi.fn());
+  client.getPage.mockImplementation(async (id: string) => rowOf(id));
   client.listRows.mockImplementation(async (db: string) => Object.keys(library).filter((id) => library[id]!.db === db).map(rowOf));
   client.updateRow.mockImplementation(async (_db: string, id: string, {properties}: {properties: Record<string, unknown>}) => {
     if (readOnly.includes(id)) throw refusal();
@@ -78,6 +81,12 @@ beforeEach(() => {
     return {row: rowOf(id), linked: [...add, ...remove].map(rowOf)};
   });
 });
+/** The library can be reached again, and what was kept is saved. */
+const reached = async () => {
+  const close = openForUnsaved({library: null, client: client as never, show: () => true, name: (id) => id, offer: () => {}});
+  await waitFor(() => expect(openPageIds()).toEqual([]));
+  close();
+};
 afterEach(cleanup);
 
 async function load() {
@@ -226,15 +235,26 @@ it('says how many rows can only be read', async () => {
   expect(said.mock.calls).toEqual([['The link wasn’t saved: you can only view 2 of the rows at the other end.']]);
 });
 
-it('says that a link failed, and shows what the library has then', async () => {
+it('keeps a link whose answer got lost, and finds that it was saved', async () => {
   const result = await load();
   const link = client.linkRows.getMockImplementation()!;
   // It was saved, but the answer got lost.
   client.linkRows.mockImplementation(async (...args: Parameters<typeof link>) => { await link(...args); throw new TypeError('offline'); });
   await set(result, 'before', ['b']);
-  expect(said.mock.calls).toEqual([[FAILED]]);
+  expect(said).not.toHaveBeenCalled();
+  expect(shown(result, 'a').before).toEqual(['b']);
+  await act(reached);
+  expect(client.linkRows).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(shown(result, 'b').after).toEqual(['a']));
   agrees(result);
+});
+
+it('says that a link can’t be saved when the row at the other end is gone', async () => {
+  client.linkRows.mockRejectedValue(new RowLinksError(404, 'row-not-found', 'no'));
+  const result = await load();
+  await set(result, 'goals', ['g']);
+  expect(said.mock.calls).toEqual([[FAILED]]);
+  expect(shown(result, 'a').goals ?? []).toEqual([]);
 });
 
 describe.each([['an older server', false], ['one of the oldest servers', true]])('%s that fails halfway', (_says, isOldest) => {
@@ -247,13 +267,16 @@ describe.each([['an older server', false], ['one of the oldest servers', true]])
       throw new TypeError('offline');
     });
   };
-  it.each([['before anything is saved', 'g', false], ['after the first row', 'h', false], ['after both, before the row itself', 'a', false], ['with an answer that got lost', 'h', true], ['with the last answer lost', 'a', true]])('has what was saved taken back: %s', async (_says, at, saves) => {
+  it.each([['before anything is saved', 'g', false], ['after the first row', 'h', false], ['after both, before the row itself', 'a', false], ['with an answer that got lost', 'h', true], ['with the last answer lost', 'a', true]])('has what was saved taken back, and saves both ends once it can: %s', async (_says, at, saves) => {
     const result = await load();
     failing(at, 1, saves);
     await set(result, 'goals', ['g', 'h']);
     expect([links('a', 'goals'), links('g', 'tasks'), links('h', 'tasks')]).toEqual([[], [], []]);
     expect(library.g!.properties).toMatchObject({note: 'g'});
-    expect(said.mock.calls).toEqual([[FAILED]]);
+    expect(shown(result, 'a').goals).toEqual(['g', 'h']);
+    await act(reached);
+    expect([links('a', 'goals'), links('g', 'tasks'), links('h', 'tasks')]).toEqual([['g', 'h'], ['a'], ['a']]);
+    expect(said).not.toHaveBeenCalled();
     await waitFor(() => agrees(result));
   });
   it('takes back only its own link', async () => {
@@ -271,7 +294,10 @@ describe.each([['an older server', false], ['one of the oldest servers', true]])
     client.listRows.mockImplementation(async (db: string) => { if (db === 'goals') throw new Error(`OpenBook request failed ${status}: no`); return list(db); });
     await set(result, 'goals', []);
     expect(links('a', 'goals')).toEqual(unlinks ? [] : ['g']);
-    expect(said.mock.calls).toEqual(unlinks ? [] : [[FAILED]]);
+    expect(said).not.toHaveBeenCalled();
+    client.listRows.mockImplementation(list);
+    if (!unlinks) await act(reached);
+    expect(links('a', 'goals')).toEqual([]);
   });
   it('keeps the links that are in a damaged list', async () => {
     library.a!.properties = {goals: 'h'};

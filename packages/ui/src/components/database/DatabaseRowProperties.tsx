@@ -12,7 +12,9 @@ import {useTranslation} from '@/providers';
 import {useDatabase, type UseDatabase} from './useDatabase';
 import {AddPropertyMenu} from './databaseMenus';
 import {cellValue} from './databaseCells';
-import {RowValueCell} from './RowValueCell';
+import {hasPinnedButton, RowValueCell} from './RowValueCell';
+import {KeptMark} from './unsavedCells';
+import {KEPT_VALUE} from '@/screens/page-app-classes';
 
 const UNGROUPED = '__ungrouped__';
 
@@ -33,7 +35,7 @@ const FieldRow: React.FC<{
         <span className="truncate">{property.name}</span>
         {property.description && <span className="truncate text-[10px] text-muted-foreground">{property.description}</span>}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className={cn('min-w-0 flex-1', KEPT_VALUE.cell)}>
         <RowValueCell
           rowId={pageId}
           property={property}
@@ -45,6 +47,7 @@ const FieldRow: React.FC<{
           onAddOption={(label) => db.addSelectOption(property.id, label)}
           rowOptions={rowOptions}
         />
+        <KeptMark rowId={pageId} propertyId={property.id} pinned={hasPinnedButton(property.type)} />
       </div>
     </div>
   );

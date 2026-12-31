@@ -1,6 +1,13 @@
 import {useSyncExternalStore} from 'react';
 import {useOptionalData} from '@/data/DataProvider';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {RotateCw} from 'lucide-react';
+import type {DatabaseRow} from '@book.dev/sdk';
+import {IconButton} from '@/components/ui/icon-button';
+import {isValueStuck, tryValuesAgain, watchProperties} from '@/lib/unsavedProperties';
+import {cn} from '@/lib/utils';
+import {KEPT_VALUE} from '@/screens/page-app-classes';
+import {t as bareT} from '@/i18n';
 import {useTranslation} from '@/providers';
 
 /**
@@ -32,6 +39,8 @@ export function keepUnsavedCell(client: object, rowId: string, propertyId: strin
   cells.set(client, kept.set(key, {value, why}));
   listeners.forEach((listener) => listener());
 }
+
+export const unsavedCell = (client: object, rowId: string, propertyId: string): UnsavedCell | undefined => cells.get(client)?.get(keyOf(rowId, propertyId));
 
 /** What was put in last was saved there, so nothing is unsaved any more. */
 export function dropUnsavedCell(client: object, rowId: string, propertyId: string): void {
@@ -80,7 +89,7 @@ const listen = (listener: () => void) => {
 
 export function useUnsavedCell(rowId: string, propertyId: string): UnsavedCell | undefined {
   const client = useOptionalData();
-  return useSyncExternalStore(listen, () => client ? cells.get(client)?.get(keyOf(rowId, propertyId)) : undefined, () => undefined);
+  return useSyncExternalStore(listen, () => client ? unsavedCell(client, rowId, propertyId) : undefined, () => undefined);
 }
 
 /** Stands next to such a value. */
@@ -90,6 +99,33 @@ export function UnsavedMark({why}: {why?: string}) {
   return (
     <span data-unsaved title={why ?? t(viewOnly ? 'networkView.notSaved' : 'unsaved.cell')} className="shrink-0 whitespace-nowrap pr-2 text-xs text-destructive">
       {t('networkView.mark')}
+    </span>
+  );
+}
+
+/** Whether a value couldn't be saved so far. It shows, and is tried again. */
+export const useKeptValue = (rowId: string, propertyId: string): boolean =>
+  useSyncExternalStore(watchProperties, () => isValueStuck(rowId, propertyId), () => false);
+
+/** Lies over the end of such a cell, so that nothing moves. The cell around it is coloured. */
+export function KeptMark({rowId, propertyId, pinned}: {rowId: string; propertyId: string; pinned?: boolean}) {
+  const {t} = useTranslation();
+  if (!useKeptValue(rowId, propertyId)) return null;
+  return (
+    <span data-kept="" className={pinned ? KEPT_VALUE.markPinned : KEPT_VALUE.mark}>
+      <IconButton size="sm" className={KEPT_VALUE.retry} aria-label={t('unsaved.retry')} title={t('unsaved.retry')} onClick={() => tryValuesAgain(rowId)}>
+        <RotateCw className="h-3.5 w-3.5" />
+      </IconButton>
+    </span>
+  );
+}
+
+/** A row's name on a card or a bar. Those can't show which value isn't saved, so the name is red. */
+export function RowName({row, className}: {row: Pick<DatabaseRow, 'id' | 'name'>; className?: string}) {
+  const kept = useSyncExternalStore(watchProperties, () => isValueStuck(row.id), () => false);
+  return (
+    <span className={cn('truncate', className, kept && 'text-destructive')} title={kept ? bareT('networkView.mark') : undefined}>
+      {row.name?.trim() || bareT('common.untitled')}{kept && <span className="sr-only">, {bareT('networkView.mark')}</span>}
     </span>
   );
 }
