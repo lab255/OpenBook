@@ -134,6 +134,17 @@ describe('LibraryProvider — adding a library', () => {
     setServerUrlOverride(null);
   });
 
+  it('follows the open library where it stays when another one is opened', () => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => {
+      result.current.addLibrary({name: 'Recipes', serverUrl: url});
+      setServerUrlOverride(url);
+    });
+    expect(result.current.library.name).toBe('Recipes');
+    act(() => setServerUrlOverride(null));
+    expect(result.current.library.serverUrl).toBeNull();
+  });
+
   it('lists an address once, with the latest name', () => {
     const {result} = renderHook(() => useLibrary(), {wrapper});
     act(() => void result.current.addLibrary({name: 'Recipes', icon: '🍲', serverUrl: url}));

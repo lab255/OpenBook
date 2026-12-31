@@ -115,7 +115,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  // The library is added first: the switch replaces everything here, this menu included.
+  // The library is added first: the switch can replace everything here, this menu included.
   const connectTo = async (input: string, meta: {name: string; icon: string}) => {
     const url = input.trim().replace(/\/+$/, '');
     if (!url) {

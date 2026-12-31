@@ -46,6 +46,22 @@ export interface LibraryContext {
    *  the normalized list it stored (it may filter/prepend/synthesize entries), so the
    *  caller can record the exact result as a sync baseline (ER-9). */
   replaceLibraries: (list: Library[]) => Library[];
+  /** Store this window's list, whose account becomes the one in use on this device. */
+  storeLibraries?: () => Library[];
+  /** Filled in by the account provider. Without one, the stored list is this window's. */
+  keeper?: {current: ListKeeper | null};
+}
+
+/**
+ * The stored list belongs to the account in use on this device, or to the device while
+ * nobody is signed in. A window stores its list only while its own account is that one.
+ * In any other window a change stays on that window's list and goes to that window's account.
+ */
+export interface ListKeeper {
+  /** Whether the stored list is that of this window's account. */
+  owns: () => boolean;
+  /** A change made here while it isn't. */
+  changed: (before: Library[], after: Library[]) => void;
 }
 
 // Persisted storage key for the library/server list.
@@ -189,23 +205,31 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const listRef = useRef(libraries);
   const currentIdRef = useRef(currentId);
   currentIdRef.current = currentId;
+  const keeper = useRef<ListKeeper | null>(null);
+  const owns = (): boolean => keeper.current?.owns() ?? true;
+  /** This window's list: the stored one, which other windows change too, if it is that. */
+  const latest = useCallback((): Library[] => (owns() ? storedLibraries() : null) ?? listRef.current, []);
+  const storeLibraries = useCallback((): Library[] => {
+    writeLibraries(listRef.current);
+    return listRef.current;
+  }, []);
   const show = useCallback((list: Library[]): void => {
     listRef.current = list;
-    writeLibraries(list);
+    if (owns()) writeLibraries(list);
     setLibraries(list);
   }, []);
-  /** Makes a change and stores it at once: opening another library right after it ends
-   *  this provider. All windows share the stored list, so a change starts from that one.
-   *  `gone` is the library that is removed by it, or gets another address. */
+  /** Makes a change and stores or notes it at once: opening another library right after it
+   *  can end this provider. `gone` is the library that is removed by it, or gets another address. */
   const change = useCallback((edit: (list: Library[]) => Library[], gone?: string): void => {
-    const before = storedLibraries() ?? listRef.current;
+    const before = latest();
     const edited = edit(before);
     // Its entry can be gone in another window. A new address alone doesn't open that one yet.
     const next = edited.some((l) => l.id === currentIdRef.current) ? edited : withOpen(edited, listRef.current);
     show(next);
-    if (gone !== undefined) forgetServerOf(before, gone, next);
+    if (!owns()) keeper.current?.changed(before, next);
+    if (gone !== undefined) forgetServerOf(before, gone, [...next, ...(storedLibraries() ?? [])]);
     setCurrentId((id) => (next.some((l) => l.id === id) ? id : currentIdFor(next)));
-  }, [show]);
+  }, [show, latest]);
 
   useEffect(() => {
     const list = readLibraries();
@@ -220,13 +244,11 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   useEffect(() => {
     if (opened === 0) return;
     const isOpen = (l: Library) => sameTarget(l.serverUrl, getServerUrlOverride());
-    const list = libraries.some(isOpen) ? libraries : readLibraries();
-    if (list !== libraries) {
-      setLibraries(list);
-      writeLibraries(list);
-    }
-    setCurrentId((id) => (list.some((l) => l.id === id && isOpen(l)) ? id : currentIdFor(list)));
-  }, [opened]);
+    const before = latest();
+    const list = withOpen(before, listRef.current);
+    if (list !== before || !listRef.current.some(isOpen)) show(list);
+    setCurrentId((id) => (listRef.current.some((l) => l.id === id && isOpen(l)) ? id : currentIdFor(listRef.current)));
+  }, [opened, latest, show]);
 
   const library = useMemo(
     () => libraries.find((l) => l.id === currentId) ?? libraries[0] ?? LOCAL_LIBRARY,
@@ -278,7 +300,8 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   );
 
   const updateLibrary = useCallback((id: string, patch: Partial<Omit<Library, 'id'>>) => {
-    change((list) => list.map((l) => (l.id === id ? {...l, ...patch} : l)), id);
+    // Whoever edits one that is listed only because it is open wants to keep it.
+    change((list) => list.map((l) => (l.id === id ? {...l, ...patch, onlyHere: undefined} : l)), id);
   }, [change]);
 
   const replaceLibraries = useCallback((incoming: Library[]): Library[] => {
@@ -286,18 +309,18 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     // Always keep a way back to the local server.
     if (!list.some((l) => l.serverUrl === null)) list = [LOCAL_LIBRARY, ...list];
     // Keep the server we're actually talking to represented (don't yank it away).
-    list = withOpen(list, storedLibraries() ?? []);
+    list = withOpen(list, latest());
     show(list);
     // Re-resolve which one is active by server (ids may differ across devices).
     setCurrentId(currentIdFor(list));
     // Return the stored list so account sync can baseline against the exact shape
     // (incl. a synthesized override library's random id) the push will serialize.
     return list;
-  }, [show]);
+  }, [show, latest]);
 
   const value = useMemo<LibraryContext>(
-    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries}),
-    [libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries],
+    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries, storeLibraries, keeper}),
+    [libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries, storeLibraries],
   );
 
   return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>;

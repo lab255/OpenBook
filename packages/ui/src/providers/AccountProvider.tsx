@@ -307,11 +307,18 @@ interface StoredIndexRow {
   sentLibraries?: Library[] | null;
   /** The same as ids only, as older versions noted it for a refused account. */
   sentLibraryIds?: string[];
-  /** Changes the account's list doesn't have yet, kept from the moment another
-   *  account's list took their place here. */
+  /** Changes the account's list doesn't have yet, which the list on this device doesn't
+   *  show: another account's took its place, or they were made in a window beside that. */
   unsentLibraries?: Library[];
   removedLibraryIds?: string[];
+  editedLibraries?: Library[];
+  /** The list on this device is still that of the account before, as this one's couldn't
+   *  be read yet. So it is never sent as a whole. */
+  borrowed?: true;
 }
+
+/** Of a row whose changes have all been sent. */
+const NOTHING_UNSENT = {unsentLibraries: undefined, removedLibraryIds: undefined, editedLibraries: undefined};
 
 /** Changes to the list that the account's list on the server doesn't have yet. */
 interface Unsent {
@@ -319,6 +326,35 @@ interface Unsent {
   removed: string[];
   edited: Library[];
 }
+
+/** What was done to the list `before` to make it `now`. */
+const difference = (before: Array<{id: string} & Partial<Library>>, now: Library[]): Unsent => ({
+  unsent: now.filter((lib) => lib.serverUrl !== null && !before.some((old) => old.id === lib.id)),
+  removed: before.map((lib) => lib.id).filter((id) => !now.some((lib) => lib.id === id)),
+  edited: now.filter((lib) => {
+    const old = before.find((other) => other.id === lib.id);
+    return old?.name !== undefined && (old.name !== lib.name || old.icon !== lib.icon || old.serverUrl !== lib.serverUrl);
+  }),
+});
+
+/** The changes `first` and then those of `next`. */
+const together = (first: Unsent, next: Unsent): Unsent => {
+  const stays = (lib: Library): boolean => !next.removed.includes(lib.id);
+  const newest = (lib: Library): Library => next.edited.find((other) => other.id === lib.id) ?? lib;
+  return {
+    unsent: [...first.unsent.filter(stays).map(newest), ...next.unsent],
+    removed: [...first.removed, ...next.removed],
+    edited: [...first.edited.filter((lib) => stays(lib) && newest(lib) === lib), ...next.edited],
+  };
+};
+
+/** The list `incoming` of the server with the changes it hasn't got yet, or null when it has all. */
+const withUnsent = (incoming: Library[], {unsent, removed, edited}: Unsent): Library[] | null => {
+  const listed = incoming.filter((lib) => !removed.includes(lib.id)).map((lib) => edited.find((other) => other.id === lib.id) ?? lib);
+  const missing = unsent.filter((lib, i) => ![...listed, ...unsent.slice(0, i)].some((other) => other.serverUrl === lib.serverUrl));
+  const changed = missing.length > 0 || listed.length < incoming.length || listed.some((lib) => edited.includes(lib));
+  return changed ? [...listed, ...missing] : null;
+};
 
 /** Identity facts decoded from a freshly minted JWS (for labelling/dedup). */
 interface Persona {
@@ -689,14 +725,14 @@ function makeSyncBlob(preferences: Preferences, list: Library[]): SyncBlob {
 /** The libraries in a serialized {@link SyncBlob}. */
 const librariesIn = (blob: string | null): Library[] | null => (blob === null ? null : (JSON.parse(blob) as SyncBlob).libraries);
 
-/** Whether the list stored on this device is that of account `id`. Another window may
- *  have gone on to another account, whose list it is then. */
-const isListOf = (id: string): boolean => [null, id].includes(readActiveId());
+/** Whether the list stored on this device is that of account `id`, or of nobody. Another
+ *  window may have gone on to another account, or signed out: see {@link ListKeeper}. */
+const isListOf = (id: string | null): boolean => readActiveId() === id;
 
 export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}) => {
   const {account: platform, forwarding, forwardedHost} = usePlatformCapabilities();
   const {preferences, update: updatePreferences} = usePreferences();
-  const {libraries, replaceLibraries} = useLibrary();
+  const {libraries, replaceLibraries, storeLibraries, keeper} = useLibrary();
 
   const [status, setStatus] = useState<AccountStatus>('disconnected');
   const [token, setToken] = useState<string | null>(null);
@@ -763,7 +799,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // The key of a new sign-in whose settings are here already, until its account is
   // stored and in use. Meanwhile an answer to the account before it is late.
   const arriving = useRef<string | null>(null);
-  // Opening another library ends this provider and starts a new one, which has the say.
+  // On the desktop, opening another library ends this provider and starts a new one, which has the say.
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -806,6 +842,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // Latest preferences/libraries, read inside async callbacks without re-binding.
   const blobRef = useRef<SyncBlob>(makeSyncBlob(preferences, libraries));
   blobRef.current = makeSyncBlob(preferences, libraries);
+  const librariesRef = useRef(libraries);
+  librariesRef.current = libraries;
   const currentBlob = useCallback((): SyncBlob => makeSyncBlob(blobRef.current.preferences, blobRef.current.libraries), []);
 
   // ── The account index (metadata) + active id, mirrored to localStorage. ──────
@@ -908,7 +946,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     async (tok: string, seedFromLocal: boolean, changes: () => Unsent, current: () => boolean): Promise<{updatedAt: string | null; sent: Library[]} | undefined> => {
       const {settings, updatedAt} = await client.getSettings(tok); // 401 ⇒ AccountError
       if (!current()) return undefined;
-      const {unsent, removed, edited} = changes();
+      const noted = changes();
+      const {unsent} = noted;
       // Remote is "empty" only when it carries neither preferences nor a library
       // list under EITHER wire key (`libraries` new / `workspaces` legacy, LIB-6).
       const remoteEmpty =
@@ -947,11 +986,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // byte-matches the push's local serialization — a stale baseline fired one
       // redundant putSettings per activation (ER-9).
       const incoming = readIncomingLibraries(settings) ?? [];
-      const listed = incoming.filter((lib) => !removed.includes(lib.id)).map((lib) => edited.find((other) => other.id === lib.id) ?? lib);
-      const missing = unsent.filter((lib, i) =>
-        ![...listed, ...unsent.slice(0, i)].some((other) => other.serverUrl === lib.serverUrl));
-      const changed = missing.length > 0 || listed.length < incoming.length || listed.some((lib) => edited.includes(lib));
-      const adopted = adopt(changed ? {...settings, libraries: [...listed, ...missing]} : settings);
+      const changed = withUnsent(incoming, noted);
+      const adopted = adopt(changed ? {...settings, libraries: changed} : settings);
       lastSyncedBlob.current = JSON.stringify(adopted);
       if (changed) {
         // The server's list wins, but it never heard of these changes made here. Not
@@ -1191,7 +1227,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     const here = activeIdRef.current === id && !arriving.current;
     patchRow(id, {
       needsSignIn: true,
-      ...(here && !row?.identityOnly && !row?.sentLibraries && !row?.sentLibraryIds
+      ...(here && isListOf(id) && !row?.identityOnly && !row?.sentLibraries && !row?.sentLibraryIds
         ? {sentLibraries: librariesIn(lastSyncedBlob.current) ?? blobRef.current.libraries}
         : {}),
     });
@@ -1363,43 +1399,79 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   /** What the list of account `id` on the server doesn't know yet: libraries added here,
    *  the ids of those removed here, and those with a new name, icon or address. */
   const unsentLibraries = useCallback((id: string): Unsent => {
-    // Another window may have noted more than this one knows.
-    const row = ((indexStored.current && readStoredIndex()) || indexRef.current).find((candidate) => candidate.id === id);
-    const kept = {unsent: row?.unsentLibraries ?? [], removed: row?.removedLibraryIds ?? [], edited: []};
-    if (!row || activeIdRef.current !== id || !isListOf(id) || row.sentLibraries === null) return kept;
-    // What is stored, as this provider may have only just started.
-    const here = makeSyncBlob(blobRef.current.preferences, storedLibraries() ?? blobRef.current.libraries).libraries;
-    const sent: Array<{id: string} & Partial<Library>> | undefined = row.sentLibraries ?? row.sentLibraryIds?.map((sentId) => ({id: sentId}));
-    const before = (lib: Library) => sent?.find((other) => other.id === lib.id);
-    return {
-      // An older version noted nothing. It could lose the one that is open.
-      unsent: [...kept.unsent, ...here.filter((lib) => lib.serverUrl !== null && (sent ? !before(lib) : lib.serverUrl === getServerUrlOverride()))],
-      removed: [...kept.removed, ...(sent ?? []).map((lib) => lib.id).filter((sentId) => !here.some((lib) => lib.id === sentId))],
-      edited: here.filter((lib) => {
-        const old = before(lib);
-        return old?.name !== undefined && (old.name !== lib.name || old.icon !== lib.icon || old.serverUrl !== lib.serverUrl);
-      }),
-    };
+    // Another window may have noted more than this one knows, or signed it out.
+    const isIt = (candidate: StoredIndexRow): boolean => candidate.id === id;
+    const row = (indexStored.current ? readStoredIndex()?.find(isIt) : undefined) ?? indexRef.current.find(isIt);
+    const kept = {unsent: row?.unsentLibraries ?? [], removed: row?.removedLibraryIds ?? [], edited: row?.editedLibraries ?? []};
+    const stored = storedLibraries();
+    if (!row || !isListOf(id) || !stored || row.sentLibraries === null) return kept;
+    const here = stored.filter((lib) => !lib.onlyHere);
+    const sent = row.sentLibraries ?? row.sentLibraryIds?.map((sentId) => ({id: sentId}));
+    // An older version noted nothing. It could lose the one that is open.
+    return together(kept, sent ? difference(sent, here) : {unsent: here.filter((lib) => lib.serverUrl !== null && lib.serverUrl === getServerUrlOverride()), removed: [], edited: []});
   }, []);
 
-  /** Another account's list is about to take the place of this one's. */
-  const keepUnsent = useCallback((): void => {
-    const row = indexRef.current.find((candidate) => candidate.id === activeIdRef.current);
-    if (!row || row.identityOnly) return;
-    const {unsent, removed} = unsentLibraries(row.id);
-    patchRow(row.id, {
-      unsentLibraries: unsent.length > 0 ? unsent : undefined,
-      removedLibraryIds: removed.length > 0 ? removed : undefined,
-      sentLibraries: null,
-      sentLibraryIds: undefined,
-    });
-  }, [patchRow, unsentLibraries]);
+  const noteUnsent = useCallback((id: string, {unsent, removed, edited}: Unsent, more?: Partial<StoredIndexRow>): void => patchRow(id, {
+    unsentLibraries: unsent.length > 0 ? unsent : undefined,
+    removedLibraryIds: removed.length > 0 ? removed : undefined,
+    editedLibraries: edited.length > 0 ? edited : undefined,
+    ...more,
+  }), [patchRow]);
 
-  const leaveActive = useCallback((): void => {
+  /** Another account's list is about to take the place of the stored one: whoever's that is,
+   *  what wasn't sent yet stays noted with them. */
+  const keepUnsent = useCallback((): void => {
+    const row = indexRef.current.find((candidate) => isListOf(candidate.id)) ?? readStoredIndex()?.find((candidate) => isListOf(candidate.id));
+    if (row && !row.identityOnly) noteUnsent(row.id, unsentLibraries(row.id), {sentLibraries: null, sentLibraryIds: undefined});
+  }, [noteUnsent, unsentLibraries]);
+
+  /** This window goes on with account `id`, and so does the stored list. */
+  const takeList = useCallback((id: string): void => {
+    if (isListOf(id)) {
+      commitActiveId(id);
+      const stored = storedLibraries();
+      // Another window may have changed it.
+      if (stored && JSON.stringify(stored) !== JSON.stringify(librariesRef.current)) replaceLibraries(stored);
+      return;
+    }
     keepUnsent();
-    // What is here now belongs to the account being left, so it counts as sent.
+    // Until its own list is here, the one this window shows counts as sent: nothing on it is new to this account.
     lastSyncedBlob.current = JSON.stringify(currentBlob());
-  }, [currentBlob, keepUnsent]);
+    patchRow(id, {sentLibraries: (storeLibraries?.() ?? librariesRef.current).filter((lib) => !lib.onlyHere), sentLibraryIds: undefined, ...(activeIdRef.current === id ? {} : {borrowed: true})});
+    commitActiveId(id);
+  }, [commitActiveId, currentBlob, keepUnsent, patchRow, replaceLibraries, storeLibraries]);
+
+  if (keeper) keeper.current = {
+    owns: () => !arriving.current && isListOf(activeIdRef.current),
+    changed: (before, after) => {
+      const id = activeIdRef.current;
+      if (!id || arriving.current) return; // nobody's, or it is compared once the new account is here
+      noteUnsent(id, together(unsentLibraries(id), difference(before.filter((lib) => !lib.onlyHere), after.filter((lib) => !lib.onlyHere))));
+    },
+  };
+
+  /** Sends what is noted for account `id`, whose list isn't the stored one, on top of what
+   *  its list on the server has now. */
+  const sendNoted = useCallback(async (id: string, tok: string, current: () => boolean): Promise<{updatedAt: string | null; sent: SyncBlob; all: boolean} | undefined> => {
+    const noted = unsentLibraries(id);
+    const {settings} = await client.getSettings(tok);
+    if (!current()) return undefined;
+    const incoming = readIncomingLibraries(settings) ?? [];
+    const sent = makeSyncBlob(blobRef.current.preferences, withUnsent(incoming, noted) ?? incoming);
+    const {updatedAt} = await client.putSettings(tok, sent as unknown as Record<string, unknown>);
+    const all = JSON.stringify(unsentLibraries(id)) === JSON.stringify(noted); // else more was done meanwhile
+    if (all) patchRow(id, {...NOTHING_UNSENT, lastServerUpdatedAt: updatedAt});
+    return {updatedAt, sent, all};
+  }, [client, patchRow, unsentLibraries]);
+  // On the desktop, opening another library ends this provider, and the next one goes on with the
+  // account in use on this device. This one's then has to get its changes now.
+  useEffect(() => () => {
+    const id = activeIdRef.current;
+    const tok = id && tokensRef.current.get(id);
+    if (!id || !tok || arriving.current || isListOf(id)) return;
+    const {unsent, removed, edited} = unsentLibraries(id);
+    if (unsent.length + removed.length + edited.length > 0) void sendNoted(id, tok, () => !isListOf(id)).catch(() => undefined); // it stays noted
+  }, [sendNoted, unsentLibraries]);
 
   // Mutually-recursive async actions (activate ⇄ forget) bound through refs so
   // each can call the latest of the other without a declaration-order cycle.
@@ -1533,7 +1605,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setToken(null);
       setIdentityOnly(false);
       setLastSyncedAt(null);
-      commitActiveId(null);
+      // The stored list can be another window's account's, which stays in use there.
+      if (isListOf(id)) commitActiveId(null);
+      else setActiveAccountId(activeIdRef.current = null);
       setSyncedLibraries([]); // signed out — nothing to discover (LM-4)
       setStatus('disconnected');
     },
@@ -1551,12 +1625,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const activated = beginActivating();
       setStatus('syncing');
       setError(null);
-      if (activeIdRef.current !== id || !isListOf(id)) {
-        if (activeIdRef.current !== id) leaveActive();
-        // The list here is still another account's, so nothing on it is new to this one.
-        patchRow(id, {sentLibraries: storedLibraries() ?? blobRef.current.libraries, sentLibraryIds: undefined});
-      }
-      commitActiveId(id);
+      takeList(id);
       tokensRef.current.set(id, tok);
       try {
         const row = indexRef.current.find((candidate) => candidate.id === id);
@@ -1582,7 +1651,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const synced = await reconcileSettings(tok, false, () => unsentLibraries(id), () => mounted.current && inUse(tok));
         if (!synced) return;
         const {updatedAt, sent} = synced;
-        patchRow(id, {lastServerUpdatedAt: updatedAt, needsSignIn: false, sentLibraries: sent, sentLibraryIds: undefined, unsentLibraries: undefined, removedLibraryIds: undefined});
+        patchRow(id, {lastServerUpdatedAt: updatedAt, needsSignIn: false, sentLibraries: sent, sentLibraryIds: undefined, borrowed: undefined, ...NOTHING_UNSENT});
         setLastSyncedAt(updatedAt);
         setStatus('connected');
         setIdentityExpired(false);
@@ -1607,7 +1676,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activated();
       }
     },
-    [commitActiveId, reconcileSettings, patchRow, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity, inUse],
+    [takeList, reconcileSettings, patchRow, accountUrlDefault, unsentLibraries, presentBridgedIdentity, inUse],
   );
   activateRef.current = activate;
 
@@ -1624,6 +1693,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // account ever connected (nothing in the index at connect time). A later
       // sign-in must not push the current — previously active — account's blob.
       const firstAccount = indexRef.current.length === 0;
+      let before: Library[] = [];
       setStatus('syncing');
       setError(null);
       try {
@@ -1644,9 +1714,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           };
           await storeKey(id, tok);
           tokensRef.current.set(id, tok);
-          if (activeIdRef.current !== id) leaveActive();
           upsertRow(row);
-          commitActiveId(id);
+          takeList(id);
           setToken(null);
           setIdentityOnly(true);
           setLastSyncedAt(null);
@@ -1679,8 +1748,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const slot = asked ? slotOf(who) : undefined;
         const unsent = slot ? unsentLibraries(slot.id) : {unsent: [], removed: [], edited: []};
         const synced = await reconcileSettings(tok, firstAccount, () => unsent, () => { // validates (401 ⇒ AccountError)
-          if (arriving.current !== tok) keepUnsent();
-          arriving.current = tok;
+          before = librariesRef.current;
+          arriving.current = tok; // until the key is stored, its list is shown here but not stored
           return true;
         });
         const updatedAt = synced?.updatedAt ?? null;
@@ -1700,11 +1769,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         };
         await storeKey(id, tok);
         tokensRef.current.set(id, tok);
+        if (arriving.current === tok && !isListOf(id)) keepUnsent();
         upsertRow(row);
         const result = {ok: true, name: persona?.name || persona?.email || null};
         if (arriving.current !== tok) return result; // the person chose another account meanwhile
         commitActiveId(id);
         arriving.current = null;
+        storeLibraries?.();
         setIdentityOnly(false);
         setToken(tok);
         setLastSyncedAt(updatedAt);
@@ -1720,6 +1791,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           if (arriving.current === tok) {
             // Its settings are here but its key can't be stored: go back to who was here.
             arriving.current = null;
+            replaceLibraries((keeper?.current?.owns() ? storedLibraries() : null) ?? before);
             const id = activeIdRef.current;
             const key = id && tokensRef.current.get(id);
             if (id && key) await activateRef.current(id, key);
@@ -1736,7 +1808,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activated();
       }
     },
-    [client, reconcileSettings, storeKey, upsertRow, patchRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, unsentLibraries, keepUnsent, leaveActive, presentBridgedIdentity],
+    [client, reconcileSettings, storeKey, upsertRow, patchRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, unsentLibraries, keepUnsent, takeList, replaceLibraries, storeLibraries, keeper, presentBridgedIdentity],
   );
 
   /**
@@ -1906,14 +1978,22 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // started — in either case the queued blob is no longer ours to push.
       if (json === lastSyncedBlob.current || activatingDepth.current > 0) return;
       setStatus('syncing');
-      // Another window may have changed the stored list, which is what counts. If it is
-      // another account's by now, this one's stays as it was sent last.
-      const own = activeIdRef.current !== null && isListOf(activeIdRef.current);
-      const sent = makeSyncBlob(preferences, (own ? storedLibraries() : librariesIn(lastSyncedBlob.current)) ?? libraries);
-      client
-        .putSettings(token, sent as unknown as Record<string, unknown>)
+      const sender = activeIdRef.current;
+      if (sender && indexRef.current.find((row) => row.id === sender)?.borrowed) {
+        void activateRef.current(sender, token); // reads its list first, then sends what is new
+        return;
+      }
+      const own = isListOf(sender);
+      const sending = async (): Promise<{updatedAt: string | null; sent: SyncBlob; all?: boolean} | undefined> => {
+        if (sender && !own) return sendNoted(sender, token, () => mounted.current && inUse(token) && activatingDepth.current === 0);
+        // Another window may have changed the stored list, which is what counts.
+        const sent = makeSyncBlob(preferences, storedLibraries() ?? libraries);
+        return {...await client.putSettings(token, sent as unknown as Record<string, unknown>), sent};
+      };
+      sending()
         .then((res) => {
-          if (!inUse(token)) return;
+          if (!res || !inUse(token)) return;
+          const {sent} = res;
           lastSyncedBlob.current = JSON.stringify(sent);
           setLastSyncedAt(res.updatedAt);
           setStatus('connected');
@@ -1921,6 +2001,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           // Keep the discovery list in step with what the account now holds (LM-4).
           setSyncedLibraries(sent.libraries);
           const aid = activeIdRef.current;
+          // Show what the server's list had besides, unless more was done here meanwhile.
+          if (res.all && mounted.current && !isListOf(aid) && activatingDepth.current === 0) {
+            lastSyncedBlob.current = JSON.stringify(makeSyncBlob(sent.preferences, replaceLibraries(sent.libraries)));
+          }
           if (aid && mounted.current) {
             patchRow(aid, {lastServerUpdatedAt: res.updatedAt, ...(own && isListOf(aid) ? {sentLibraries: sent.libraries, sentLibraryIds: undefined} : {})});
           }
@@ -1937,7 +2021,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         });
     }, 1200);
     return () => clearTimeout(id);
-  }, [token, preferences, libraries, client, patchRow, inUse]);
+  }, [token, preferences, libraries, client, patchRow, inUse, sendNoted, replaceLibraries]);
 
   const signIn = useCallback(() => {
     const state = rand();
@@ -2073,15 +2157,14 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         chosen.current = null;
         if (!indexRef.current.some((r) => r.id === id)) return; // removed meanwhile
         if (!tok) {
-          leaveActive();
-          commitActiveId(id);
+          takeList(id);
           refuse(id);
           return;
         }
         await activateRef.current(id, tok);
       })();
     },
-    [clearIdentity, commitActiveId, leaveActive, refuse],
+    [clearIdentity, takeList, refuse],
   );
 
   const keyOf = useCallback(async (id: string): Promise<string | null> => {

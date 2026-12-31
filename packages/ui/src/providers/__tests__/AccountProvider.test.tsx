@@ -2006,6 +2006,218 @@ describe('AccountProvider — signing in again', () => {
       expect(names(onServer())).toEqual(['My Library', 'Renamed']);
     });
 
+    describe('with another account in each window', () => {
+      const HOME = {id: 'home', icon: '🏠', name: 'Home', serverUrl: 'https://home.example'};
+      const WORK = ['My Library', 'Shared'];
+      const PERSONAL = ['My Library', 'Home'];
+      const listOf = (tok: string): Listed[] => serverBlobs.get(tok)!.settings.libraries as Listed[];
+      const work = (): string[] => names(listOf('tok-work'));
+      const personal = (): string[] => names(listOf('tok-personal'));
+      const stored = (): string[] => names((JSON.parse(localStorage.getItem('openbook.libraries')!) as Array<Listed & {onlyHere?: true}>).filter((lib) => !lib.onlyHere));
+      const shown = (result: App): string[] => names(result.current.library.libraries);
+      const quiet = async (): Promise<void> => {
+        await act(() => vi.advanceTimersByTimeAsync(1_300));
+        await act(() => vi.advanceTimersByTimeAsync(100)); // for what an answer sets off
+      };
+      beforeEach(() => void vi.useFakeTimers({shouldAdvanceTime: true}));
+      afterEach(() => void vi.useRealTimers());
+      const using = async (result: App, tok: string): Promise<void> => {
+        await waitFor(() => expect(result.current.account.token).toBe(tok));
+        await waitFor(() => expect(result.current.account.status).toBe('connected'));
+      };
+      const change: Record<string, (result: App) => void> = {
+        add: (result) => act(() => void result.current.library.addLibrary(RECIPES)),
+        connect: (result) => connect(result, RECIPES),
+        remove: (result) => act(() => result.current.library.removeLibrary(result.current.library.libraries[1].id)),
+        rename: (result) => act(() => result.current.library.updateLibrary(result.current.library.libraries[1].id, {name: 'Renamed'})),
+        move: (result) => act(() => result.current.library.updateLibrary(result.current.library.libraries[1].id, {serverUrl: 'https://moved.example'})),
+      };
+      /** On the web the providers stay when another library is opened; in the app they start anew. */
+      const windowOf = (stays: boolean): App =>
+        stays ? renderHook(() => ({account: useAccount(), library: useLibrary()}), {wrapper: makeWrapper()}).result : app();
+      /** Work in both windows, then Personal in the first one. */
+      const apart = async (stays = false): Promise<[App, App]> => {
+        serverBlobs.set('tok-personal', {settings: {libraries: [LOCAL, HOME]}, updatedAt: new Date().toISOString()});
+        const one = windowOf(stays);
+        await signIn(one);
+        const two = windowOf(stays);
+        await settled(two);
+        act(() => one.current.account.submitCode('tok-personal'));
+        await using(one, 'tok-personal');
+        expect([shown(one), shown(two), stored()]).toEqual([PERSONAL, WORK, PERSONAL]);
+        return [one, two];
+      };
+
+      it.each([
+        ['add', false, [...WORK, 'Recipes']],
+        ['add', true, [...WORK, 'Recipes']],
+        ['connect', true, [...WORK, 'Recipes']],
+        ['remove', false, ['My Library']],
+        ['remove', true, ['My Library']],
+        ['rename', false, ['My Library', 'Renamed']],
+        ['move', false, WORK],
+      ])('%s: reaches the account of its own window (stays: %s)', async (what, stays, after) => {
+        const [one, two] = await apart(stays);
+        change[what](two);
+        expect(shown(two)).toEqual(after);
+        await quiet();
+        expect([work(), personal()]).toEqual([after, PERSONAL]);
+        if (what === 'move') expect(listOf('tok-work')[1].serverUrl).toBe('https://moved.example');
+        expect([shown(two), stored()]).toEqual([after, PERSONAL]);
+        if (what !== 'connect') expect(shown(one)).toEqual(PERSONAL); // the test's windows open libraries together
+        else expect(two.current.library.library).toMatchObject(RECIPES);
+        cleanup();
+        const again = app();
+        await using(again, 'tok-personal');
+        await quiet();
+        expect([shown(again)[1], work(), personal()]).toEqual(['Home', after, PERSONAL]);
+      }, 15_000);
+
+      it('connect: reaches the account of its own window, though the next one starts with the other', async () => {
+        const [, two] = await apart();
+        change.connect(two);
+        await using(two, 'tok-personal');
+        await quiet();
+        expect([work(), personal()]).toEqual([[...WORK, 'Recipes'], PERSONAL]);
+        expect(two.current.library.library.serverUrl).toBe(RECIPES.serverUrl);
+        expect(shown(two).slice(0, 2)).toEqual(PERSONAL);
+      }, 15_000);
+
+      it('connect: waits for its account when that can’t be reached', async () => {
+        const [, two] = await apart();
+        failSettingsGet.add('tok-work');
+        change.connect(two);
+        await using(two, 'tok-personal');
+        await quiet();
+        expect([work(), personal()]).toEqual([WORK, PERSONAL]);
+        failSettingsGet.clear();
+        act(() => two.current.account.setActiveAccount(readIndex().find((row) => row.email === 'work@corp.example')!.id));
+        await settled(two);
+        expect([work(), personal()]).toEqual([[...WORK, 'Recipes'], PERSONAL]);
+      }, 15_000);
+
+      it.each(['add', 'remove', 'rename'])('%s: in the window whose list is stored reaches only its account', async (what) => {
+        const [one, two] = await apart();
+        change[what](one);
+        await quiet();
+        const after = {add: [...PERSONAL, 'Recipes'], remove: ['My Library'], rename: ['My Library', 'Renamed']}[what];
+        expect([work(), personal(), stored(), shown(one), shown(two)]).toEqual([WORK, after, after, after, WORK]);
+      }, 15_000);
+
+      it('several changes reach the account beside what another device did', async () => {
+        const [, two] = await apart();
+        elsewhere([...listOf('tok-work'), {...RECIPES, id: 'garden', name: 'Garden', serverUrl: 'https://garden.example'}]);
+        change.add(two);
+        change.rename(two);
+        await quiet();
+        expect([work(), personal()]).toEqual([['My Library', 'Renamed', 'Garden', 'Recipes'], PERSONAL]);
+        expect(shown(two)).toEqual(work());
+        act(() => two.current.library.removeLibrary(two.current.library.libraries.find((lib) => lib.name === 'Recipes')!.id));
+        await quiet();
+        expect([work(), personal(), stored()]).toEqual([['My Library', 'Renamed', 'Garden'], PERSONAL, PERSONAL]);
+      }, 15_000);
+
+      it('a window that syncs takes the stored list over, and the other keeps what it just did', async () => {
+        const [one, two] = await apart();
+        change.add(one);
+        change.remove(two);
+        act(() => two.current.account.syncNow());
+        await settled(two);
+        await quiet();
+        expect([work(), personal()]).toEqual([['My Library'], [...PERSONAL, 'Recipes']]);
+        expect([shown(one), shown(two), stored()]).toEqual([[...PERSONAL, 'Recipes'], ['My Library'], ['My Library']]);
+      }, 15_000);
+
+      it.each([false, true])('signed out in the first window (stays: %s)', async (stays) => {
+        const one = windowOf(stays);
+        await signIn(one);
+        const two = windowOf(stays);
+        await settled(two);
+        act(() => one.current.account.signOut());
+        await waitFor(() => expect(one.current.account.activeAccountId).toBeNull());
+        change.remove(one); // from this device's list
+        change.add(two); // to the account
+        expect([shown(one), shown(two), stored()]).toEqual([['My Library'], [...WORK, 'Recipes'], ['My Library']]);
+        await quiet();
+        expect(work()).toEqual([...WORK, 'Recipes']);
+        expect([shown(one), shown(two), stored()]).toEqual([['My Library'], [...WORK, 'Recipes'], ['My Library']]);
+      }, 15_000);
+
+      it('signed out in the first window: connecting in the second still reaches its account', async () => {
+        const one = app();
+        await signIn(one);
+        const two = app();
+        await settled(two);
+        act(() => one.current.account.signOut());
+        await waitFor(() => expect(one.current.account.activeAccountId).toBeNull());
+        change.connect(two);
+        await quiet();
+        expect(work()).toEqual([...WORK, 'Recipes']);
+        expect(two.current.account.activeAccountId).toBeNull();
+      }, 15_000);
+
+      it('signed out in the second window, while the first one signs in', async () => {
+        const one = app();
+        const two = app();
+        await signIn(one);
+        change.add(two);
+        await quiet();
+        expect([work(), stored(), shown(one), shown(two)]).toEqual([WORK, WORK, WORK, ['My Library', 'Recipes']]);
+      }, 15_000);
+
+      it('signing out in the second window leaves the first one’s account and list in use', async () => {
+        const [one, two] = await apart();
+        failSettingsGet.add('tok-personal');
+        act(() => two.current.account.signOut());
+        await waitFor(() => expect(two.current.account.accounts).toHaveLength(1));
+        change.add(one);
+        await quiet();
+        expect([work(), personal(), stored()]).toEqual([WORK, [...PERSONAL, 'Recipes'], [...PERSONAL, 'Recipes']]);
+      }, 15_000);
+
+      it('a change after moving to an account that can’t be reached takes nothing along', async () => {
+        serverBlobs.set('tok-personal', {settings: {libraries: [LOCAL, HOME]}, updatedAt: new Date().toISOString()});
+        const result = app();
+        act(() => result.current.account.submitCode('tok-personal'));
+        await using(result, 'tok-personal');
+        const id = result.current.account.activeAccountId!;
+        await signIn(result);
+        failSettingsGet.add('tok-personal');
+        act(() => result.current.account.setActiveAccount(id));
+        await waitFor(() => expect(result.current.account.status).toBe('error'));
+        change.add(result);
+        const asked = (): number => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/settings')).length;
+        const before = asked();
+        for (let i = 0; i < 6; i++) await quiet();
+        expect(asked() - before).toBe(1); // it waits for the next change
+        failSettingsGet.clear();
+        act(() => result.current.library.updateLibrary('local', {icon: '🎈'}));
+        await quiet();
+        await using(result, 'tok-personal');
+        expect([work(), personal()]).toEqual([WORK, [...PERSONAL, 'Recipes']]);
+      }, 15_000);
+
+      it('keeps a new name given just before another account is chosen', async () => {
+        const [one] = await apart();
+        change.rename(one);
+        act(() => one.current.account.setActiveAccount(readIndex().find((row) => row.email === 'work@corp.example')!.id));
+        await settled(one);
+        act(() => one.current.account.setActiveAccount(readIndex().find((row) => row.email !== 'work@corp.example')!.id));
+        await using(one, 'tok-personal');
+        expect([work(), personal()]).toEqual([WORK, ['My Library', 'Renamed']]);
+      }, 15_000);
+    });
+
+    it.each([['name', {name: 'Kept'}], ['address', {serverUrl: 'https://kept.example'}]])('is sent once it gets a new %s, though it was listed only because it is open', async (_what, patch) => {
+      const result = app();
+      await signIn(result);
+      act(() => setServerUrlOverride(RECIPES.serverUrl));
+      await settled(result);
+      expect(names(onServer())).toEqual(['My Library', 'Shared']);
+      act(() => result.current.library.updateLibrary(result.current.library.library.id, patch));
+      await sent(() => expect(onServer()).toEqual([LOCAL, SHARED, expect.objectContaining(patch)]));
+    });
+
     it('goes to the account in use, not to the next one', async () => {
       const result = app();
       await signIn(result);

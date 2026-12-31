@@ -29,7 +29,7 @@ export async function libraryAnswers(url: string, signal: AbortSignal): Promise<
     if (res.type === 'opaqueredirect') return 'unknown';
     return res.ok && (await res.text()).trim() === 'ok' ? 'yes' : 'no';
   } catch {
-    return limit.signal.aborted || canRead() ? 'no' : 'unknown';
+    return canRead() ? 'no' : 'unknown';
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', stop);
