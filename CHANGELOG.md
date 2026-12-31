@@ -1,3 +1,14 @@
+## 4.9.1 (2026-12-31)
+
+### 🩹 Fixes
+
+- extensions run only in the library on this computer ([#579](https://github.com/lab255/OpenBook/pull/579))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.9.0 (2026-12-31)
 
 ### 🚀 Features
