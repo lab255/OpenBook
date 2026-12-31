@@ -369,6 +369,18 @@ describe('the version of who can open what', () => {
   });
 });
 
+it('says everything but the version where a browser has no way to make one', async () => {
+  const {accessVersion, ...all} = await accessSummary(f.store);
+  expect(accessVersion).toEqual(expect.any(String));
+  const {crypto} = globalThis;
+  vi.stubGlobal('crypto', {randomUUID: () => crypto.randomUUID()});
+  try {
+    expect(await accessSummary(f.store)).toEqual(all);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('every instance setting is either in the summary or grants nothing', () => {
   // The compiler asks for a new one here. Settings under other keys have no such list: today only
   // `agentApi` lets something in, and a second one like it would not fail a test.

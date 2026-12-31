@@ -211,7 +211,7 @@ export interface AccessSummary {
   /** Of everything that decides who can open the pages and rows: the pages, their settings and the
    *  people they are shared with. Rows that only go with their page, such as an entry in a form,
    *  are not in it. Where it is the same, so is what each page and row in both opens to. Absent on
-   *  an older server. */
+   *  an older server, and in a browser without a safe connection. */
   accessVersion?: string;
   /** How many pages and rows a visitor who isn't signed in can't open, whatever {@link defaultVisibility} says. */
   closedPages: number;

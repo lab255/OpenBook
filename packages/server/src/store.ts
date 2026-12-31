@@ -1193,15 +1193,18 @@ function addedAbove(nodes: AccessNodes, id: string, library: EffectiveVisibility
 }
 
 /** Everything that decides who can open what, apart from rows that only go with their page. */
-async function versionOf(library: EffectiveVisibility, databases: Array<{id: string; page_id: string}>, nodes: AccessNodes): Promise<string> {
+async function versionOf(library: EffectiveVisibility, databases: Array<{id: string; page_id: string}>, nodes: AccessNodes): Promise<string | undefined> {
+  // Not from `node:crypto`: the store also runs in a browser, which has this only on a safe
+  // connection. Without it nothing is said, and the app asks once more than it had to.
+  const subtle = globalThis.crypto.subtle as SubtleCrypto | undefined;
+  if (!subtle) return undefined;
   const settings: string[] = [];
   for (const {id, up, row, visibility, visibilityUnder, ownAccess, trashed, grants} of nodes.values()) {
     if (row && visibility === 'inherit' && !visibilityUnder && !ownAccess && grants.length === 0) continue;
     settings.push(JSON.stringify([id, up, visibility, visibilityUnder, ownAccess, trashed, grants.map((one) => JSON.stringify(one)).sort()]));
   }
   const all = JSON.stringify([library, databases.map(({id, page_id}) => [id, page_id]), settings.sort()]);
-  // Not from `node:crypto`: the store also runs in a browser.
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(all));
+  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(all));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
