@@ -66,6 +66,13 @@ export interface CliOverrides {
   viewerReader?: string;
 }
 
+/** Reads a setting and takes it out of the environment, so that it isn't passed on to any program. */
+function take(name: string): string | undefined {
+  const value = process.env[name];
+  delete process.env[name];
+  return value || undefined;
+}
+
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
@@ -107,13 +114,17 @@ async function openExisting(dataDir: string, overrides: CliOverrides): Promise<D
 }
 
 export async function runCli(overrides: CliOverrides = {}): Promise<void> {
-  const databaseUrl = process.env.OPENBOOK_DATABASE_URL || process.env.DATABASE_URL || undefined;
+  const [openbookUrl, plainUrl] = [take('OPENBOOK_DATABASE_URL'), take('DATABASE_URL')];
+  const databaseUrl = openbookUrl ?? plainUrl;
   const dataDir = flag('data-dir') || process.env.OPENBOOK_DATA_DIR;
   const bookDir = flag('book-dir') || process.env.OPENBOOK_BOOK_DIR;
-  const accessToken = flag('access-token') || process.env.OPENBOOK_ACCESS_TOKEN;
+  const accessTokenSetting = take('OPENBOOK_ACCESS_TOKEN');
+  const accessToken = flag('access-token') || accessTokenSetting;
   const socketPath = flag('socket') || process.env.OPENBOOK_SOCKET;
   const ableOauthClientId = process.env.ABLE_OAUTH_CLIENT_ID || undefined;
-  const ableOauthClientSecret = process.env.ABLE_OAUTH_CLIENT_SECRET || undefined;
+  const ableOauthClientSecret = take('ABLE_OAUTH_CLIENT_SECRET');
+  const librarySyncToken = take('OPENBOOK_WORKSPACE_SYNC_TOKEN');
+  const localOwnerSecret = take('OPENBOOK_LOCAL_OWNER_SECRET');
 
   const bind = flag('bind') || process.env.OPENBOOK_BIND;
   let host = flag('host');
@@ -231,6 +242,8 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     onListening,
     ableOauthClientId,
     ableOauthClientSecret,
+    librarySyncToken,
+    localOwnerSecret,
     ableOauthIssuer: process.env.ABLE_OAUTH_ISSUER || undefined,
     ableOauthDiscoveryUrl: process.env.ABLE_OAUTH_DISCOVERY_URL || undefined,
     databaseUrl,

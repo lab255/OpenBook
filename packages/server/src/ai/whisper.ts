@@ -1,10 +1,10 @@
-import {spawn} from 'node:child_process';
 import {constants} from 'node:fs';
 import {access, mkdtemp, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type {AiStatus, AiTranscriptionResult} from '@book.dev/sdk';
 import type {TranscriptionEngine, TranscribeOptions} from './providers';
+import {startProgram} from '../programs';
 import {isPinnedCurrent} from './pinnedDownload';
 import {ManagedRuntime} from './runtime';
 import {type RuntimeTool, WHISPER_MODEL_PIN} from './runtimeManifest';
@@ -44,7 +44,7 @@ export async function executable(command: string, platform: string = process.pla
 export async function runWhisperProcess(command: string, args: string[], signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, {stdio: 'ignore', shell: false});
+    const child = startProgram('speech', command, args, {stdio: 'ignore'});
     const abort = () => { child.kill('SIGKILL'); };
     signal.addEventListener('abort', abort, {once: true});
     if (signal.aborted) abort();
