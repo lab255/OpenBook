@@ -25,22 +25,41 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, {recursive: true, force: true}); });
 
+/** Only a pure `import type` may name the module that starts programs, in whatever way it is written. */
+const typesOnly = /\bimport\s+type\s+(\{[^}]*\}|\*\s*as\s+\w+|(?!from\b)\w+)\s*from\s*(['"])(node:)?child_process\2/g;
+const startsPrograms = (source: string): boolean =>
+  /(['"`])(node:)?(child_process|cluster)\1|Bun\.(spawn|\$)|from\s*['"]bun['"]/.test(source.replace(typesOnly, ''));
+
+it.each(['node:child_process', 'child_process'].flatMap((from) => [
+  `import {spawn} from '${from}';`, `import {spawn} from "${from}"`, `import{spawn}from'${from}'`,
+  `import {\n  spawn,\n  type ChildProcess,\n} from '${from}';`, `import {type ChildProcess, spawn} from '${from}';`, `import {type ChildProcess} from '${from}';`,
+  `import programs from '${from}';`, `import type from '${from}';`, `import programs, {spawn} from '${from}';`, `import * as programs from '${from}';`,
+  `import {spawn}\n  from\n  '${from}';`, `import '${from}';`,
+  `import type {ChildProcess} from '${from}';\nimport {spawn} from '${from}';`, `import type {A} from './a'\nimport {spawn} from '${from}'`,
+  `export {spawn} from '${from}';`, `export {\n  spawn,\n} from '${from}';`, `export * from '${from}';`, `export * as programs from '${from}';`,
+  `const {spawn} = require('${from}');`, `require( "${from}" ).spawn('x');`, `createRequire(import.meta.url)('${from}');`, `import programs = require('${from}');`,
+  `const {spawn} = await import('${from}');`, `await import(\n  \`${from}\`\n);`, `await import(/* later */ '${from}');`, `process.getBuiltinModule('${from}');`,
+]))('sees that a file can start programs: %j', (source) => expect(startsPrograms(source)).toBe(true));
+
+it.each(['node:child_process', 'child_process'].flatMap((from) => [
+  `import type {ChildProcess} from '${from}';`, `import type {\n  ChildProcess,\n  SpawnOptions,\n} from "${from}";`, `import type * as programs from '${from}';`, `import type programs from '${from}';`,
+]))('lets a file use the types alone: %j', (source) => expect(startsPrograms(source)).toBe(false));
+
 it('starts programs in one place only, which says what they get', () => {
   const sources = ['src', '../mcp/src', '../sdk/src'].flatMap((root) => globSync(`${root}/**/*.{ts,mts,js,mjs}`))
     .filter((file) => !/\.(test|pg|bench|fixture|diagnostic)\.|testUtils/.test(file));
   expect(sources).toContain(join('src', 'programs.ts'));
-  const starts = /^import (?!type ).*child_process|(import|require)\(['"](node:)?child_process|from ['"](node:)?cluster['"]|Bun\.(spawn|\$)|from ['"]bun['"]/m;
-  expect(sources.filter((file) => starts.test(readFileSync(file, 'utf8')))).toEqual([join('src', 'programs.ts')]);
+  expect(sources.filter((file) => startsPrograms(readFileSync(file, 'utf8')))).toEqual([join('src', 'programs.ts')]);
   // External tools have a list of their own.
   expect(sources.filter((file) => /new StdioClientTransport/.test(readFileSync(file, 'utf8')))).toEqual([join('src', 'ai', 'mcpClients.ts')]);
   expect(readFileSync(join('src', 'ai', 'mcpClients.ts'), 'utf8')).toMatch(/new StdioClientTransport\(\{[^}]*\benv,/);
 });
 
 it('gives a program what it needs, and nothing of the library’s own', () => {
-  const needed = {PATH: '/bin', HOME: '/home/me', TMPDIR: '/tmp', LANG: 'de_DE.UTF-8', LC_ALL: 'C', https_proxy: 'http://proxy', NO_PROXY: 'localhost', SSL_CERT_FILE: '/ca.pem'};
+  const needed = {PATH: '/bin', HOME: '/home/me', TMPDIR: '/tmp', LANG: 'de_DE.UTF-8', LC_ALL: 'C', https_proxy: 'http://proxy', NO_PROXY: 'localhost', SSL_CERT_FILE: '/ca.pem', NIX_SSL_CERT_FILE: '/nix.pem'};
   const windows = {Path: 'C:\\bin', SystemRoot: 'C:\\Windows', PATHEXT: '.EXE', TEMP: 'C:\\Temp', UserProfile: 'C:\\me', 'ProgramFiles(x86)': 'C:\\x86'};
   const speech = {WHISPER_ARG_THREADS: '4', GGML_METAL_PATH_RESOURCES: '/metal', CUDA_VISIBLE_DEVICES: '0'};
-  const localAi = {HF_HOME: '/models', HF_TOKEN: 'for-models', VIRTUAL_ENV: '/venv', PYENV_ROOT: '/pyenv'};
+  const localAi = {HF_HOME: '/models', HF_TOKEN: 'for-models', VIRTUAL_ENV: '/venv', PYENV_ROOT: '/pyenv', ASDF_PYTHON_VERSION: '3.12.1'};
   const all = {...needed, ...windows, ...speech, ...localAi, ...own, PGPASSWORD: 'x', OPENBOOK_DATA_DIR: '/data', GITHUB_TOKEN: 'x', NODE_OPTIONS: '--inspect'};
   expect(programEnv('unpacking', all)).toEqual({...needed, ...windows});
   expect(programEnv('speech', all)).toEqual({...needed, ...windows, ...speech});
