@@ -17,6 +17,7 @@ mod tests;
 mod tls;
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,7 +28,7 @@ use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{watch, Mutex as AsyncMutex};
 
 use crate::ipc::{self, ConnInfo, StreamMessage};
 use door::Door;
@@ -101,9 +102,12 @@ pub struct Direct {
     conn: ConnInfo,
     key: CurrentKey,
     parts: AsyncMutex<Option<Parts>>,
+    /// The page has said that no sign-out waits for the library to hear it. Until then the door
+    /// stays closed, and because this isn't stored, that holds again after each start.
+    may_open: watch::Sender<bool>,
     /// The same door, for the moments in which nothing can be waited for.
     door: Mutex<Option<Arc<Door>>>,
-    requests: Mutex<HashMap<String, tokio::task::AbortHandle>>,
+    requests: Arc<Requests>,
 }
 
 #[derive(Clone)]
@@ -114,7 +118,7 @@ struct Parts {
 
 impl Direct {
     pub fn new(conn: ConnInfo, key: CurrentKey) -> Self {
-        Self { store: Arc::new(SystemStore), conn, key, parts: AsyncMutex::default(), door: Mutex::default(), requests: Mutex::default() }
+        Self { store: Arc::new(SystemStore), conn, key, parts: AsyncMutex::default(), may_open: watch::channel(false).0, door: Mutex::default(), requests: Arc::default() }
     }
 
     /// The door and the way out, made at the first use: until then the key store isn't
@@ -134,11 +138,11 @@ impl Direct {
         let desk = Desk::new(move |event| {
             let _ = windows.emit("openbook://direct", event);
         });
-        let remove = Box::new(move |device: String| -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        let remove = Box::new(move |device: String| -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>> {
             let conn = conn.clone();
             Box::pin(async move { remove_device(conn, device).await })
         });
-        let door = Door::new(identity.clone(), self.store.clone(), way, self.key.clone(), desk, remove)?;
+        let door = Door::new(identity.clone(), self.store.clone(), way, self.key.clone(), self.may_open.subscribe(), desk, remove)?;
         tokio::spawn(door.clone().run());
         *self.door.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(door.clone());
         let made = Parts { door, reach: Reach::new(identity, self.store.clone()) };
@@ -147,18 +151,11 @@ impl Direct {
     }
 }
 
-/// The computer was let in, but its person said No, or went away: it goes again, also if the
-/// library is just being restarted.
-async fn remove_device(conn: ConnInfo, device: String) {
-    for _ in 0..30 {
-        let (conn, path) = (conn.clone(), format!("/api/devices/{device}"));
-        let asked = tauri::async_runtime::spawn_blocking(move || ipc::as_owner(&conn, "DELETE", &path, None, None)).await;
-        if matches!(&asked, Ok(Ok((status, answer))) if is_gone(*status, answer)) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
-    eprintln!("[door] a computer that wasn't confirmed is still in the library's list: {device}");
+/// Takes a computer out of the library again. Says whether it is gone.
+async fn remove_device(conn: ConnInfo, device: String) -> bool {
+    let path = format!("/api/devices/{device}");
+    let asked = tauri::async_runtime::spawn_blocking(move || ipc::as_owner(&conn, "DELETE", &path, None, None)).await;
+    matches!(&asked, Ok(Ok((status, answer))) if is_gone(*status, answer))
 }
 
 /// A library that is just starting doesn't know its door yet, and can't remove anything.
@@ -196,7 +193,7 @@ pub async fn direct_let_in(app: AppHandle, direct: State<'_, Direct>, library: S
     crate::remember_direct_door(&app);
     // A library that is just starting says so soon.
     for _ in 0..50 {
-        if let Some(key) = parts.door.key() {
+        if let Some(key) = parts.door.key().filter(|_| parts.door.may_open()) {
             match parts.door.state(&key).await {
                 Ok(state) if state.may_pair() => {
                     if !parts.door.desk.is_open() {
@@ -214,7 +211,7 @@ pub async fn direct_let_in(app: AppHandle, direct: State<'_, Direct>, library: S
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     parts.door.desk.close();
-    Err(Fault::Unreachable)
+    Err(if parts.door.may_open() { Fault::Unreachable } else { Fault::NoOwner })
 }
 
 #[tauri::command]
@@ -237,30 +234,18 @@ pub async fn direct_check_number(app: AppHandle, direct: State<'_, Direct>, type
 #[tauri::command]
 pub async fn direct_allow(app: AppHandle, direct: State<'_, Direct>, who: Value) -> Answer<()> {
     let door = direct.parts(&app).await?.door;
-    let key = door.key().ok_or(Fault::NotAdded)?;
-    let (request, device, computer) = door.desk.choose().ok_or(Fault::NotConnected)?;
     let conn = direct.conn.clone();
-    let added = tauri::async_runtime::spawn_blocking(move || add_device(&conn, &key, &device, &computer, who)).await;
-    let Ok(Some((id, list))) = added else {
-        door.desk.not_added(request);
-        return Err(Fault::NotAdded);
+    let add = |key: Arc<DoorKey>, device: Fingerprint, computer: String| async move {
+        tauri::async_runtime::spawn_blocking(move || add_device(&conn, &key, &device, &computer, who)).await.unwrap_or(false)
     };
-    let kept = door.keep_list(&list).is_ok();
-    if kept && door.desk.added(request, id.clone()) {
-        door.look();
-        return Ok(());
-    }
-    tokio::spawn(remove_device(direct.conn.clone(), id));
-    Err(Fault::NotConnected)
+    door.allow(add).await
 }
 
-fn add_device(conn: &ConnInfo, key: &DoorKey, device: &Fingerprint, computer: &str, who: Value) -> Option<(String, String)> {
+fn add_device(conn: &ConnInfo, key: &DoorKey, device: &Fingerprint, computer: &str, who: Value) -> bool {
     const PATH: &str = "/api/devices";
     let body = json!({"fingerprint": device, "name": computer, "for": who}).to_string();
     let proof = key.door_mark(unix_now(), "POST", PATH, body.as_bytes());
-    let (status, answer) = ipc::as_owner(conn, "POST", PATH, Some(&body), Some(&proof)).ok()?;
-    let answer: Value = serde_json::from_str(&answer).ok().filter(|_| (200..300).contains(&status))?;
-    Some((answer.get("id")?.as_str()?.into(), answer.get("list")?.as_str()?.into()))
+    matches!(ipc::as_owner(conn, "POST", PATH, Some(&body), Some(&proof)), Ok((200..=299, _)))
 }
 
 #[tauri::command]
@@ -276,6 +261,16 @@ pub async fn direct_look(direct: State<'_, Direct>) -> Answer<()> {
         door.look();
     }
     Ok(())
+}
+
+/// Whether a sign-out waits for the library to hear it. Not async, so that two calls are heeded
+/// in the order they came.
+#[tauri::command]
+pub fn direct_sign_out_waits(direct: State<'_, Direct>, waits: bool) {
+    direct.may_open.send_replace(!waits);
+    if let Some(door) = &*direct.door.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+        door.look();
+    }
 }
 
 /// Asks the computer behind `port` to let this one in. Shows the number to type there.
@@ -317,23 +312,52 @@ impl From<Connection> for Connected {
 
 #[tauri::command]
 pub async fn direct_connections(app: AppHandle, direct: State<'_, Direct>) -> Answer<Vec<Connected>> {
-    Ok(direct.parts(&app).await?.reach.connections()?.into_iter().map(Connected::from).collect())
+    Ok(direct.parts(&app).await?.reach.connections().await?.into_iter().map(Connected::from).collect())
 }
 
 #[tauri::command]
 pub async fn direct_forget(app: AppHandle, direct: State<'_, Direct>, id: String) -> Answer<()> {
-    direct.parts(&app).await?.reach.forget(&id)
+    direct.parts(&app).await?.reach.forget(&id).await
 }
 
 #[tauri::command]
 pub async fn direct_found_at(app: AppHandle, direct: State<'_, Direct>, id: String, port: u16) -> Answer<()> {
-    direct.parts(&app).await?.reach.found_at(&id, port)
+    direct.parts(&app).await?.reach.found_at(&id, port).await
+}
+
+/// The requests that are running, by the id that the page gave them.
+#[derive(Default)]
+struct Requests(Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>);
+
+impl Requests {
+    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, tauri::async_runtime::JoinHandle<()>>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Nothing is waited for before the request can be found here, so that whoever gives it up
+    /// again can't come too early.
+    fn start(self: &Arc<Self>, id: String, work: impl Future<Output = ()> + Send + 'static) {
+        let mut running = self.running();
+        let (all, its) = (self.clone(), id.clone());
+        let task = tauri::async_runtime::spawn(async move {
+            work.await;
+            all.running().remove(&its);
+        });
+        running.insert(id, task);
+    }
+
+    fn stop(&self, id: &str) {
+        if let Some(task) = self.running().remove(id) {
+            task.abort();
+        }
+    }
 }
 
 /// Asks a connected library for something. The answer comes in pieces, as from this app's own.
+/// Not async, like `api_request_stream`: commands that aren't are run in the order they came.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn direct_request(
+pub fn direct_request(
     app: AppHandle,
     direct: State<'_, Direct>,
     stream_id: String,
@@ -343,11 +367,15 @@ pub async fn direct_request(
     headers: Vec<(String, String)>,
     body: Option<String>,
     channel: Channel<StreamMessage>,
-) -> Answer<()> {
-    let reach = direct.parts(&app).await?.reach;
-    let task = tokio::spawn(async move {
+) {
+    direct.requests.start(stream_id, async move {
         let fail = |fault: Fault| {
             let _ = channel.send(StreamMessage::Error { message: fault.text().into() });
+        };
+        // The first use makes the door and the way out, which can take a while.
+        let reach = match app.state::<Direct>().parts(&app).await {
+            Ok(parts) => parts.reach,
+            Err(fault) => return fail(fault),
         };
         let mut answered = match reach.request(&library, &method, &path, &headers, body.unwrap_or_default()).await {
             Ok(answered) => answered,
@@ -368,22 +396,45 @@ pub async fn direct_request(
         }
         let _ = channel.send(StreamMessage::End);
     });
-    direct.requests.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(stream_id.clone(), task.abort_handle());
-    let _ = task.await;
-    direct.requests.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&stream_id);
-    Ok(())
 }
 
 #[tauri::command]
 pub fn direct_request_abort(direct: State<'_, Direct>, stream_id: String) {
-    if let Some(task) = direct.requests.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&stream_id) {
-        task.abort();
-    }
+    direct.requests.stop(&stream_id);
 }
 
 #[cfg(test)]
 mod answers {
-    use super::is_gone;
+    use super::{is_gone, Requests};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn a_request_can_be_given_up_from_the_moment_it_was_made() {
+        let requests = Arc::new(Requests::default());
+        let place = Arc::new(());
+        let held = place.clone();
+        requests.start("a".into(), async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        requests.stop("a"); // at once, whatever the request waits for first
+        for _ in 0..500 {
+            if Arc::strong_count(&place) == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(Arc::strong_count(&place), 1, "it gave its place back");
+        requests.start("b".into(), async {});
+        for _ in 0..500 {
+            if requests.running().is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("one that has ended is still there");
+    }
 
     #[test]
     fn a_library_that_is_still_starting_has_removed_nothing() {

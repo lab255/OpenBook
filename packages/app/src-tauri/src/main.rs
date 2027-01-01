@@ -1416,6 +1416,8 @@ fn main() {
             #[cfg(feature = "direct-door")]
             direct::direct_allow,
             #[cfg(feature = "direct-door")]
+            direct::direct_sign_out_waits,
+            #[cfg(feature = "direct-door")]
             direct::direct_refuse,
             #[cfg(feature = "direct-door")]
             direct::direct_look,

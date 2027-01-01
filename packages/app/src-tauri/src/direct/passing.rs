@@ -42,6 +42,8 @@ fn unescape(text: &str) -> Vec<u8> {
 pub fn target(asked: &str) -> Option<String> {
     let (path, query) = asked.split_once('?').map_or((asked, None), |(path, query)| (path, Some(query)));
     let lower = path.to_ascii_lowercase();
+    // As the library reads it, in which any letter can be written as its number.
+    let read = String::from_utf8_lossy(&unescape(path)).to_ascii_lowercase();
     if asked.len() > MAX_TARGET
         || !asked.bytes().all(|b| b.is_ascii_graphic())
         || asked.contains(['\\', '#', '"', '<', '>', '`', '{', '}', '|', '^'])
@@ -50,7 +52,7 @@ pub fn target(asked: &str) -> Option<String> {
         || ["%2e", "%2f", "%5c", "%00"].iter().any(|escaped| lower.contains(escaped))
         || !(path == "/health" || path.starts_with("/api/"))
         // The door's own calls, and who may connect. The library refuses them here as well.
-        || ["/api/door", "/api/devices"].iter().any(|own| lower.strip_prefix(own).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+        || ["/api/door", "/api/devices"].iter().any(|own| read.strip_prefix(own).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
     {
         return None;
     }
@@ -179,6 +181,7 @@ mod tests {
             "", "api/pages", "/", "/index.html", "/apis", "/api", "//api/pages", "/api//pages", "/api/./pages", "/api/a/../pages", "/api/..",
             "/api/a/%2e%2E/b", "/api/a%2Fb", "/api/a%5cb", "/api/a\\b", "/api/a#b", "/api/a b", "/api/a\r\nx", "/api/ä", "/api/%00",
             "http://127.0.0.1/api/pages", "/health/x", "/api/door", "/api/door/start", "/api/devices", "/API/devices", "/api/Devices/1", "/api/devices?x=1",
+            "/api/%64evices", "/api/%64oor/start", "/api/device%73/1", "/api/%44EVICES",
         ] {
             assert_eq!(target(bad), None, "{bad:?}");
         }

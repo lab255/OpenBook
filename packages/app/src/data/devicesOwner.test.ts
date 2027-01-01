@@ -5,14 +5,22 @@ const h = vi.hoisted(() => ({
   answer: (() => 200) as (owner: string | null) => number | Promise<number>,
   said: [] as Array<string | null>,
   looked: 0,
+  /** What the door and the library were told, in order. */
+  order: [] as string[],
 }));
-vi.mock('@tauri-apps/api/core', () => ({invoke: async () => void h.looked++}));
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: async (command: string, args?: {waits: boolean}) => {
+    if (command === 'direct_look') h.looked++;
+    else h.order.push(`${command} ${args?.waits}`);
+  },
+}));
 vi.mock('@book.dev/ui', () => ({useAccount: vi.fn()}));
 vi.mock('./ipc', () => ({
   tauriFetch: async (_path: string, init: RequestInit) => {
     const {devicesOwner} = JSON.parse(init.body as string) as {devicesOwner: string | null};
     expect(new Headers(init.headers).has('X-OpenBook-Identity')).toBe(devicesOwner !== null);
     h.said.push(devicesOwner);
+    h.order.push(`library ${devicesOwner}`);
     return new Response(null, {status: await h.answer(devicesOwner)});
   },
 }));
@@ -34,7 +42,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => void store.set(key, value),
     removeItem: (key: string) => void store.delete(key),
   });
-  Object.assign(h, {answer: () => 200, said: [], looked: 0});
+  Object.assign(h, {answer: () => 200, said: [], looked: 0, order: []});
   inUse = 'ada';
   start();
 });
@@ -111,11 +119,97 @@ it('tells it again later if they weren’t the owner yet', async () => {
   expect(h.said).toEqual([who('ada'), who('ada')]);
 });
 
-it('leaves a library alone that lets no computers in', async () => {
+it('keeps a sign-out for a library that was started without a door', async () => {
+  kept.inUse(true);
+  await settle();
+  h.answer = () => 404;
+  inUse = null;
+  kept.left(who('ada'));
+  kept.inUse(false);
+  await settle(1_000);
+  expect(h.said[0]).toBe(who('ada'));
+  expect(new Set(h.said.slice(1))).toEqual(new Set([null]));
+  kept.stop();
+  h.said = [];
+  h.answer = () => 200;
+  start(); // the app is started again, and the library with a door
+  kept.inUse(false);
+  await settle(600_000);
+  expect(h.said).toEqual([null]);
+});
+
+it('tells a library again that had no door when its owner signed in', async () => {
   h.answer = () => 404;
   kept.inUse(true);
+  await settle(1_000);
+  h.answer = () => 200;
   await settle(600_000);
+  expect(h.said).toEqual([who('ada'), who('ada')]);
+});
+
+it('says at once that they signed out, also while the account service gives no answer', async () => {
+  kept.inUse(true);
+  await settle();
+  const hangs = keepDevicesOwner(() => new Promise(() => undefined));
+  hangs.inUse(true);
+  await settle(1_000);
+  hangs.left(who('ada'));
+  await settle();
+  expect(h.said).toEqual([who('ada'), null]);
+  hangs.stop();
+});
+
+it('asks the account service again when it gives no answer', async () => {
+  const ask = vi.fn(() => new Promise<string | null>(() => undefined));
+  const hangs = keepDevicesOwner(ask);
+  hangs.inUse(true);
+  await settle(80_000);
+  expect(ask).toHaveBeenCalledTimes(2);
+  hangs.stop();
+});
+
+const WAITS = 'direct_sign_out_waits true';
+const NONE_WAITS = 'direct_sign_out_waits false';
+
+it('lets the door open after a start, also without an account or a library', async () => {
+  h.answer = () => { throw new Error('not there'); };
+  kept.inUse(false);
+  await settle();
+  expect(h.order).toEqual([NONE_WAITS]);
+});
+
+it('closes the door before the library hears of a sign-out, and until it has', async () => {
+  kept.inUse(true);
+  await settle();
+  let heard: (status: number) => void = () => undefined;
+  h.answer = (owner) => (owner ? 200 : new Promise((resolve) => { heard = resolve; }));
+  h.order = [];
   kept.left(who('ada'));
-  await settle(600_000);
-  expect(h.said).toEqual([who('ada')]);
+  expect(h.order).toEqual([WAITS]); // at once
+  await settle(1_000);
+  expect(h.order.at(-1)).toBe('library null');
+  expect(h.order).not.toContain(NONE_WAITS);
+  heard(503);
+  await settle(1_000);
+  expect(h.order).not.toContain(NONE_WAITS);
+  await settle(5_000);
+  kept.inUse(false);
+  heard(200);
+  await settle();
+  expect(h.order.at(-1)).toBe(NONE_WAITS);
+});
+
+it('keeps the door closed after a start while a sign-out waits', async () => {
+  kept.inUse(true);
+  await settle();
+  h.answer = () => { throw new Error('not there'); };
+  kept.left(who('ada'));
+  await settle();
+  kept.stop();
+  h.order = [];
+  start();
+  kept.inUse(false);
+  await settle(20_000);
+  expect(h.order[0]).toBe(WAITS);
+  expect(h.order).not.toContain(NONE_WAITS);
 });

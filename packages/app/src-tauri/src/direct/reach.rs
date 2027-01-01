@@ -20,7 +20,7 @@ use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
-use super::keys::{connections, store_connections, Connection, Fingerprint, Identity, KeyStore};
+use super::keys::{Connection, Fingerprint, Identity, KeyStore, Shelf, LIBRARIES};
 use super::library::{full, Body};
 use super::pairing::{self, Exchange, Message, Why};
 use super::{passing, tls, Fault, HERE};
@@ -33,11 +33,9 @@ const AT_ONCE: usize = 24;
 
 pub struct Reach {
     identity: Identity,
-    store: Arc<dyn KeyStore>,
+    libraries: Shelf<Vec<Connection>>,
     at_once: Arc<Semaphore>,
     asking: Mutex<Option<Asking>>,
-    /// The stored list is read, changed and written by one at a time.
-    storing: Mutex<()>,
 }
 
 /// What the person who asks sees: the number to type on the other computer.
@@ -81,7 +79,7 @@ pub struct Answered {
 
 impl Reach {
     pub fn new(identity: Identity, store: Arc<dyn KeyStore>) -> Arc<Self> {
-        Arc::new(Self { identity, store, at_once: Arc::new(Semaphore::new(AT_ONCE)), asking: Mutex::default(), storing: Mutex::default() })
+        Arc::new(Self { identity, libraries: Shelf::new(store, LIBRARIES), at_once: Arc::new(Semaphore::new(AT_ONCE)), asking: Mutex::default() })
     }
 
     async fn open(&self, port: u16, expected: Option<Fingerprint>, purpose: &[u8]) -> Result<TlsStream<TcpStream>, Fault> {
@@ -101,25 +99,18 @@ impl Reach {
         Ok(stream)
     }
 
-    pub fn connections(&self) -> Result<Vec<Connection>, Fault> {
-        connections(&*self.store)
+    pub async fn connections(&self) -> Result<Vec<Connection>, Fault> {
+        self.libraries.read().await
     }
 
     /// Forgets a library. Whether its computer still lets this one in is up to that one.
-    pub fn forget(&self, id: &str) -> Result<(), Fault> {
-        self.change(|list| list.retain(|one| one.id != id))
-    }
-
-    fn change(&self, change: impl FnOnce(&mut Vec<Connection>)) -> Result<(), Fault> {
-        let _one = self.storing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut list = connections(&*self.store)?;
-        change(&mut list);
-        store_connections(&*self.store, &list)
+    pub async fn forget(&self, id: &str) -> Result<(), Fault> {
+        self.libraries.change(|list| list.retain(|one| one.id != id)).await
     }
 
     /// Asks a connected library for something.
     pub async fn request(&self, id: &str, method: &str, target: &str, headers: &[(String, String)], body: String) -> Result<Answered, Fault> {
-        let to = self.connections()?.into_iter().find(|one| one.id == id).ok_or(Fault::NotConnected)?;
+        let to = self.connections().await?.into_iter().find(|one| one.id == id).ok_or(Fault::NotConnected)?;
         let method = Method::from_bytes(method.as_bytes()).ok().filter(passing::method).ok_or(Fault::NotHere)?;
         let target = passing::target(target).ok_or(Fault::NotHere)?;
         let mut all = HeaderMap::new();
@@ -215,7 +206,7 @@ impl Reach {
             return Err(Fault::Unreachable);
         }
         to.id = uuid::Uuid::new_v4().to_string();
-        self.change(|list| {
+        self.libraries.change(|list| {
             // The same computer again: its entry is replaced, and keeps its place and id.
             match list.iter_mut().find(|one| one.fingerprint == to.fingerprint) {
                 Some(one) => {
@@ -224,7 +215,7 @@ impl Reach {
                 }
                 None => list.push(to.clone()),
             }
-        })?;
+        }).await?;
         Ok(to)
     }
 
@@ -252,11 +243,11 @@ impl Reach {
     }
 
     /// The door listens somewhere else now. Who answers there has to prove the same key.
-    pub fn found_at(&self, id: &str, port: u16) -> Result<(), Fault> {
-        self.change(|list| {
+    pub async fn found_at(&self, id: &str, port: u16) -> Result<(), Fault> {
+        self.libraries.change(|list| {
             if let Some(one) = list.iter_mut().find(|one| one.id == id) {
                 one.port = port;
             }
-        })
+        }).await
     }
 }

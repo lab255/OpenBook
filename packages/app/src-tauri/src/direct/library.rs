@@ -63,6 +63,19 @@ pub enum Standing {
     Unknown,
 }
 
+/// The library said nothing: it took too long, or the connection failed. Everything else that
+/// goes wrong is an answer.
+#[derive(Debug)]
+pub struct NoAnswer;
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        to.write_str("the library didn't answer")
+    }
+}
+
+impl std::error::Error for NoAnswer {}
+
 pub struct Library {
     way: Way,
     key: CurrentKey,
@@ -130,12 +143,13 @@ impl Library {
             .header(DOOR_HEADER, key.door_mark(unix_now(), method, target, body.as_bytes()))
             .body(full(body))?;
         let answer = async {
-            let response = self.send(key, request).await?;
+            let response = self.send(key, request).await.map_err(|_| NoAnswer)?;
             let status = response.status();
-            let bytes = Limited::new(response.into_body(), MAX_ANSWER).collect().await?.to_bytes();
+            let body = Limited::new(response.into_body(), MAX_ANSWER).collect().await;
+            let bytes = body.map_err(|error| if error.is::<hyper::Error>() { NoAnswer.into() } else { error })?.to_bytes();
             if status.is_success() { Ok(serde_json::from_slice(&bytes)?) } else { Err(BoxError::from(format!("the library answered {status}"))) }
         };
-        tokio::time::timeout(CALL_TIME, answer).await?
+        tokio::time::timeout(CALL_TIME, answer).await.map_err(|_| NoAnswer)?
     }
 
     /// The first call to each start of the library. Until then it refuses everything else.
@@ -147,12 +161,15 @@ impl Library {
         Ok(serde_json::from_value(self.call(key, "GET", "/api/door", None).await?)?)
     }
 
-    pub async fn standing(&self, key: &Arc<DoorKey>, device: &Fingerprint) -> Result<Standing, BoxError> {
+    /// How it stands with a computer, and what the library calls it by.
+    pub async fn standing(&self, key: &Arc<DoorKey>, device: &Fingerprint) -> Result<(Standing, Option<String>), BoxError> {
         let answer = self.call(key, "GET", &format!("/api/door/devices/{}", device.as_str()), None).await?;
-        Ok(match answer.get("state").and_then(Value::as_str) {
+        let id = answer.get("id").and_then(Value::as_str).map(str::to_string);
+        let standing = match answer.get("state").and_then(Value::as_str) {
             Some("allowed") => Standing::Allowed,
             Some("removed" | "ended") => Standing::Removed,
             _ => Standing::Unknown,
-        })
+        };
+        Ok((standing, id))
     }
 }

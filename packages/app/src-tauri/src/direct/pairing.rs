@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use super::keys::{hex, random, Fingerprint};
 use super::passing::plain_name;
@@ -154,8 +154,8 @@ pub enum Event {
 }
 
 pub enum Answer {
-    /// The library knows the device now.
-    Allowed { device: String },
+    /// The library knows the computer now.
+    Allowed,
     Refused(Why),
 }
 
@@ -177,6 +177,7 @@ struct Request {
 }
 
 struct Window {
+    id: u64,
     library: String,
     opened: Instant,
     opened_at: SystemTime,
@@ -184,6 +185,8 @@ struct Window {
     /// A connection has the one place, whether or not its person is shown yet.
     taken: Option<u64>,
     request: Option<Request>,
+    /// Goes with the window, and whoever waits hears of that.
+    ends: watch::Sender<()>,
 }
 
 impl Window {
@@ -206,7 +209,9 @@ pub struct Desk {
 pub struct Place {
     desk: Arc<Desk>,
     id: u64,
-    pub library: String,
+    window: watch::Receiver<()>,
+    /// Both persons agreed: the window is closed, and the page hasn't heard it yet.
+    finishing: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -234,9 +239,19 @@ impl Desk {
         window.as_mut().and_then(change)
     }
 
+    fn next_id(&self) -> u64 {
+        self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn open(&self, library: &str) {
-        let window = Window { library: plain_name(library), opened: Instant::now(), opened_at: SystemTime::now(), wrong: 0, taken: None, request: None };
+        let window = Window { id: self.next_id(), library: plain_name(library), opened: Instant::now(), opened_at: SystemTime::now(), wrong: 0, taken: None, request: None, ends: watch::channel(()).0 };
         *self.window.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(window);
+    }
+
+    /// As if the window had been opened this much earlier.
+    #[cfg(test)]
+    pub fn earlier(&self, by: Duration) {
+        self.window.lock().unwrap().as_mut().unwrap().opened_at -= by;
     }
 
     pub fn is_open(&self) -> bool {
@@ -251,16 +266,22 @@ impl Desk {
         }
     }
 
-    /// One computer at a time.
-    pub fn place(self: &Arc<Self>) -> Option<Place> {
-        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let library = self.with(|window| {
-            window.taken.is_none().then(|| {
-                window.taken = Some(id);
-                window.library.clone()
+    /// The window in which a computer can ask now, and the library it is for. This takes no
+    /// place yet.
+    pub fn free(&self) -> Option<(u64, String)> {
+        self.with(|window| window.taken.is_none().then(|| (window.id, window.library.clone())))
+    }
+
+    /// One computer at a time, and only in the window in which it began to ask.
+    pub fn place(self: &Arc<Self>, window: u64) -> Option<Place> {
+        let id = self.next_id();
+        let window = self.with(|open| {
+            (open.id == window && open.taken.is_none()).then(|| {
+                open.taken = Some(id);
+                open.ends.subscribe()
             })
         })?;
-        Some(Place { desk: self.clone(), id, library })
+        Some(Place { desk: self.clone(), id, window, finishing: false })
     }
 
     /// The person typed the number. A wrong one ends this request, and three the window.
@@ -297,16 +318,16 @@ impl Desk {
 
     /// The library has added it. `false` if the computer is no longer there, or the window was
     /// closed meanwhile: then it has to be removed again.
-    pub fn added(&self, id: u64, device: String) -> bool {
+    pub fn added(&self, id: u64) -> bool {
         self.with(|window| {
             let request = window.request.as_mut().filter(|request| request.id == id && request.stage == Stage::Saving)?;
             request.stage = Stage::Answered;
-            request.answer.take()?.send(Answer::Allowed { device }).ok()
+            request.answer.take()?.send(Answer::Allowed).ok()
         })
         .is_some()
     }
 
-    /// The library couldn't add it: the person can choose again.
+    /// It isn't certain that the library added it: the person can choose again.
     pub fn not_added(&self, id: u64) {
         self.with(|window| {
             let request = window.request.as_mut().filter(|request| request.id == id && request.stage == Stage::Saving)?;
@@ -331,15 +352,33 @@ impl Place {
         Some(decided)
     }
 
-    /// Both persons agreed. One computer per window.
+    /// Waits until this window is closed.
+    pub async fn closed(&mut self) {
+        while self.window.changed().await.is_ok() {}
+    }
+
+    /// The other person agreed as well. That counts only in the window in which this computer
+    /// asked, and closes it: one computer per window.
+    pub fn finish(&mut self) -> bool {
+        let mut window = self.desk.window.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = (Instant::now(), SystemTime::now());
+        self.finishing = window.as_ref().is_some_and(|window| window.taken == Some(self.id) && !window.over(now.0, now.1));
+        if self.finishing {
+            *window = None;
+        }
+        self.finishing
+    }
+
     pub fn connected(self, computer: String) {
         (self.desk.tell)(Event::Connected { computer });
-        self.desk.close();
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
+        if self.finishing {
+            return (self.desk.tell)(Event::Closed);
+        }
         let left = self.desk.with(|window| {
             if window.taken != Some(self.id) {
                 return None;
@@ -393,8 +432,12 @@ mod tests {
         assert_ne!(first, commitment(&ben, "aa", "Mac"));
     }
 
+    fn place(desk: &Arc<Desk>) -> Option<Place> {
+        desk.place(desk.free()?.0)
+    }
+
     fn asked(desk: &Arc<Desk>, number: &str) -> (Place, oneshot::Receiver<Answer>) {
-        let place = desk.place().unwrap();
+        let place = place(desk).unwrap();
         let decided = place.show(number.into(), Fingerprint::of(b"ben"), "Ben's".into()).unwrap();
         (place, decided)
     }
@@ -409,21 +452,26 @@ mod tests {
     #[test]
     fn nobody_can_ask_while_the_window_is_closed() {
         let (desk, _) = desk();
-        assert!(desk.place().is_none() && desk.check("123456").is_none() && desk.choose().is_none());
+        assert!(desk.free().is_none() && desk.check("123456").is_none() && desk.choose().is_none());
         desk.open("Recipes");
-        assert!(desk.place().is_some());
+        let (first, _) = desk.free().unwrap();
+        assert!(desk.place(first).is_some());
         desk.close();
-        assert!(desk.place().is_none());
+        assert!(desk.place(first).is_none());
+        desk.open("Work");
+        assert!(desk.place(first).is_none(), "it began to ask in another window");
+        assert!(place(&desk).is_some());
     }
 
     #[test]
     fn one_computer_at_a_time() {
         let (desk, events) = desk();
         desk.open("Recipes");
-        let (place, _decided) = asked(&desk, "123456");
-        assert!(desk.place().is_none());
-        drop(place);
-        assert!(desk.place().is_some());
+        let (window, _) = desk.free().unwrap();
+        let (first, _decided) = asked(&desk, "123456");
+        assert!(desk.free().is_none() && desk.place(window).is_none());
+        drop(first);
+        assert!(desk.place(window).is_some());
         assert_eq!(*events.lock().unwrap(), [Event::Asks { computer: "Ben's".into() }, Event::Left]);
     }
 
@@ -456,9 +504,9 @@ mod tests {
         assert!(desk.choose().is_none(), "it is being saved");
         desk.not_added(id);
         let (id, ..) = desk.choose().unwrap();
-        assert!(!desk.added(id + 1, "d".into()));
-        assert!(desk.added(id, "d".into()));
-        assert!(matches!(decided.try_recv(), Ok(Answer::Allowed { device }) if device == "d"));
+        assert!(!desk.added(id + 1));
+        assert!(desk.added(id));
+        assert!(matches!(decided.try_recv(), Ok(Answer::Allowed)));
     }
 
     #[test]
@@ -469,12 +517,12 @@ mod tests {
         desk.check("123456");
         let (id, ..) = desk.choose().unwrap();
         drop((place, decided));
-        assert!(!desk.added(id, "d".into()));
+        assert!(!desk.added(id));
         let (_place, mut decided) = asked(&desk, "123456");
         desk.check("123456");
         let (id, ..) = desk.choose().unwrap();
         desk.close();
-        assert!(!desk.added(id, "d".into()));
+        assert!(!desk.added(id));
         assert!(decided.try_recv().is_err());
     }
 

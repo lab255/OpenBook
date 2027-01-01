@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,10 +13,11 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
+use tokio::sync::watch;
 
 use super::door::{Door, Remove};
-use super::keys::{stored_list, Connection, Fingerprint, Identity, KeyStore, MemoryStore};
-use super::library::Way;
+use super::keys::{Connection, Fingerprint, Identity, KeyStore, MemoryStore, LIBRARIES, LIST};
+use super::library::{Library, NoAnswer, Way};
 use super::mark::{test_key, DoorKey, KeyRelay};
 use super::pairing::{self, Desk, Event, Message};
 use super::reach::{Reach, Said};
@@ -46,6 +47,12 @@ struct Say {
     started: bool,
     /// What to answer a device instead of its request.
     instead: Option<(u16, String)>,
+    /// How long the next answer about the door takes, after the library has made it up.
+    late: Option<Duration>,
+    /// How often it says nothing when it is asked about the door.
+    silent: u32,
+    /// What it answers instead.
+    refuses: Option<u16>,
 }
 
 /// Answers on a private socket, as the library does.
@@ -64,7 +71,7 @@ impl FakeLibrary {
         let path = std::env::temp_dir().join(name);
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
-        let say = Say { open: false, code: Some("device-none"), list: "one".into(), devices: HashMap::new(), started: false, instead: None };
+        let say = Say { open: false, code: Some("device-none"), list: "one".into(), devices: HashMap::new(), started: false, instead: None, late: None, silent: 0, refuses: None };
         let library = Arc::new(Self { path, say: Mutex::new(say), heard: Mutex::default() });
         let serve = library.clone();
         tokio::spawn(async move {
@@ -109,16 +116,29 @@ impl FakeLibrary {
         let (status, answer) = if let Some(mark) = header("x-openbook-door") {
             let now = mark.split('.').nth(1).unwrap().parse().unwrap();
             assert_eq!(mark, test_key().door_mark(now, method, target, &body), "the door's proof");
-            let mut say = self.say.lock().unwrap();
-            if target == "/api/door/start" {
-                say.started = true;
+            let (answer, late) = {
+                let mut say = self.say.lock().unwrap();
+                if target == "/api/door/start" {
+                    say.started = true;
+                }
+                if target == "/api/door" && say.silent > 0 {
+                    say.silent -= 1;
+                    return;
+                }
+                let (open, code, list) = (say.open, say.code, say.list.clone());
+                let late = (target == "/api/door").then(|| say.late.take()).flatten();
+                let answer = match target.strip_prefix("/api/door/devices/") {
+                    None if say.refuses.is_some() => (say.refuses.unwrap(), "{}".into()),
+                    _ if !say.started => (503, json!({"code": "door-not-started"}).to_string()),
+                    Some(device) => (200, json!({"state": say.devices.get(device).unwrap_or(&"unknown"), "id": say.devices.get(device).map(|_| "device-1")}).to_string()),
+                    None => (200, json!({"open": open, "code": code, "list": list}).to_string()),
+                };
+                (answer, late)
+            };
+            if let Some(late) = late {
+                tokio::time::sleep(late).await;
             }
-            let (open, code, list) = (say.open, say.code, say.list.clone());
-            match target.strip_prefix("/api/door/devices/") {
-                _ if !say.started => (503, json!({"code": "door-not-started"}).to_string()),
-                Some(device) => (200, json!({"state": say.devices.get(device).unwrap_or(&"unknown")}).to_string()),
-                None => (200, json!({"open": open, "code": code, "list": list}).to_string()),
-            }
+            answer
         } else {
             let mark = header("x-openbook-device").expect("nothing comes without a mark");
             let (device, now) = (mark.split('.').nth(1).unwrap(), mark.split('.').nth(2).unwrap().parse().unwrap());
@@ -152,6 +172,9 @@ struct Ada {
     identity: Identity,
     events: Arc<Mutex<Vec<Event>>>,
     removed: Arc<Mutex<Vec<String>>>,
+    may_open: watch::Sender<bool>,
+    /// The app's own connection doesn't get through, as while the library restarts.
+    cut: Arc<AtomicBool>,
 }
 
 impl Ada {
@@ -162,18 +185,24 @@ impl Ada {
     fn with(library: Arc<FakeLibrary>, store: Arc<MemoryStore>) -> Self {
         let mut relay = KeyRelay::default();
         let (events, removed): (Arc<Mutex<Vec<Event>>>, Arc<Mutex<Vec<String>>>) = Default::default();
-        let (heard, gone) = (events.clone(), removed.clone());
+        let cut = Arc::new(AtomicBool::new(false));
+        let (heard, gone, way_there, no_way) = (events.clone(), removed.clone(), library.clone(), cut.clone());
         let remove: Remove = Box::new(move |device| {
-            gone.lock().unwrap().push(device);
-            Box::pin(async {})
+            let gets_there = !no_way.load(Ordering::SeqCst);
+            if gets_there {
+                gone.lock().unwrap().push(device);
+                way_there.say.lock().unwrap().devices.values_mut().for_each(|state| *state = "removed");
+            }
+            Box::pin(async move { gets_there })
         });
+        let may_open = watch::channel(true).0;
         let identity = Identity::load_or_make(&*store).unwrap();
         let desk = Desk::new(move |event| heard.lock().unwrap().push(event));
-        let door = Door::new(identity.clone(), store.clone(), Way::Socket(library.path.clone()), relay.watch(), desk, remove).unwrap();
+        let door = Door::new(identity.clone(), store.clone(), Way::Socket(library.path.clone()), relay.watch(), may_open.subscribe(), desk, remove).unwrap();
         tokio::spawn(door.clone().run());
         relay.handed_over(test_key());
         relay.ready();
-        Self { library, relay, door, store, identity, events, removed }
+        Self { library, relay, door, store, identity, events, removed, may_open, cut }
     }
 
     async fn port(&self) -> u16 {
@@ -192,13 +221,31 @@ impl Ada {
         until(|| matches!(self.events.lock().unwrap().last(), Some(Event::Asks { .. }))).await;
     }
 
-    /// Chooses a person, as the shell does once the library has added the computer.
-    fn allow(&self) -> bool {
-        let (id, device, _) = self.door.desk.choose().unwrap();
-        self.library.allow(&device);
-        let added = self.door.desk.added(id, "device-1".into());
-        self.door.look();
-        added
+    /// Chooses a person, and the library adds the computer. `heard`: its answer arrives.
+    async fn allow_and(&self, heard: bool) -> Result<(), Fault> {
+        let library = self.library.clone();
+        self.door
+            .allow(|_, device, _| async move {
+                library.allow(&device);
+                heard
+            })
+            .await
+    }
+
+    async fn allow(&self) -> bool {
+        self.allow_and(true).await.is_ok()
+    }
+
+    fn list(&self) -> Option<String> {
+        self.store.get(LIST).unwrap().map(|stored| serde_json::from_str(&stored).unwrap())
+    }
+
+    /// The app is started again, with the same library and key store.
+    fn again(self) -> Self {
+        self.library.say.lock().unwrap().started = false;
+        let (library, store) = (self.library.clone(), self.store.clone());
+        drop(self);
+        Self::with(library, store)
     }
 }
 
@@ -221,7 +268,7 @@ async fn connected() -> (Ada, Arc<Reach>, Identity, String) {
 
 fn remember(store: &MemoryStore, fingerprint: &Fingerprint, port: u16) {
     let one = Connection { id: "ada".into(), fingerprint: fingerprint.clone(), computer: "Ada's".into(), library: "Recipes".into(), port };
-    super::keys::store_connections(store, &[one]).unwrap();
+    store.set(LIBRARIES, &json!([one]).to_string()).unwrap();
 }
 
 async fn get(ben: &Reach, path: &str) -> Result<(u16, Value), Fault> {
@@ -275,7 +322,7 @@ fn the_door_has_its_own_rules_whatever_the_other_app_sends() {
         let (ada, _, identity, _) = connected().await;
         let port = ada.port().await;
         let end = "Host: x\r\nConnection: close\r\n\r\n";
-        for line in ["GET /index.html", "GET /", "GET /api/../x", "GET /api/door", "POST /api/devices", "GET http://x/api/pages", "OPTIONS /api/pages", "TRACE /api/pages", "GET /api/%2e%2e/x"] {
+        for line in ["GET /index.html", "GET /", "GET /api/../x", "GET /api/door", "POST /api/devices", "GET http://x/api/pages", "OPTIONS /api/pages", "TRACE /api/pages", "GET /api/%2e%2e/x", "GET /api/%64evices", "POST /api/%64oor/start"] {
             let answer = raw(port, &identity, &format!("{line} HTTP/1.1\r\n{end}")).await;
             assert!(answer.contains("device-not-here") || answer.starts_with("HTTP/1.1 400"), "{line}: {answer}");
         }
@@ -382,7 +429,7 @@ fn another_computer_at_the_same_place_gets_nothing() {
         });
         assert_eq!(get(&ben, "/api/pages").await.err(), Some(Fault::OtherComputer));
         assert!(taken.await.unwrap().is_empty(), "nothing was sent to it");
-        assert_eq!(ben.connections().unwrap()[0].fingerprint, expected.fingerprint, "and it isn't taken over");
+        assert_eq!(ben.connections().await.unwrap()[0].fingerprint, expected.fingerprint, "and it isn't taken over");
     });
 }
 
@@ -419,21 +466,20 @@ fn only_so_many_strangers_at_once() {
     run(async {
         let (ada, ben, ..) = connected().await;
         let port = ada.port().await;
-        let mut silent = Vec::new();
+        let ended = Arc::new(AtomicU32::new(0));
+        let mut silent = tokio::task::JoinSet::new();
         for _ in 0..40 {
-            silent.push(TcpStream::connect((HERE, port)).await.unwrap());
+            let mut wire = TcpStream::connect((HERE, port)).await.unwrap();
+            let ended = ended.clone();
+            silent.spawn(async move {
+                let _ = wire.read_u8().await;
+                ended.fetch_add(1, Ordering::SeqCst);
+            });
         }
-        // Most are let go at once, and the rest after a few seconds.
-        let mut ended = 0;
-        for wire in &mut silent {
-            let mut byte = [0];
-            if let Ok(Ok(0) | Err(_)) = tokio::time::timeout(Duration::from_millis(20), wire.read(&mut byte)).await {
-                ended += 1;
-            }
-        }
-        assert_eq!(ended, 40 - 16);
-        drop(silent);
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Sixteen places are taken, and everybody else is let go at once.
+        until(|| ada.door.free_handshakes() == 0 && ended.load(Ordering::SeqCst) == 40 - 16).await;
+        silent.shutdown().await;
+        until(|| ada.door.free_handshakes() == 16).await;
         assert!(get(&ben, "/api/pages").await.is_ok());
     });
 }
@@ -503,11 +549,11 @@ fn without_a_computer_to_let_in_nothing_listens() {
 fn the_latest_list_is_kept_also_while_the_door_is_closed_and_given_at_the_next_start() {
     run(async {
         let mut ada = Ada::start();
-        until(|| stored_list(&*ada.store).unwrap().as_deref() == Some("one")).await;
+        until(|| ada.list().as_deref() == Some("one")).await;
         ada.library.say.lock().unwrap().list = "two".into();
         ada.door.last_look().await;
         assert!(ada.door.port().is_none());
-        assert_eq!(stored_list(&*ada.store).unwrap().as_deref(), Some("two"));
+        assert_eq!(ada.list().as_deref(), Some("two"));
         ada.relay.gone();
         ada.library.heard.lock().unwrap().clear();
         ada.relay.handed_over(test_key());
@@ -545,6 +591,113 @@ fn a_key_of_an_earlier_start_is_never_used() {
     });
 }
 
+/// Ben follows along, and hears when the door cuts him off.
+async fn live(ben: &Reach) -> hyper::body::Incoming {
+    let mut answered = ben.request("ada", "GET", "/api/live", &[], String::new()).await.unwrap();
+    answered.response.body_mut().frame().await.unwrap().unwrap();
+    answered.response.into_body()
+}
+
+/// Whether nothing happens to it for a while.
+async fn goes_on(live: &mut hyper::body::Incoming) -> bool {
+    tokio::time::timeout(Duration::from_millis(300), live.frame()).await.is_err()
+}
+
+async fn breaks_off(live: &mut hyper::body::Incoming, within: Duration) {
+    assert!(tokio::time::timeout(within, live.frame()).await.expect("in time").unwrap().is_err());
+}
+
+#[test]
+fn one_missing_answer_cuts_nobody_off_and_two_do() {
+    run(async {
+        let (ada, ben, ..) = connected().await;
+        let mut live = live(&ben).await;
+        let silent = |times| {
+            ada.library.say.lock().unwrap().silent = times;
+            ada.library.heard.lock().unwrap().clear();
+            ada.door.look();
+        };
+        let asked = || ada.library.heard.lock().unwrap().iter().filter(|head| head.starts_with("GET /api/door ")).count();
+        for _ in 0..2 {
+            silent(1);
+            until(|| asked() >= 1).await;
+            assert!(goes_on(&mut live).await && ada.door.port().is_some());
+            // Nobody new gets in on an old answer.
+            ada.library.say.lock().unwrap().silent = 1;
+            assert_eq!(get(&ben, "/api/pages").await.err(), Some(Fault::Unreachable));
+            until(|| asked() >= 3).await; // the door itself again, a second later
+            assert!(goes_on(&mut live).await && get(&ben, "/api/pages").await.is_ok());
+        }
+        silent(2);
+        breaks_off(&mut live, Duration::from_secs(3)).await;
+        until(|| ada.door.port().is_none()).await;
+        assert!(asked() >= 2);
+    });
+}
+
+#[test]
+fn an_answer_that_says_no_closes_the_door_at_once() {
+    run(async {
+        for status in [401, 403, 503] {
+            let (ada, ben, ..) = connected().await;
+            let mut live = live(&ben).await;
+            ada.library.say.lock().unwrap().refuses = Some(status);
+            ada.door.look();
+            breaks_off(&mut live, Duration::from_millis(900)).await;
+        }
+    });
+}
+
+#[test]
+fn only_silence_counts_as_no_answer() {
+    run(async {
+        let library = FakeLibrary::start();
+        let mut relay = KeyRelay::default();
+        relay.handed_over(test_key());
+        relay.ready();
+        let asks = Library::new(Way::Socket(library.path.clone()), relay.watch());
+        let key = asks.key().unwrap();
+        let no_answer = || async { asks.state(&key).await.unwrap_err().is::<NoAnswer>() };
+        assert!(!no_answer().await, "it wasn't started, and says so");
+        library.say.lock().unwrap().refuses = Some(403);
+        assert!(!no_answer().await);
+        library.say.lock().unwrap().silent = 1;
+        assert!(no_answer().await);
+        library.say.lock().unwrap().late = Some(Duration::from_secs(20));
+        assert!(no_answer().await, "it takes too long");
+        std::fs::remove_file(&library.path).unwrap();
+        assert!(no_answer().await, "it isn't there");
+    });
+}
+
+#[test]
+fn the_door_stays_closed_while_a_sign_out_waits() {
+    run(async {
+        let (ada, ben, ..) = connected().await;
+        let mut live = live(&ben).await;
+        // The library is busy, and would still say that the door may be open.
+        ada.library.say.lock().unwrap().late = Some(Duration::from_secs(3));
+        ada.door.look();
+        until(|| ada.library.say.lock().unwrap().late.is_none()).await;
+        ada.may_open.send_replace(false);
+        ada.door.look();
+        breaks_off(&mut live, Duration::from_millis(500)).await;
+        assert!(ada.door.port().is_none());
+        // Also after the next start, until the page has said that none waits.
+        let library = ada.library.clone();
+        let (ada, before) = (ada.again(), library.heard.lock().unwrap().len());
+        ada.may_open.send_replace(false);
+        ada.door.desk.open("Recipes");
+        ada.door.look();
+        until(|| library.heard.lock().unwrap().len() >= before + 2 && !ada.door.desk.is_open()).await;
+        assert!(ada.door.port().is_none());
+        ada.may_open.send_replace(true);
+        ada.door.look();
+        ben.found_at("ada", ada.port().await).await.unwrap();
+        assert!(get(&ben, "/api/pages").await.is_ok());
+    });
+}
+
 // ── Letting a computer in ────────────────────────────────────────────────────
 
 #[test]
@@ -557,9 +710,9 @@ fn two_people_agree_and_then_it_opens() {
         assert_eq!((shown.library.as_str(), shown.number.len()), ("Recipes", 6));
         ada.asked().await;
         assert!(ada.door.desk.check(&shown.number).unwrap().right);
-        assert!(ada.allow());
+        assert!(ada.allow().await);
         assert_eq!(ben.said().await, Ok(Said::Connected));
-        assert!(ben.connections().unwrap().is_empty(), "not before Ben's person agrees");
+        assert!(ben.connections().await.unwrap().is_empty(), "not before Ben's person agrees");
         let one = ben.confirm(true).await.unwrap();
         assert_eq!((one.fingerprint.clone(), one.library.as_str()), (ada.identity.fingerprint.clone(), "Recipes"));
         until(|| !ada.door.desk.is_open()).await; // one computer per window
@@ -581,14 +734,14 @@ fn a_no_or_no_answer_removes_it_on_both_sides() {
             let shown = ben.ask(ada.let_in().await).await.unwrap();
             ada.asked().await;
             ada.door.desk.check(&shown.number);
-            assert!(ada.allow());
+            assert!(ada.allow().await);
             assert_eq!(ben.said().await, Ok(Said::Connected));
             match answer {
                 Some(yes) => assert!(ben.confirm(yes).await.is_err()),
                 None => ben.stop_asking(), // the window was closed, or the app
             }
             until(|| *ada.removed.lock().unwrap() == ["device-1"]).await;
-            assert!(ben.connections().unwrap().is_empty());
+            assert!(ben.connections().await.unwrap().is_empty());
         }
     });
 }
@@ -701,10 +854,189 @@ fn a_library_that_only_claims_to_be_allowed_isnt_opened() {
         });
         ben.ask(port).await.unwrap();
         assert_eq!(ben.said().await, Ok(Said::Connected), "it says so, and Ben's person is asked");
-        assert!(ben.connections().unwrap().is_empty() && store.get("libraries").unwrap().is_none());
+        assert!(ben.connections().await.unwrap().is_empty() && store.get(LIBRARIES).unwrap().is_none());
         // Ada's screen doesn't say "connected".
         assert!(ben.confirm(false).await.is_err());
-        assert!(ben.connections().unwrap().is_empty());
+        assert!(ben.connections().await.unwrap().is_empty());
         drop(liar);
+    });
+}
+
+// ── Between Allow and the other person's yes ─────────────────────────────────
+
+/// Ada pressed Allow, and Ben's app asks whether her screen says so.
+async fn allowed() -> (Ada, Arc<Reach>, Identity) {
+    let ada = Ada::start();
+    let (ben, _, identity) = ben();
+    let shown = ben.ask(ada.let_in().await).await.unwrap();
+    ada.asked().await;
+    ada.door.desk.check(&shown.number);
+    assert!(ada.allow().await);
+    assert_eq!(ben.said().await, Ok(Said::Connected));
+    (ada, ben, identity)
+}
+
+fn connected_event(ada: &Ada) -> bool {
+    ada.events.lock().unwrap().iter().any(|event| matches!(event, Event::Connected { .. }))
+}
+
+#[test]
+fn stop_after_allow_takes_it_back_also_when_a_new_window_is_open() {
+    run(async {
+        let (ada, ben, _) = allowed().await;
+        ada.door.desk.close();
+        ada.door.desk.open("Recipes");
+        assert!(ben.confirm(true).await.is_err());
+        until(|| *ada.removed.lock().unwrap() == ["device-1"]).await;
+        assert!(ada.door.desk.is_open(), "the new window has nothing to do with it");
+        assert!(!connected_event(&ada) && ben.connections().await.unwrap().is_empty());
+    });
+}
+
+#[test]
+fn after_ten_minutes_or_a_sleep_a_yes_comes_too_late() {
+    run(async {
+        for earlier in [660, 60] {
+            let (ada, ben, _) = allowed().await;
+            ada.door.desk.earlier(Duration::from_secs(earlier));
+            assert!(ben.confirm(true).await.is_err());
+            until(|| *ada.removed.lock().unwrap() == ["device-1"]).await;
+            assert!(!connected_event(&ada));
+        }
+    });
+}
+
+#[test]
+fn one_that_wasnt_confirmed_before_the_app_ended_never_connects() {
+    run(async {
+        for quits in [true, false] {
+            let (ada, ben, identity) = allowed().await;
+            ada.cut.store(true, Ordering::SeqCst); // nothing gets to the library any more
+            if quits {
+                ada.door.last_look().await;
+                assert!(!ada.door.desk.is_open());
+            }
+            let ada = ada.again();
+            ada.cut.store(true, Ordering::SeqCst);
+            let port = ada.let_in().await;
+            assert_eq!(raw(port, &identity, "GET /api/pages HTTP/1.1\r\nHost: x\r\n\r\n").await, "");
+            ada.cut.store(false, Ordering::SeqCst);
+            ada.door.look();
+            until(|| *ada.removed.lock().unwrap() == ["device-1"]).await;
+            assert!(ada.library.of_devices().is_empty() && ben.connections().await.unwrap().is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_lost_answer_to_adding_leaves_nobody_behind() {
+    run(async {
+        let ada = Ada::start();
+        let (ben, _, identity) = ben();
+        let shown = ben.ask(ada.let_in().await).await.unwrap();
+        ada.asked().await;
+        ada.door.desk.check(&shown.number);
+        assert_eq!(ada.allow_and(false).await, Err(Fault::NotAdded));
+        ada.door.look();
+        // The person can choose again. Nothing is taken out while they are still at it.
+        assert!(ada.door.desk.choose().is_some() && ada.removed.lock().unwrap().is_empty());
+        ben.stop_asking();
+        until(|| *ada.removed.lock().unwrap() == ["device-1"]).await;
+        assert_eq!(ada.library.say.lock().unwrap().devices[identity.fingerprint.as_str()], "removed");
+    });
+}
+
+#[test]
+fn a_computer_that_was_connected_before_stays_if_the_library_doesnt_add_it_again() {
+    run(async {
+        let (ada, ben, identity, _) = connected().await;
+        let port = ada.let_in().await;
+        let shown = ben.ask(port).await.unwrap();
+        ada.asked().await;
+        ada.door.desk.check(&shown.number);
+        assert_eq!(ada.door.allow(|_, _, _| async { false }).await, Err(Fault::NotAdded));
+        ben.stop_asking();
+        until(|| ada.store.get("unconfirmed").unwrap().as_deref() == Some("[]")).await;
+        assert!(ada.removed.lock().unwrap().is_empty());
+        assert_eq!(ada.library.say.lock().unwrap().devices[identity.fingerprint.as_str()], "allowed");
+        assert!(get(&ben, "/api/pages").await.is_ok());
+    });
+}
+
+// ── The key store ────────────────────────────────────────────────────────────
+
+#[test]
+fn an_older_answer_never_replaces_a_newer_list() {
+    run(async {
+        let ada = Ada::start();
+        until(|| ada.list().as_deref() == Some("one")).await;
+        let key = ada.door.key().unwrap();
+        ada.library.say.lock().unwrap().late = Some(Duration::from_millis(300));
+        let door = ada.door.clone();
+        let old = key.clone();
+        let late = tokio::spawn(async move { door.state(&old).await.unwrap() });
+        until(|| ada.library.say.lock().unwrap().late.is_none()).await;
+        ada.library.say.lock().unwrap().list = "two".into();
+        ada.door.state(&key).await.unwrap();
+        assert_eq!(ada.list().as_deref(), Some("two"));
+        assert_eq!(late.await.unwrap().list.as_deref(), Some("two"), "it was asked again");
+        assert_eq!(ada.list().as_deref(), Some("two"));
+    });
+}
+
+#[test]
+fn a_slow_key_store_holds_up_neither_the_others_nor_quitting() {
+    // One thread, so that anything that blocks it would be seen.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let ada = Ada::start();
+        until(|| ada.list().as_deref() == Some("one")).await;
+        ada.store.slow.store(3_000, Ordering::SeqCst);
+        ada.library.say.lock().unwrap().list = "two".into();
+        let start = std::time::Instant::now();
+        let ticks = async {
+            let mut ticks = 0;
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                ticks += 1;
+                if start.elapsed() > Duration::from_millis(900) {
+                    return ticks;
+                }
+            }
+        };
+        let (ticks, ()) = futures_util::future::join(ticks, ada.door.last_look()).await;
+        assert!(start.elapsed() < Duration::from_millis(2_500), "one second at most, and not as long as the store takes");
+        assert!(ticks > 3, "others went on meanwhile");
+        // What was begun is finished.
+        until(|| ada.list().as_deref() == Some("two")).await;
+    });
+}
+
+#[test]
+fn one_that_says_nothing_keeps_nobody_from_asking() {
+    run(async {
+        let ada = Ada::start();
+        let port = ada.let_in().await;
+        let (_, _, other) = ben();
+        let mut held = Vec::new();
+        for says in [None, Some(Message::Ask { commitment: "x".into() })] {
+            let config = tls::client(&other, None, tls::PAIRING).unwrap();
+            let wire = TcpStream::connect((HERE, port)).await.unwrap();
+            let mut stream = tokio_rustls::TlsConnector::from(config).connect(rustls::pki_types::ServerName::IpAddress(HERE.into()), wire).await.unwrap();
+            if let Some(says) = says {
+                pairing::send(&mut stream, &says).await.unwrap();
+                pairing::receive_soon(&mut stream).await.unwrap();
+            }
+            held.push(stream);
+        }
+        let (ben, ..) = ben();
+        let shown = ben.ask(port).await.unwrap();
+        ada.asked().await;
+        assert!(ada.door.desk.check(&shown.number).unwrap().right);
+        // What they begin with isn't what they show.
+        pairing::send(&mut held[1], &Message::Show { value: "y".into(), computer: "z".into() }).await.unwrap();
+        assert!(pairing::receive_soon(&mut held[1]).await.is_err());
+        assert!(ada.allow().await);
+        assert_eq!(ben.said().await, Ok(Said::Connected));
     });
 }

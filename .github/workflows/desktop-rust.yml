@@ -9,6 +9,7 @@ on:
       - '.github/workflows/release.yml' # the Bun version the server checks run with
       - '.github/workflows/linux-packages.sh'
       - '.github/workflows/no-direct-door.sh'
+      - 'packages/app/src/data/direct.ts'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
@@ -20,6 +21,7 @@ on:
       - '.github/workflows/release.yml' # the Bun version the server checks run with
       - '.github/workflows/linux-packages.sh'
       - '.github/workflows/no-direct-door.sh'
+      - 'packages/app/src/data/direct.ts'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
@@ -99,7 +101,16 @@ jobs:
         shell: bash
         working-directory: .
         run: |
-          check() { bash .github/workflows/no-direct-door.sh packages/app/src-tauri/target/debug; }
-          (cd packages/app/src-tauri && cargo build --locked) && check
+          page="$RUNNER_TEMP/page"
+          check() { bash .github/workflows/no-direct-door.sh packages/app/src-tauri/target/debug "$page"; }
+          refuses() { if check; then echo "::error::It didn't find $1"; exit 1; fi; }
+          mkdir -p "$page/assets"
+          echo 'a page' > "$page/assets/index.js"
+          (cd packages/app/src-tauri && cargo build --locked)
+          check
+          # The page's way to other computers, as it is now.
+          cp packages/app/src/data/direct.ts "$page/assets/direct.js"
+          refuses 'the way to other computers'
+          rm "$page/assets/direct.js"
           (cd packages/app/src-tauri && cargo build --locked --features direct-door)
-          if check; then echo "::error::It didn't find the door"; exit 1; fi
+          refuses 'the door'

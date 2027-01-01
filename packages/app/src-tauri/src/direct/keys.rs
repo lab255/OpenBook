@@ -9,15 +9,21 @@ use std::sync::Arc;
 use rustls::crypto::ring::{default_provider, sign::any_eddsa_type};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::sign::CertifiedKey;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::Mutex;
+use tokio::task::spawn_blocking;
 
 use super::Fault;
 
 const KEY: &str = "key";
 /// The last `list` value of the library's table of devices. See [`super::door`].
-const LIST: &str = "list";
-const LIBRARIES: &str = "libraries";
+pub const LIST: &str = "list";
+/// See [`Unconfirmed`].
+pub const UNCONFIRMED: &str = "unconfirmed";
+/// See [`Connection`].
+pub const LIBRARIES: &str = "libraries";
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -131,14 +137,6 @@ impl Identity {
     }
 }
 
-pub fn stored_list(store: &dyn KeyStore) -> Result<Option<String>, Fault> {
-    store.get(LIST).map_err(|_| Fault::NoKeyStore)
-}
-
-pub fn store_list(store: &dyn KeyStore, list: &str) -> Result<(), Fault> {
-    store.set(LIST, list).map_err(|_| Fault::NoKeyStore)
-}
-
 /// A library on another computer that this app may open.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,16 +150,64 @@ pub struct Connection {
     pub port: u16,
 }
 
-pub fn connections(store: &dyn KeyStore) -> Result<Vec<Connection>, Fault> {
-    match store.get(LIBRARIES).map_err(|_| Fault::NoKeyStore)? {
-        Some(stored) => serde_json::from_str(&stored).map_err(|_| Fault::NoKeyStore),
-        None => Ok(Vec::new()),
-    }
+/// A computer that is being let in. It is kept here from before the library adds it until both
+/// persons agreed, and until then it can't connect. So whatever goes wrong in between, also
+/// the app itself, the door knows at its next start which one to take out again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unconfirmed {
+    pub fingerprint: Fingerprint,
+    /// What the library had under this key before, which isn't the one to take out.
+    pub before: Option<String>,
 }
 
-pub fn store_connections(store: &dyn KeyStore, list: &[Connection]) -> Result<(), Fault> {
-    let json = serde_json::to_string(list).map_err(|_| Fault::NoKeyStore)?;
-    store.set(LIBRARIES, &json).map_err(|_| Fault::NoKeyStore)
+/// One value in the key store. It is read once and then kept in memory. The store can take
+/// its time, or ask the person, so it is never waited for on a thread that serves others.
+/// Changes are made one after the other, and a change that was begun is always finished.
+pub struct Shelf<T> {
+    store: Arc<dyn KeyStore>,
+    name: &'static str,
+    held: Arc<Mutex<Option<T>>>,
+}
+
+impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned + Send + 'static> Shelf<T> {
+    pub fn new(store: Arc<dyn KeyStore>, name: &'static str) -> Self {
+        Self { store, name, held: Arc::default() }
+    }
+
+    pub async fn read(&self) -> Result<T, Fault> {
+        self.change(|value| value.clone()).await
+    }
+
+    /// The new value is in memory only once it is stored.
+    pub async fn change<R: Send + 'static>(&self, change: impl FnOnce(&mut T) -> R) -> Result<R, Fault> {
+        let mut held = self.held.clone().lock_owned().await;
+        let (store, name) = (self.store.clone(), self.name);
+        if held.is_none() {
+            held = spawn_blocking(move || {
+                *held = Some(match store.get(name).map_err(|_| Fault::NoKeyStore)? {
+                    Some(stored) => serde_json::from_str(&stored).map_err(|_| Fault::NoKeyStore)?,
+                    None => T::default(),
+                });
+                Ok(held)
+            })
+            .await
+            .map_err(|_| Fault::NoKeyStore)??;
+        }
+        let mut next = held.clone().unwrap_or_default();
+        let result = change(&mut next);
+        if held.as_ref() != Some(&next) {
+            let store = self.store.clone();
+            spawn_blocking(move || {
+                let json = serde_json::to_string(&next).map_err(|_| Fault::NoKeyStore)?;
+                store.set(name, &json).map_err(|_| Fault::NoKeyStore)?;
+                *held = Some(next);
+                Ok(())
+            })
+            .await
+            .map_err(|_| Fault::NoKeyStore)??;
+        }
+        Ok(result)
+    }
 }
 
 /// The stand-in for tests, which never touch the login keychain.
@@ -170,6 +216,8 @@ pub fn store_connections(store: &dyn KeyStore, list: &[Connection]) -> Result<()
 pub struct MemoryStore {
     pub values: std::sync::Mutex<std::collections::HashMap<String, String>>,
     pub broken: std::sync::atomic::AtomicBool,
+    /// How long writing takes, in milliseconds.
+    pub slow: std::sync::atomic::AtomicU64,
 }
 
 #[cfg(test)]
@@ -185,6 +233,7 @@ impl KeyStore for MemoryStore {
         if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("locked".into());
         }
+        std::thread::sleep(std::time::Duration::from_millis(self.slow.load(std::sync::atomic::Ordering::SeqCst)));
         self.values.lock().unwrap().insert(name.into(), value.into());
         Ok(())
     }

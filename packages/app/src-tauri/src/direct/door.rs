@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -21,19 +22,21 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{watch, Notify, Semaphore};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use super::keys::{store_list, stored_list, Fingerprint, Identity, KeyStore};
-use super::library::{full, Body, BoxError, Library, Standing, State, Way};
+use super::keys::{Fingerprint, Identity, KeyStore, Shelf, Unconfirmed, LIST, UNCONFIRMED};
+use super::library::{full, Body, BoxError, Library, NoAnswer, Standing, State, Way};
 use super::mark::{CurrentKey, DoorKey};
 use super::pairing::{self, Answer, Desk, Exchange, Message, Why};
 use super::{passing, tls, Fault, HERE};
 
 /// What a stranger can use up before the door knows who it is.
 const HANDSHAKES: usize = 16;
+/// How many can ask to be let in before they have shown that they know how.
+const ASKING: usize = 16;
 const HANDSHAKE_TIME: Duration = Duration::from_secs(5);
 /// What everybody together, and one computer, can have open.
 const CONNECTIONS: usize = 128;
@@ -47,11 +50,20 @@ const BODY_IDLE: Duration = Duration::from_secs(30);
 const ASK_EVERY: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(1);
 const LAST_ASK: Duration = Duration::from_secs(1);
+/// For the key store, and for taking a computer out of the library again.
+const KEEP_TIME: Duration = Duration::from_secs(5);
 
 pub struct Door {
     identity: Identity,
-    store: Arc<dyn KeyStore>,
+    list: Shelf<Option<String>>,
+    /// How often another `list` was kept.
+    changes: Arc<AtomicU64>,
+    unconfirmed: Shelf<Vec<Unconfirmed>>,
+    /// The computers that are being let in now.
+    coming: Mutex<Vec<Fingerprint>>,
     library: Library,
+    /// See [`super::Direct::may_open`].
+    may_open: watch::Receiver<bool>,
     pub desk: Arc<Desk>,
     acceptor: TlsAcceptor,
     /// Something changed that the door has to look at now.
@@ -59,13 +71,15 @@ pub struct Door {
     port: Mutex<Option<u16>>,
     last_port: Mutex<u16>,
     handshakes: Arc<Semaphore>,
+    asking: Semaphore,
     connections: Arc<Semaphore>,
     each: Arc<Mutex<HashMap<Fingerprint, usize>>>,
     remove: Remove,
 }
 
-/// Takes a device out of the library again, over the app's own connection.
-pub type Remove = Box<dyn Fn(String) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+/// Takes a computer out of the library again, over the app's own connection. Says whether it
+/// is gone.
+pub type Remove = Box<dyn Fn(String) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
 
 /// Runs until it is dropped, and takes everything it started with it.
 struct Listening {
@@ -80,18 +94,23 @@ impl Drop for Listening {
 }
 
 impl Door {
-    pub fn new(identity: Identity, store: Arc<dyn KeyStore>, way: Way, key: CurrentKey, desk: Arc<Desk>, remove: Remove) -> Result<Arc<Self>, Fault> {
+    pub fn new(identity: Identity, store: Arc<dyn KeyStore>, way: Way, key: CurrentKey, may_open: watch::Receiver<bool>, desk: Arc<Desk>, remove: Remove) -> Result<Arc<Self>, Fault> {
         let acceptor = TlsAcceptor::from(tls::server(&identity).map_err(|_| Fault::NoKeyStore)?);
         Ok(Arc::new(Self {
             identity,
-            store,
+            list: Shelf::new(store.clone(), LIST),
+            changes: Arc::default(),
+            unconfirmed: Shelf::new(store, UNCONFIRMED),
+            coming: Mutex::default(),
             library: Library::new(way, key),
+            may_open,
             desk,
             acceptor,
             look: Notify::new(),
             port: Mutex::new(None),
             last_port: Mutex::new(0),
             handshakes: Arc::new(Semaphore::new(HANDSHAKES)),
+            asking: Semaphore::new(ASKING),
             connections: Arc::new(Semaphore::new(CONNECTIONS)),
             each: Arc::default(),
             remove,
@@ -100,7 +119,16 @@ impl Door {
 
     /// Where the door listens now.
     pub fn port(&self) -> Option<u16> {
-        *self.port.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.port.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).filter(|_| self.may_open())
+    }
+
+    pub fn may_open(&self) -> bool {
+        *self.may_open.borrow()
+    }
+
+    #[cfg(test)]
+    pub fn free_handshakes(&self) -> usize {
+        self.handshakes.available_permits()
     }
 
     /// Something changed: look now, not at the next turn.
@@ -112,28 +140,98 @@ impl Door {
         self.library.key()
     }
 
-    /// Keeps the library's latest list value before anything else is done with an answer. If
-    /// it can't be kept, the door stays closed.
-    fn heed(&self, state: State) -> Result<State, BoxError> {
-        if let Some(list) = &state.list {
-            self.keep_list(list)?;
-        }
-        Ok(state)
-    }
-
-    pub fn keep_list(&self, list: &str) -> Result<(), BoxError> {
-        if stored_list(&*self.store).map_err(Fault::text)?.as_deref() != Some(list) {
-            store_list(&*self.store, list).map_err(Fault::text)?;
-        }
-        Ok(())
+    /// Keeps the library's latest `list` before anything else is done with an answer. If it
+    /// can't be kept, the door stays closed. `seen` is how often it had changed when the
+    /// library was asked. `false` if it has changed since: then this answer may be the older one.
+    async fn keep_list(&self, state: &State, seen: u64) -> Result<bool, BoxError> {
+        let Some(list) = state.list.clone() else { return Ok(true) };
+        let changes = self.changes.clone();
+        let change = self.list.change(move |kept| {
+            if kept.as_ref() == Some(&list) {
+                return true;
+            }
+            if changes.load(Ordering::SeqCst) != seen {
+                return false;
+            }
+            changes.fetch_add(1, Ordering::SeqCst);
+            *kept = Some(list);
+            true
+        });
+        Ok(tokio::time::timeout(KEEP_TIME, change).await?.map_err(Fault::text)?)
     }
 
     pub async fn state(&self, key: &Arc<DoorKey>) -> Result<State, BoxError> {
-        self.heed(self.library.state(key).await?)
+        for _ in 0..5 {
+            let seen = self.changes.load(Ordering::SeqCst);
+            let state = self.library.state(key).await?;
+            if self.keep_list(&state, seen).await? {
+                return Ok(state);
+            }
+        }
+        Err("the list of computers keeps changing".into())
     }
 
-    /// Before the app stops or restarts the library itself: learn of the last changes.
+    /// The person chose who uses the computer that asks. `add` adds it to the library and says
+    /// whether that answered so.
+    pub async fn allow<F: Future<Output = bool>>(self: &Arc<Self>, add: impl FnOnce(Arc<DoorKey>, Fingerprint, String) -> F) -> Result<(), Fault> {
+        let key = self.key().ok_or(Fault::NotAdded)?;
+        let (request, device, computer) = self.desk.choose().ok_or(Fault::NotConnected)?;
+        let _coming = self.coming(&device);
+        // First of all it is written down that this one has to go again. An answer that is lost
+        // on the way doesn't say whether the library has added it.
+        if self.expect(&key, &device).await.is_err() || !add(key.clone(), device, computer).await || self.state(&key).await.is_err() {
+            self.desk.not_added(request);
+            return Err(Fault::NotAdded);
+        }
+        if self.desk.added(request) { Ok(()) } else { Err(Fault::NotConnected) }
+    }
+
+    async fn expect(&self, key: &Arc<DoorKey>, device: &Fingerprint) -> Result<(), BoxError> {
+        let (_, before) = self.library.standing(key, device).await?;
+        let one = Unconfirmed { fingerprint: device.clone(), before };
+        let change = self.unconfirmed.change(move |all| {
+            if !all.iter().any(|other| other.fingerprint == one.fingerprint) {
+                all.push(one);
+            }
+        });
+        Ok(tokio::time::timeout(KEEP_TIME, change).await?.map_err(Fault::text)?)
+    }
+
+    async fn forget(&self, device: &Fingerprint) -> Result<Option<Unconfirmed>, BoxError> {
+        let device = device.clone();
+        let change = self.unconfirmed.change(move |all| all.iter().position(|one| one.fingerprint == device).map(|at| all.remove(at)));
+        Ok(tokio::time::timeout(KEEP_TIME, change).await?.map_err(Fault::text)?)
+    }
+
+    fn coming(self: &Arc<Self>, device: &Fingerprint) -> Coming {
+        self.coming.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(device.clone());
+        Coming { door: self.clone(), device: device.clone() }
+    }
+
+    /// Takes those out of the library again that were added and never confirmed. What can't be
+    /// done now is done at the next turn, or after the next start. Says whether there was one.
+    async fn settle(&self, key: &Arc<DoorKey>) -> Result<bool, BoxError> {
+        let mut took_out = false;
+        for Unconfirmed { fingerprint, before } in self.unconfirmed.read().await.map_err(Fault::text)? {
+            if self.coming.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&fingerprint) {
+                continue;
+            }
+            let (standing, id) = self.library.standing(key, &fingerprint).await?;
+            if let Some(id) = id.filter(|_| standing == Standing::Allowed).filter(|id| Some(id) != before.as_ref()) {
+                if !tokio::time::timeout(KEEP_TIME, (self.remove)(id)).await? {
+                    return Err("a computer that wasn't confirmed is still in its list".into());
+                }
+                took_out = true;
+            }
+            self.forget(&fingerprint).await?;
+        }
+        Ok(took_out)
+    }
+
+    /// Before the app stops or restarts the library itself: nobody is let in any more, and the
+    /// door learns of the last changes. Whoever wasn't confirmed is taken out at the next start.
     pub async fn last_look(&self) {
+        self.desk.close();
         if let Some(key) = self.key() {
             let _ = tokio::time::timeout(LAST_ASK, self.state(&key)).await;
         }
@@ -164,7 +262,7 @@ impl Door {
     async fn serve(self: Arc<Self>, key: Arc<DoorKey>) {
         let mut state = loop {
             match self.start(&key).await {
-                Ok(()) => match self.state(&key).await {
+                Ok(()) => match self.settle_and_ask(&key).await {
                     Ok(state) => break state,
                     Err(error) => eprintln!("[door] the library didn't say whether the door may be open: {error}"),
                 },
@@ -173,8 +271,9 @@ impl Door {
             tokio::time::sleep(RETRY).await;
         };
         let mut listening: Option<Listening> = None;
+        let mut missed = false;
         loop {
-            if state.may_pair() {
+            if state.may_pair() && self.may_open() {
                 if state.open || self.desk.is_open() {
                     if listening.as_ref().is_none_or(|listening| listening.task.is_finished()) {
                         listening = self.clone().listen(key.clone()).await;
@@ -187,17 +286,42 @@ impl Door {
                 listening = None;
             }
             *self.port.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = listening.as_ref().map(|listening| listening.port);
-            select(Box::pin(self.look.notified()), Box::pin(tokio::time::sleep(ASK_EVERY))).await;
+            if missed {
+                tokio::time::sleep(RETRY).await;
+            } else {
+                select(Box::pin(self.look.notified()), Box::pin(tokio::time::sleep(ASK_EVERY))).await;
+            }
             self.desk.is_open(); // closes it when its time is over or the computer slept
-            // No answer means closed: then nobody would be let through either.
-            state = self.state(&key).await.unwrap_or(State { open: false, code: None, list: None });
+            let asked = self.settle_and_ask(&key).await;
+            // One slow answer doesn't cut everybody off. Meanwhile the library still decides
+            // about each request, and nobody new gets in without its answer.
+            if !missed && asked.as_ref().is_err_and(|error| error.is::<NoAnswer>()) {
+                missed = true;
+                continue;
+            }
+            missed = false;
+            state = asked.unwrap_or(State { open: false, code: None, list: None });
+        }
+    }
+
+    async fn settle_and_ask(&self, key: &Arc<DoorKey>) -> Result<State, BoxError> {
+        let state = self.state(key).await?;
+        match self.settle(key).await {
+            Ok(false) => Ok(state),
+            Ok(true) => self.state(key).await, // its list is another one now
+            // Those that are still there can't connect in the meantime: see `admit`.
+            Err(error) => {
+                eprintln!("[door] the library: {error}");
+                Ok(state)
+            }
         }
     }
 
     async fn start(&self, key: &Arc<DoorKey>) -> Result<(), BoxError> {
-        let list = stored_list(&*self.store).map_err(Fault::text)?;
+        let list = self.list.read().await.map_err(Fault::text)?;
+        let seen = self.changes.load(Ordering::SeqCst);
         let answer = self.library.start(key, &self.identity.fingerprint, list.as_deref()).await?;
-        self.heed(answer).map(|_| ())
+        self.keep_list(&answer, seen).await.map(|_| ())
     }
 
     async fn listen(self: Arc<Self>, key: Arc<DoorKey>) -> Option<Listening> {
@@ -208,7 +332,8 @@ impl Door {
         };
         let port = listener.local_addr().ok()?.port();
         *self.last_port.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = port;
-        let task = tokio::spawn(async move {
+        let mut may_open = self.may_open.clone();
+        let accept = async move {
             let mut running = JoinSet::new();
             loop {
                 let Ok((wire, _)) = listener.accept().await else {
@@ -230,6 +355,11 @@ impl Door {
                     drop(connection);
                 });
             }
+        };
+        // When the owner signs out, everything ends at once, whatever the library does.
+        let task = tokio::spawn(async move {
+            let accept: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(accept);
+            select(accept, Box::pin(may_open.wait_for(|may| !may))).await;
         });
         Some(Listening { port, task: task.abort_handle() })
     }
@@ -250,9 +380,13 @@ impl Door {
             Ok(state) if state.may_pair() => state.open,
             _ => return self.look(),
         };
+        // Nor does one that isn't confirmed yet, or that the door can't tell apart from those.
+        if self.unconfirmed.read().await.map_or(true, |all| all.iter().any(|one| one.fingerprint == device)) {
+            return;
+        }
         let allowed = match self.library.standing(&key, &device).await {
-            Ok(Standing::Allowed) if open => true,
-            Ok(Standing::Removed) => false,
+            Ok((Standing::Allowed, _)) if open => true,
+            Ok((Standing::Removed, _)) => false,
             // A stranger learns nothing.
             _ => return,
         };
@@ -329,16 +463,22 @@ impl Door {
     }
 
     /// Another computer asks to be let in. See [`super::pairing`].
-    async fn pair(&self, key: &Arc<DoorKey>, device: Fingerprint, mut stream: TlsStream<TcpStream>) -> Result<(), BoxError> {
-        let Some(place) = self.desk.place() else { return Ok(()) };
+    async fn pair(self: &Arc<Self>, key: &Arc<DoorKey>, device: Fingerprint, mut stream: TlsStream<TcpStream>) -> Result<(), BoxError> {
+        let Some((window, library)) = self.desk.free() else { return Ok(()) };
+        // One that says nothing keeps nobody else from asking: it has no place yet.
+        let Ok(asking) = self.asking.try_acquire() else { return Ok(()) };
         let Message::Ask { commitment } = pairing::receive_soon(&mut stream).await? else { return Ok(()) };
         let value = pairing::fresh_value().ok_or("no random numbers")?;
-        let (library, allows_computer) = (place.library.clone(), super::computer_name());
+        let allows_computer = super::computer_name();
         pairing::send(&mut stream, &Message::Offer { value: value.clone(), library: library.clone(), computer: allows_computer.clone() }).await?;
         let Message::Show { value: asks_value, computer } = pairing::receive_soon(&mut stream).await? else { return Ok(()) };
         if pairing::commitment(&device, &asks_value, &computer) != commitment {
             return Ok(());
         }
+        let Some(mut place) = self.desk.place(window) else { return Ok(()) };
+        drop(asking);
+        // However this ends: if the library has added it and nobody confirmed, it goes again.
+        let _coming = self.coming(&device);
         let number = pairing::number(&Exchange {
             asks: &device,
             allows: &self.identity.fingerprint,
@@ -350,7 +490,7 @@ impl Door {
             connection: &tls::connection_value(stream.get_ref().1)?,
         });
         let shown = passing::plain_name(&computer);
-        let Some(decided) = place.show(number, device, shown.clone()) else { return Ok(()) };
+        let Some(decided) = place.show(number, device.clone(), shown.clone()) else { return Ok(()) };
         // Nothing is said on the wire while the person decides, so whatever comes is an end.
         let answer = {
             let mut byte = [0];
@@ -359,34 +499,48 @@ impl Door {
                 Either::Right(_) => return Ok(()),
             }
         };
-        let device = match answer {
-            Ok(Answer::Allowed { device }) => device,
+        match answer {
+            Ok(Answer::Allowed) => {}
             Ok(Answer::Refused(why)) => return Ok(pairing::send_last(&mut stream, &Message::Refused { why }).await?),
             Err(_) => return Ok(pairing::send_last(&mut stream, &Message::Refused { why: Why::NotAllowed }).await?),
         };
-        // From here the library knows the computer. Unless its person agrees too, it goes again.
-        let mut unless_agreed = Undo { door: self, device: Some(device) };
         pairing::send(&mut stream, &Message::Allowed).await?;
-        let agreed = tokio::time::timeout(pairing::CONFIRM_TIME, pairing::receive(&mut stream)).await;
-        if matches!(agreed, Ok(Ok(Message::Confirm { yes: true }))) && self.key().is_some_and(|now| Arc::ptr_eq(&now, key)) {
-            pairing::send_last(&mut stream, &Message::Done).await?;
-            unless_agreed.device = None;
-            place.connected(shown);
+        let agreed = {
+            let answer = Box::pin(tokio::time::timeout(pairing::CONFIRM_TIME, pairing::receive(&mut stream)));
+            match select(answer, Box::pin(place.closed())).await {
+                Either::Left((answer, _)) => matches!(answer, Ok(Ok(Message::Confirm { yes: true }))),
+                Either::Right(_) => false, // Stop, sleep, or its time is over
+            }
+        };
+        if !agreed || !self.key().is_some_and(|now| Arc::ptr_eq(&now, key)) || !place.finish() {
+            return Ok(());
         }
+        // Before the other side hears it, because it connects right then.
+        let one = self.forget(&device).await?;
+        if let Err(error) = pairing::send_last(&mut stream, &Message::Done).await {
+            let _ = self.unconfirmed.change(|all| all.extend(one)).await;
+            return Err(error.into());
+        }
+        place.connected(shown);
         Ok(())
     }
 }
 
-struct Undo<'a> {
-    door: &'a Door,
-    device: Option<String>,
+/// A computer that is being let in. The door settles what became of it when nobody is at it
+/// any more.
+struct Coming {
+    door: Arc<Door>,
+    device: Fingerprint,
 }
 
-impl Drop for Undo<'_> {
+impl Drop for Coming {
     fn drop(&mut self) {
-        if let Some(device) = self.device.take() {
-            tokio::spawn((self.door.remove)(device));
+        let mut coming = self.door.coming.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(at) = coming.iter().position(|one| *one == self.device) {
+            coming.remove(at);
         }
+        drop(coming);
+        self.door.look();
     }
 }
 
