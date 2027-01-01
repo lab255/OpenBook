@@ -24,6 +24,8 @@ const refusesSaves = new Map<Who, number>();
 let asked: Array<[method: string, authorization: string | undefined]>;
 /** Whatever else was saved with the libraries. */
 let others: Record<Who, Record<string, unknown>>;
+/** The web addresses of each person's own libraries, if the server tells. */
+let ownSites: Partial<Record<Who, Array<{prefix: string; host: string; disabled?: boolean}>>> = {};
 /** The account service answers, but doesn't say who it is. */
 let nobodyNamed = false;
 /** Requests wait here while the server of that account is slow. */
@@ -41,6 +43,7 @@ const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     const claims = {iss: 'https://accounts.example', sub: who, email: `${who}@example.test`, exp: Math.floor(Date.now() / 1000) + 36_000};
     return json(200, {identity: `${b64u({alg: 'EdDSA'})}.${b64u(claims)}.sig`, expiresAt: new Date(claims.exp * 1000).toISOString()});
   }
+  if (url.endsWith('/api/sites') && ownSites[who]) return json(200, {sites: ownSites[who]});
   if (!url.includes('/api/settings')) return json(404, {});
   const line = slow.get(who);
   if (line) await new Promise<void>((go) => void line.push(go));
@@ -110,6 +113,7 @@ beforeEach(() => {
   nobodyNamed = false;
   slowKeys = null;
   refusesSaves.clear();
+  ownSites = {};
   asked = [];
   others = {work: {librariesHeard: true}, home: {librariesHeard: true}};
   vi.stubGlobal('fetch', vi.fn(answer));
@@ -869,5 +873,59 @@ describe.each([['on the web, where the providers stay', true], ['on the desktop,
       const got = Object.fromEntries(server[who].libraries.filter((entry) => entry.serverUrl).map((entry) => [entry.serverUrl, entry.name]));
       expect(got, `${who}: ${log.join(', ')}`).toEqual(Object.fromEntries(want[who]));
     }
+  });
+});
+
+describe('the person’s own libraries with a web address', () => {
+  const site = (prefix: string) => ({prefix, host: `${prefix}.book.cloud`});
+
+  it('are on the list of that person, on each device, and of nobody else', async () => {
+    ownSites = {work: [site('recipes'), {...site('old'), disabled: true}], home: []};
+    const win = openWindow(true);
+    await signIn(win, 'work');
+    await pass(3_000);
+    expect(shown(win)).toEqual(['My Library', 'w1', 'w2', 'recipes.book.cloud']);
+    expect(onServer('work')).toEqual(shown(win));
+    await signIn(win, 'home');
+    await pass(3_000);
+    expect([shown(win), onServer('home')]).toEqual([['My Library', 'h1', 'h2'], ['My Library', 'h1', 'h2']]);
+  });
+
+  it('stay removed, also on a device that never had them', async () => {
+    ownSites = {work: [site('recipes')]};
+    const win = openWindow(true);
+    await signIn(win, 'work');
+    await pass(3_000);
+    act(() => void win.result.current.library.removeLibrary(idOf(win, 'recipes.book.cloud')));
+    await pass(3_000);
+    act(() => win.result.current.account.syncNow());
+    await pass(3_000);
+    expect([shown(win), onServer('work')]).toEqual([['My Library', 'w1', 'w2'], ['My Library', 'w1', 'w2']]);
+    cleanup();
+    localStorage.clear();
+    writeDevice(NOTHING_HERE);
+    const other = openWindow(true);
+    await signIn(other, 'work');
+    await pass(3_000);
+    expect(shown(other)).toEqual(['My Library', 'w1', 'w2']);
+  });
+
+  it('come with Undo only for the person who removed them', async () => {
+    const win = openWindow(true);
+    await signIn(win, 'home');
+    await signIn(win, 'work');
+    await pass(3_000);
+    let removed: ReturnType<ReturnType<typeof useLibrary>['removeLibrary']>;
+    act(() => { removed = win.result.current.library.removeLibrary(idOf(win, 'w1')); });
+    await pass(3_000);
+    moveTo(win, 'home');
+    await pass(3_000);
+    act(() => win.result.current.library.restoreLibrary(removed!));
+    expect(shown(win)).toEqual(['My Library', 'h1', 'h2']);
+    moveTo(win, 'work');
+    await pass(3_000);
+    act(() => win.result.current.library.restoreLibrary(removed!));
+    await pass(3_000);
+    expect([shown(win), onServer('work')]).toEqual([['My Library', 'w1', 'w2'], ['My Library', 'w1', 'w2']]);
   });
 });

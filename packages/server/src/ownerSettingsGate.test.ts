@@ -92,6 +92,7 @@ const INSTANCE_FIELDS = {
   emailAuthority: ISS,
   libraryBinding: {libraryId: 'attacker-library'},
   ledgerAutoExportPath: '/tmp/sec1-attacker-export.csv',
+  name: 'Attacker library',
 } satisfies Record<Exclude<keyof InstanceConfig, 'ownerSubject'>, unknown>;
 
 const BACKUP_FIELDS = {

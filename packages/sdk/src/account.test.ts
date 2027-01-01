@@ -85,3 +85,18 @@ describe('AccountClient.getIdentityToken — discriminated outcomes', () => {
     expect(res).toEqual({status: 'unconfigured'});
   });
 });
+
+describe('AccountClient.getOwnSites', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('gives the addresses that are on, and nothing that isn’t one', async () => {
+    const {urls} = stubFetch(() => json(200, {sites: [{prefix: 'a', host: 'a.book.cloud', id: 1}, {prefix: 'b', host: 'b.book.cloud', disabled: true}, {prefix: 'c'}, null]}));
+    expect(await new AccountClient(BASE).getOwnSites(TOKEN)).toEqual([{prefix: 'a', host: 'a.book.cloud'}]);
+    expect(urls[0].href).toBe(`${BASE}/api/sites`);
+  });
+
+  it('gives an error if the service refuses', async () => {
+    stubFetch(() => json(401, {}));
+    await expect(new AccountClient(BASE).getOwnSites(TOKEN)).rejects.toBeInstanceOf(AccountError);
+  });
+});

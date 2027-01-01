@@ -7,16 +7,19 @@ import {
   getServerToken,
   setServerToken,
   isMixedContentBlocked,
+  LIBRARY_NAME_MAX,
 } from '@book.dev/sdk';
 import {
   useTranslation,
   useLibrary,
-  useConfirm,
   isSafeServerUrl,
   libraryHostLabel,
   type Library,
 } from '@/providers';
 import {forgetServer} from '@/lib/forgetServer';
+import {useHereName, useLibraryLabel} from '@/lib/libraryName';
+import {useRemoveLibrary} from '@/lib/removedLibraries';
+import {useListedLibraries, useNaming, type Naming} from '@/components/LibraryNames';
 import {useReloadAfterSaving} from '@/lib/leaveBrowserPage';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
@@ -36,17 +39,23 @@ import {cn} from '@/lib/utils';
  * access-token field beside it), so the reconnect is intentional. The local
  * library (`serverUrl: null`) is this device — its URL is locked and unremovable.
  */
-function LibraryRow({library, active}: {library: Library; active: boolean}) {
+function LibraryRow({library, active, naming}: {library: Library; active: boolean; naming: Naming | null}) {
   const {t} = useTranslation();
-  const {libraries, updateLibrary, removeLibrary} = useLibrary();
-  const confirm = useConfirm();
+  const {libraries, updateLibrary} = useLibrary();
+  const removeLibrary = useRemoveLibrary();
+  const label = useLibraryLabel()(library);
+  const hereName = useHereName();
   const reload = useReloadAfterSaving();
   const isLocal = library.serverUrl === null;
   // The connection controls (token + Reconnect) belong on the active remote row: the
   // server this device is actually talking to.
   const isConnection = active && !isLocal;
 
-  const [nameDraft, setNameDraft] = useState(library.name);
+  // Its owner names the library itself. Everybody else names only this entry, and this
+  // device's library not at all where another name would hide it.
+  const fixedName = isLocal && !naming && (!active || hereName !== null);
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const [nameFailed, setNameFailed] = useState(false);
   const [urlDraft, setUrlDraft] = useState(library.serverUrl ?? '');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [typedToken, setTypedToken] = useState<string | null>(null);
@@ -55,10 +64,15 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
   // leaves a nameless card/switcher row. Blank falls back the same way
   // `addLibrary` does — the host label, or "Local library" for this device.
   const commitName = () => {
-    const trimmed = nameDraft.trim();
-    const next = trimmed || (isLocal ? t('librarySettings.localFallback') : libraryHostLabel(library.serverUrl));
-    if (next !== nameDraft) setNameDraft(next);
-    if (next !== library.name) updateLibrary(library.id, {name: next});
+    const trimmed = typedName?.trim();
+    if (trimmed === undefined || (trimmed === label && !nameFailed)) return setTypedName(null);
+    if (naming) {
+      setNameFailed(false);
+      naming.save(trimmed).then(() => setTypedName(null), () => setNameFailed(true));
+      return;
+    }
+    updateLibrary(library.id, {name: trimmed || (isLocal ? t('librarySettings.localFallback') : libraryHostLabel(library.serverUrl))});
+    setTypedName(null);
   };
 
   // Persist the URL to the stored list on blur. This no longer reconnects the
@@ -103,18 +117,6 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
     });
   };
 
-  const onRemove = async () => {
-    if (!(await confirm({
-      title: t('librarySettings.removeTitle', {name: library.name}),
-      description: t('librarySettings.removeBody'),
-      confirmText: t('common.remove'),
-      destructive: true,
-    }))) {
-      return;
-    }
-    removeLibrary(library.id);
-  };
-
   return (
     <div className={cn('flex flex-col gap-3 rounded-md border border-border p-3.5', active && 'border-brand/40')}>
       <div className="flex items-start gap-3">
@@ -138,12 +140,20 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
           <Input
             inputSize="sm"
             id={`lib-name-${library.id}`}
-            value={nameDraft}
+            value={typedName ?? label}
             placeholder={t('library.namePlaceholder')}
-            onChange={(e) => setNameDraft(e.target.value)}
+            disabled={fixedName}
+            maxLength={naming ? LIBRARY_NAME_MAX : undefined}
+            aria-describedby={naming || fixedName ? `lib-name-note-${library.id}` : undefined}
+            onChange={(e) => setTypedName(e.target.value)}
             onBlur={commitName}
-            onKeyDown={(e) => e.key === 'Enter' && commitName()}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
           />
+          {(naming || fixedName) && (
+            <p id={`lib-name-note-${library.id}`} role={nameFailed ? 'alert' : undefined} className={cn('text-xs', nameFailed ? 'text-destructive' : 'text-muted-foreground')}>
+              {t(nameFailed ? 'library.nameFailed' : naming ? 'library.nameForAll' : active ? 'library.nameByOwner' : 'library.nameWhenOpen')}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2 pt-6">
           <LibraryStatusDot serverUrl={library.serverUrl} active={active} />
@@ -155,9 +165,9 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
             !isLocal && (
               <IconButton
                 className="text-muted-foreground hover:text-destructive"
-                aria-label={t('library.removeLibrary', {name: library.name})}
+                aria-label={t('library.removeLibrary', {name: label})}
                 title={t('common.remove')}
-                onClick={onRemove}
+                onClick={() => removeLibrary(library)}
               >
                 <Trash2 className="h-4 w-4" />
               </IconButton>
@@ -317,14 +327,16 @@ function AddLibraryRow() {
  */
 export default function LibrarySettings() {
   const {t} = useTranslation();
-  const {libraries, library} = useLibrary();
+  const {library} = useLibrary();
+  const libraries = useListedLibraries();
+  const naming = useNaming();
 
   return (
     <SettingsScreen title={t('librarySettings.title')} description={t('librarySettings.description')} scope="device">
       <SettingsSection title={t('librarySettings.yourLibraries')}>
         <div className="flex flex-col gap-3">
           {libraries.map((lib) => (
-            <LibraryRow key={lib.id} library={lib} active={lib.id === library.id} />
+            <LibraryRow key={lib.id} library={lib} active={lib.id === library.id} naming={lib.id === library.id ? naming : null} />
           ))}
         </div>
       </SettingsSection>

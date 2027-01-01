@@ -1197,7 +1197,7 @@ export const en = {
     connectButton: 'Connect',
     urlUnsafe: __OB_SAFE_EXPORT_VIEWER__ ? 'Enter an http:// or https:// server URL.' : 'An address starts with http:// or https://.',
     mixedContentBlocked: __OB_SAFE_EXPORT_VIEWER__ ? 'This app is served over https, so it can’t reach a plain http:// address. Use the server’s https:// forwarding address instead.' : 'This app can’t open an address that starts with http://, so it opens in the browser.',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {nameOptional: string; noAnswer: string; cantTell: string; notStored: string; opensInBrowser: string; openInBrowser: string; webAddress: string} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {nameOptional: string; noAnswer: string; cantTell: string; notStored: string; opensInBrowser: string; openInBrowser: string; webAddress: string; removed: string; noAnswerFrom: string; nameForAll: string; nameByOwner: string; nameWhenOpen: string; nameFailed: string} : {
       nameOptional: 'Name (optional)',
       noAnswer: 'No library answers at this address. Check the address, and that OpenBook is open on that computer.',
       cantTell: 'OpenBook can’t tell whether a library answers at this address. You can open it in the browser instead.',
@@ -1205,6 +1205,12 @@ export const en = {
       opensInBrowser: 'Opens in the browser',
       openInBrowser: 'Open in the browser',
       webAddress: 'You sign in to this library in the browser, so it opens there.',
+      removed: '“{name}” removed',
+      noAnswerFrom: 'Can’t reach “{name}”. The computer that keeps it may be asleep, offline or closed.',
+      nameForAll: 'Everyone who belongs to this library sees this name.',
+      nameByOwner: 'Only the owner can change this name.',
+      nameWhenOpen: 'Open this library to change its name.',
+      nameFailed: 'The name couldn’t be saved. Try again.',
     }),
     fromAccount: 'From your account',
     onThisDevice: 'On this device',

@@ -158,18 +158,20 @@ describe('the button that removes a library', () => {
     expect(removeLibrary).not.toHaveBeenCalled();
     expect(selectLibrary).not.toHaveBeenCalled();
     await new Promise((done) => void setTimeout(done));
+    vi.stubGlobal('fetch', async () => new Response('ok'));
     pressOn(row, 'mouse');
-    expect(selectLibrary).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(selectLibrary).toHaveBeenCalledTimes(1));
   });
 
   it('can be pressed where nothing hovers', () => {
     expect(removeButton().className).toContain(ROW_BUTTON_ON_TOUCH);
   });
 
-  it('leaves the rest of the row to open it', () => {
+  it('leaves the rest of the row to open it', async () => {
+    vi.stubGlobal('fetch', async () => new Response('ok'));
     openMenu();
     pressOn(screen.getByText('Remote Library'), 'mouse');
-    expect(selectLibrary.mock.calls).toEqual([[remoteLibrary.id]]);
+    await waitFor(() => expect(selectLibrary.mock.calls).toEqual([[remoteLibrary.id]]));
     expect(removeLibrary).not.toHaveBeenCalled();
   });
 });
@@ -204,6 +206,38 @@ describe('LibrarySelectMenu rows', () => {
     expect(openSignIn).toHaveBeenCalledWith('https://recipes.book.cloud');
     expect(selectLibrary).not.toHaveBeenCalled();
     expect(getServerUrlOverride()).toBeNull();
+  });
+});
+
+describe('a library that is chosen in the menu', () => {
+  const choose = (): void => {
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', {name: /Remote Library/}));
+  };
+
+  it('opens only if it answers; else the menu stays and says so', async () => {
+    vi.stubGlobal('fetch', async () => { throw new TypeError('Failed to fetch'); });
+    choose();
+    expect(screen.getByRole('status').textContent).toBe('library.status.checking');
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('library.noAnswerFrom'));
+    expect(screen.getByRole('menuitem', {name: /Remote Library.*library\.noAnswerFrom/})).toBeTruthy();
+    expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t open any more once the menu was closed', async () => {
+    let respond: (answer: Response) => void = () => undefined;
+    vi.stubGlobal('fetch', () => new Promise((resolve) => { respond = resolve; }));
+    choose();
+    fireEvent.keyDown(screen.getByRole('menu'), {key: 'Escape'});
+    respond(new Response('ok'));
+    await new Promise((done) => void setTimeout(done));
+    expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
+  it('shows the name it gave itself until somebody gave it another one here', () => {
+    libraries = [library, {...remoteLibrary, name: 'example.com', ownName: 'Recipes'}, {...remoteLibrary, id: 'r2', ownName: 'Recipes'}] as typeof libraries;
+    openMenu();
+    expect(screen.getAllByRole('menuitem').slice(1, 3).map((row) => row.textContent)).toEqual([expect.stringContaining('Recipes'), expect.stringContaining('Remote Library')]);
   });
 });
 

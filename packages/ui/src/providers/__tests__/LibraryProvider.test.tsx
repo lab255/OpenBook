@@ -100,6 +100,29 @@ describe('the access key of a library, and whether people sign in there', () => 
     expect(getServerToken('https://three.example')).toBeNull();
   });
 
+  it('come back with the library, in its place, and are only in memory until then', () => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    const before = result.current.libraries;
+    let removed: ReturnType<typeof result.current.removeLibrary>;
+    act(() => { removed = result.current.removeLibrary('one'); });
+    expect(JSON.stringify({...localStorage}) + JSON.stringify({...sessionStorage})).not.toContain('key of one');
+    act(() => result.current.restoreLibrary(removed!));
+    expect(result.current.libraries).toEqual(before);
+    expect(JSON.parse(localStorage.getItem(LIBRARIES_KEY)!)).toEqual(before);
+    expect(keys()).toEqual(['key of one', 'key of two']);
+  });
+
+  it('stay as they are now if the library was added again meanwhile', () => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    let removed: ReturnType<typeof result.current.removeLibrary>;
+    act(() => { removed = result.current.removeLibrary('one'); });
+    act(() => void result.current.addLibrary({name: 'Again', serverUrl: one}));
+    setServerToken(one, 'a newer key');
+    act(() => result.current.restoreLibrary(removed!));
+    expect(result.current.libraries.map((l) => l.name)).toEqual(['Here', 'Two', 'Again']);
+    expect(getServerToken(one)).toBe('a newer key');
+  });
+
   it('stay while the server is open or another library is there', () => {
     setServerUrlOverride(two);
     const {result} = renderHook(() => useLibrary(), {wrapper});

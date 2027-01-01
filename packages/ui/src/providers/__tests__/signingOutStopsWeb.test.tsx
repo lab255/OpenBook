@@ -60,6 +60,7 @@ const accountService: typeof fetch = async (input, init) => {
     const claims = {iss: 'https://account.book.pub', sub: 'mira', name: 'Mira', email: 'mira@example.com', exp: Math.floor(Date.now() / 1000) + 3600};
     return answer(200, {identity: `${b64({alg: 'EdDSA', typ: 'JWT'})}.${b64(claims)}.sig`, expiresAt: new Date(claims.exp * 1000).toISOString()});
   }
+  if (pathname === '/api/sites' && init?.method !== 'POST') return answer(200, {sites: sites.map((_, i) => ({prefix: `p${i + 1}`, host: `p${i + 1}.book.cloud`}))});
   if (pathname === '/api/sites') {
     const keys = await mintSiteKeypair();
     sites.push(keys.publicKey);

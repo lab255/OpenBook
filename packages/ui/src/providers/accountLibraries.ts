@@ -1,4 +1,6 @@
-import {isLibrary, LOCAL_LIBRARY, type Library} from './LibraryProvider';
+import type {OwnSite} from '@book.dev/sdk';
+import {isSite, siteId} from '@/lib/ownSite';
+import {isLibrary, isSafeServerUrl, LOCAL_LIBRARY, type Library} from './LibraryProvider';
 
 /**
  * Each account has a library list of its own on this device, stored in its row of the
@@ -54,8 +56,28 @@ const ANSWER_EXPECTED_MS = 60_000;
 const NEW_FOR_MS = 7 * 24 * 60 * 60_000;
 
 const isLocal = (lib: Partial<Library>): boolean => lib.serverUrl === null;
-const facts = (lib: Partial<Library>): string => JSON.stringify([lib.id, lib.name, lib.icon, lib.serverUrl]);
+const facts = (lib: Partial<Library>): string => JSON.stringify([lib.id, lib.name, lib.icon, lib.serverUrl, lib.ownName, lib.ownAddresses]);
 const same = (a: Array<Partial<Library>>, b: Array<Partial<Library>>): boolean => a.length === b.length && a.every((lib, i) => facts(lib) === facts(b[i]));
+
+/** `mine` with the own addresses that are noted in `theirs` as well: they only ever get more. */
+const keepNoted = (mine: Library, {ownAddresses: theirs = []}: Library): Library =>
+  (theirs.every((site) => mine.ownAddresses?.includes(site)) ? mine : {...mine, ownAddresses: [...new Set([...theirs, ...(mine.ownAddresses ?? [])])]});
+
+/** The record with the person's own libraries that have a web address, each put on the list
+ *  once: what was removed since stays away. */
+export function withOwnSites(record: LibraryRecord, sites: OwnSite[]): LibraryRecord {
+  const {libraries} = record;
+  const local = libraries?.find(isLocal) ?? LOCAL_LIBRARY;
+  const noted = Array.isArray(local.ownAddresses) ? local.ownAddresses : [];
+  const fresh = sites.filter((site) => !noted.includes(site.prefix));
+  if (!libraries || fresh.length === 0) return record;
+  const marked = {...local, ownAddresses: [...noted, ...fresh.map((site) => site.prefix)]};
+  const missing = fresh.filter((site) => isSafeServerUrl(`https://${site.host}`) && !libraries.some((lib) => isSite(lib, site)));
+  return {...record, libraries: [
+    ...(libraries.some(isLocal) ? libraries.map((lib) => (lib === local ? marked : lib)) : [marked, ...libraries]),
+    ...missing.map((site): Library => ({id: siteId(site), icon: '🌐', name: site.host, serverUrl: `https://${site.host}`})),
+  ]};
+}
 
 /** The list that is sent. */
 export const forServer = ({libraries = []}: LibraryRecord): Library[] => libraries.filter((lib) => !lib.onlyHere);
@@ -111,11 +133,19 @@ export function hear(record: LibraryRecord, incoming: Library[] | null, at: stri
   // Two saves crossed, and the older one came last. What it lacks nobody removed.
   if (waiting.some((sent) => same(sent.libraries, incoming)) && !same(heardLibraries, incoming)) return {...heard, libraries};
   const {added, removed, edited} = unsentIn(record);
-  const listed = incoming.filter((lib) => !removed.includes(lib.id)).map((lib) => [...edited, ...added].find((mine) => mine.id === lib.id) ?? lib);
+  const listed = incoming.filter((lib) => !removed.includes(lib.id)).map((lib) => {
+    const mine = [...edited, ...added].find((other) => other.id === lib.id);
+    return mine ? keepNoted(mine, lib) : lib;
+  });
   const isOn = (list: Library[], lib: Library): boolean => list.some((other) => other.id === lib.id || other.serverUrl === lib.serverUrl);
   const next = [...listed];
   const missing = byEarlier ? libraries.filter((lib) => newLibraries?.[lib.id] !== undefined) : [];
-  for (const lib of [...added, ...missing, ...libraries.filter((mine) => mine.onlyHere)]) if (!isOn(next, lib)) next.push(lib);
+  for (const lib of [...added, ...missing, ...libraries.filter((mine) => mine.onlyHere)]) {
+    if (isOn(next, lib)) continue;
+    // One that was put back keeps its place before the one that follows it here.
+    const before = next.findIndex((other) => other.id === libraries[libraries.indexOf(lib) + 1]?.id);
+    next.splice(before < 0 ? next.length : before, 0, lib);
+  }
   if (!next.some(isLocal)) next.unshift(...libraries.filter(isLocal).slice(0, 1));
   return {...heard, libraries: next};
 }
@@ -213,7 +243,7 @@ export function editOnDevice(device: DeviceLibraries, now: Library[]): DeviceLib
     const old = seen.find((other) => other.serverUrl === lib.serverUrl);
     if (!old) return [lib];
     const mine = now.find((other) => other.id === old.id);
-    return !mine ? [] : facts(mine) === facts(old) ? [lib] : [{...mine, id: lib.id}];
+    return !mine ? [] : facts(mine) === facts(old) ? [lib] : [{...mine, id: lib.id, ownAddresses: lib.ownAddresses}];
   });
   const former = Object.fromEntries(Object.entries(device.former).map(([who, list]) => [who, {...list, shown: edited(list.shown)}]));
   const own = edited(device.own.some(isLocal) ? device.own : [LOCAL_LIBRARY, ...device.own]);

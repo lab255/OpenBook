@@ -12,6 +12,8 @@ import {
   API,
   ACL_LEVELS,
   AGENT_EDITS_MODES,
+  LIBRARY_NAME_MAX,
+  plainLibraryName,
   AGENT_EDITS_POLICIES,
   safeAssetMime,
   CLIENT_HEADER,
@@ -2256,6 +2258,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // local owner, and the legacy UNCLAIMED single-user path keep the full payload —
     // the owner claim/repair + forwarding-audience flows all run authenticated.
     const showIdentity = isAuthenticatedPrincipal(c) || config.ownerSubject === undefined;
+    // The hatch grants owner authority regardless of `you`, so it must read as
+    // `owner` here too — otherwise a drifted `ownerSubject` sinks the local owner
+    // to `viewer` and locks them into read-only chrome the server wouldn't enforce.
+    const youRole = localOwner ? 'owner' : await store.resolveEffectiveRole(principal, config);
     const info: InstanceInfo = {
       writeContract: 1,
       // Where only viewing is possible, a client must not offer guests more than that.
@@ -2294,10 +2300,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // rest of the identity-infrastructure block.
       ledgerAutoExportPath: showIdentity ? (config.ledgerAutoExportPath ?? null) : null,
       you: principal,
-      // The hatch grants owner authority regardless of `you`, so it must read as
-      // `owner` here too — otherwise a drifted `ownerSubject` sinks the local owner
-      // to `viewer` and locks them into read-only chrome the server wouldn't enforce.
-      youRole: localOwner ? 'owner' : await store.resolveEffectiveRole(principal, config),
+      youRole,
+      // What the library is called is for its own people. Nobody else hears that it has a name.
+      ...(youRole && {name: config.name ?? null}),
       localOwner,
     };
     return c.json(info);
@@ -2332,6 +2337,13 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     }
     if (patch.agentEdits !== undefined && !AGENT_EDITS_MODES.includes(patch.agentEdits)) {
       return c.json({error: 'agentEdits must be "suggest" or "direct"'}, 400);
+    }
+
+    if (patch.name !== undefined) {
+      const name = typeof patch.name === 'string' ? plainLibraryName(patch.name) : patch.name;
+      if (name !== null && typeof name !== 'string') return c.json({error: 'name must be a string or null'}, 400);
+      if (name && [...name].length > LIBRARY_NAME_MAX) return c.json({error: `name must have at most ${LIBRARY_NAME_MAX} characters`}, 400);
+      patch.name = name || null;
     }
 
     // LGR-7 (S1): validate the filesystem write target before persisting it. The

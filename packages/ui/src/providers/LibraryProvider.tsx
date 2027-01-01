@@ -8,8 +8,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {getServerUrlOverride, onServerOverrideChange, setServerUrlOverride} from '@book.dev/sdk';
+import {getServerToken, getServerUrlOverride, onServerOverrideChange, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
 import {forgetServer} from '@/lib/forgetServer';
+import {answersAbout} from '@/lib/signInServers';
 
 /**
  * A library is a named connection to a server. Switching libraries re-points
@@ -27,6 +28,21 @@ export interface Library {
   onlyOpen?: true;
   /** From an earlier version, and not known to the account. It gets it once somebody edits it. */
   onlyHere?: true;
+  /** What the library calls itself. It shows until somebody gives the entry another name. */
+  ownName?: string;
+  /** Noted in the entry without an address: the person's own web addresses that came on the
+   *  list by themselves. One that isn't there any more was removed. */
+  ownAddresses?: string[];
+}
+
+/** A library that was taken off the list, with all that is needed to put it back. It is only
+ *  ever kept in memory, as it has the access key. */
+export interface RemovedLibrary {
+  library: Library;
+  index: number;
+  person: string | null;
+  token: string | null;
+  sayAgain: () => void;
 }
 
 export interface LibraryContext {
@@ -38,8 +54,13 @@ export interface LibraryContext {
   selectLibrary: (id: string) => void;
   /** Add a library and return it. */
   addLibrary: (input: {name: string; serverUrl: string | null; icon?: string}) => Library;
-  /** Remove a library (the active one and the last one can't be removed). */
-  removeLibrary: (id: string) => void;
+  /** Remove a library (the active one and the last one can't be removed). Returns what
+   *  {@link restoreLibrary} needs, if it was removed. */
+  removeLibrary: (id: string) => RemovedLibrary | undefined;
+  /** Puts it back as it was, for the person who removed it. */
+  restoreLibrary: (removed: RemovedLibrary) => void;
+  /** Notes what a library at this address calls itself, or that it has no name. */
+  noteOwnName: (serverUrl: string, name: string | null) => void;
   /** Edit a library's name/icon/url in place. */
   updateLibrary: (id: string, patch: Partial<Omit<Library, 'id'>>) => void;
   /** Show another list (another account's, or the one its server has now). Always keeps a
@@ -58,6 +79,8 @@ export interface ListKeeper {
   write: (list: Library[]) => void;
   /** The addresses on all lists that are stored on this device. */
   addresses: () => Array<string | null>;
+  /** Whose list it is. Null while nobody is signed in. */
+  person: () => string | null;
 }
 
 // Persisted storage key for the library/server list. With accounts, each has a list of its
@@ -180,6 +203,7 @@ export const LibraryContext = createContext<LibraryContext>({
   selectLibrary: () => undefined,
   addLibrary: () => LOCAL_LIBRARY,
   removeLibrary: () => undefined,
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Pick<LibraryContext, 'restoreLibrary' | 'noteOwnName'> : {restoreLibrary: () => undefined, noteOwnName: () => undefined}),
   updateLibrary: () => undefined,
   replaceLibraries: () => [],
 });
@@ -283,12 +307,34 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   );
 
   const removeLibrary = useCallback(
-    (id: string) => {
-      if (id === currentId) return;
-      change((list) => (list.length <= 1 ? list : list.filter((l) => l.id !== id)), id);
+    (id: string): RemovedLibrary | undefined => {
+      if (id === currentId) return undefined;
+      let removed: RemovedLibrary | undefined;
+      change((list) => {
+        const index = list.findIndex((l) => l.id === id);
+        if (index < 0 || list.length <= 1) return list;
+        const {serverUrl} = list[index];
+        removed = {library: list[index], index, person: keeper.current?.person() ?? null, token: getServerToken(serverUrl), sayAgain: serverUrl ? answersAbout(serverUrl) : () => undefined};
+        return list.filter((l) => l.id !== id);
+      }, id);
+      return removed;
     },
     [change, currentId],
   );
+
+  const restoreLibrary = useCallback(({library: entry, index, person, token, sayAgain}: RemovedLibrary): void => {
+    if (person !== (keeper.current?.person() ?? null)) return;
+    change((list) => (list.some((l) => l.id === entry.id || l.serverUrl === entry.serverUrl) ? list : [...list.slice(0, index), entry, ...list.slice(index)]));
+    // A key that was typed since is newer.
+    if (token && !getServerToken(entry.serverUrl)) setServerToken(entry.serverUrl, token);
+    sayAgain();
+  }, [change]);
+
+  const noteOwnName = useCallback((serverUrl: string, name: string | null): void => {
+    const ownName = name ?? undefined;
+    if (!latest().some((l) => l.serverUrl === serverUrl && l.ownName !== ownName)) return;
+    change((list) => list.map((l) => (l.serverUrl === serverUrl ? {...l, ownName} : l)));
+  }, [change, latest]);
 
   const updateLibrary = useCallback((id: string, patch: Partial<Omit<Library, 'id'>>) => {
     // Whoever edits one that is listed only because it is open wants to keep it.
@@ -309,8 +355,8 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   }, [show]);
 
   const value = useMemo<LibraryContext>(
-    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries, keeper}),
-    [libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries],
+    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, restoreLibrary, noteOwnName, updateLibrary, replaceLibraries, keeper}),
+    [libraries, library, selectLibrary, addLibrary, removeLibrary, restoreLibrary, noteOwnName, updateLibrary, replaceLibraries],
   );
 
   return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>;

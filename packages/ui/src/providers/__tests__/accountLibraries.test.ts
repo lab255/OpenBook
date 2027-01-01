@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {answered, forServer, hasUnsent, hear, inRow, isOlder, joined, mayDiffer, oneAtATime, sinceEarlier, type LibraryRecord, type SentList} from '../accountLibraries';
+import {answered, forServer, hasUnsent, hear, inRow, isOlder, joined, mayDiffer, oneAtATime, sinceEarlier, withOwnSites, type LibraryRecord, type SentList} from '../accountLibraries';
 import type {Library} from '../LibraryProvider';
 
 const LOCAL: Library = {id: 'local', icon: '🏡', name: 'My Library', serverUrl: null};
@@ -40,6 +40,41 @@ describe('the server’s list, once heard', () => {
     expect([hasUnsent(here), mayDiffer(here)]).toEqual([false, true]);
     const next = hear(here, [LOCAL, a, b], at(2), 1_000);
     expect(names(next)).toEqual(['My Library', 'b']);
+  });
+});
+
+describe('the person’s own web addresses', () => {
+  const recipes = {prefix: 'recipes', host: 'recipes.book.cloud'};
+  const entry = (serverUrl: string): Library => ({...lib('by hand'), serverUrl});
+  const addresses = ({libraries}: LibraryRecord): Array<string | null> => libraries!.map((one) => one.serverUrl);
+
+  it('come on the list once, and are sent', () => {
+    const next = withOwnSites(heard([LOCAL, a]), [recipes]);
+    expect(addresses(next)).toEqual([null, a.serverUrl, 'https://recipes.book.cloud']);
+    expect(hasUnsent(next)).toBe(true);
+    expect(withOwnSites(next, [recipes])).toBe(next);
+  });
+  it.each(['https://recipes.book.cloud', 'https://recipes.book.pub/', 'https://books.example'])('don’t come twice where somebody added %s', (url) => {
+    expect(addresses(withOwnSites(heard([LOCAL, entry(url)]), [{...recipes, host: 'books.example'}]))).toEqual([null, url]);
+  });
+  it('stay away once they were removed, here or elsewhere', () => {
+    const all = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+    const [local] = all;
+    expect(addresses(withOwnSites({...heard(all), libraries: [local]}, [recipes]))).toEqual([null]);
+    expect(addresses(withOwnSites(hear(heard(all), [local], at(2)), [recipes]))).toEqual([null]);
+  });
+  it('stay away also if the entry that notes them was edited here meanwhile', () => {
+    const [local] = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+    const here = heard([{...LOCAL, icon: '🏠'}], [LOCAL]);
+    const next = withOwnSites(hear(here, [local], at(2)), [recipes]);
+    expect([addresses(next), next.libraries![0].icon]).toEqual([[null], '🏠']);
+  });
+  it('have the same id on each device, so that two at once mean one', () => {
+    const [one, two] = [LOCAL, LOCAL].map((local) => withOwnSites(heard([local]), [recipes]));
+    expect(addresses(hear(one, two.libraries!, at(2)))).toEqual([null, 'https://recipes.book.cloud']);
+  });
+  it('are no reason to open anything but a web page', () => {
+    expect(addresses(withOwnSites(heard([LOCAL]), [{prefix: 'x', host: ''}]))).toEqual([null]);
   });
 });
 
