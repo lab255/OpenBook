@@ -15,17 +15,6 @@
     "core:window:allow-is-maximized",
     "core:window:allow-start-dragging",
     "core:window:allow-close",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "args": false,
-          "cmd": "",
-          "name": "binaries/openbook-server",
-          "sidecar": true
-        }
-      ]
-    },
     "shell:allow-open",
     "shell:default",
     "deep-link:default",
