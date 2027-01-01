@@ -1,4 +1,4 @@
-import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, render, screen, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {HttpDataClient, type PageMeta} from '@book.dev/sdk';
 import {DataProvider} from '@/data';
@@ -11,10 +11,8 @@ import {NavigationProvider} from '@/providers/NavigationProvider';
 import {PlatformCapabilitiesProvider} from '@/providers/PlatformCapabilitiesProvider';
 
 const h = vi.hoisted(() => ({
-  showToast: vi.fn(),
-  account: null as null | {activeAccountId: string; accounts: Array<{id: string; subject: string}>; remintIdentity: () => Promise<null>},
+  account: null as null | {activeAccountId: string; accounts: Array<{id: string; subject: string}>},
 }));
-vi.mock('@/components/ui/toast', async (original) => ({...await original<object>(), showToast: h.showToast}));
 vi.mock('@/providers/AccountProvider', async (original) => ({...await original<object>(), useOptionalAccount: () => h.account}));
 /** The start page welcomes only to a library without pages. */
 function Home() {
@@ -32,7 +30,7 @@ import LibraryNavigationTree from '../LibraryNavigationTree';
 import {SplitPane} from '../SplitPane';
 
 const TITLE = 'This library isn’t accepting your sign-in';
-const OFFER = 'It only accepts sign-ins for a different web address. Accepting yours turns that rule off for everyone.';
+const REASON = 'It only accepts sign-ins for a different web address, and that can only be changed on the computer that holds the library.';
 const b64 = (value: object): string => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const identity = (sub: string, aud?: string) => `${b64({alg: 'EdDSA', typ: 'JWT'})}.${b64({iss: 'https://account.example', sub, aud})}.sig`;
 
@@ -41,17 +39,15 @@ const PAGE = {id: 'p1', name: 'Reading list', parentId: null, listed: true, prop
 /** Without the style sheet that a scroll area brings. */
 const said = (element: HTMLElement) => element.textContent.replace(/^\[data-.*\}/, '');
 
-/** A library with one page that takes only sign-ins for its address, until it is told
- *  otherwise. Somebody without a sign-in sees no page. */
-function library({jws = identity('mira'), url = 'https://books.example', change = 200, body = {error: 'identity rejected: wrong-audience'} as object, strict = true, tabs = false, app = false} = {}) {
+/** A library with one page that takes only sign-ins for its address, until that is changed
+ *  where it is. Somebody without a sign-in sees no page. */
+function library({jws = identity('mira'), url = 'https://books.example', body = {error: 'identity rejected: wrong-audience'} as object, strict = true, tabs = false, app = false} = {}) {
   const changes: object[] = [];
-  const server = {change, strict, jws};
+  const server = {strict, jws};
   const fetchImpl = async (input: string, init: RequestInit = {}) => {
     if (init.method === 'PUT') {
       changes.push(JSON.parse(String(init.body)) as object);
-      if (server.change === 0) throw new TypeError('fetch failed');
-      if (server.change === 200) server.strict = false;
-      return Response.json(server.change === 200 ? {} : {error: 'no'}, {status: server.change});
+      return Response.json({});
     }
     const signedIn = new Headers(init.headers).has('X-OpenBook-Identity');
     const {pathname} = new URL(input, 'http://here');
@@ -84,8 +80,11 @@ function library({jws = identity('mira'), url = 'https://books.example', change 
 }
 const read = (client: HttpDataClient) => act(async () => { await client.listPages().catch(() => undefined); });
 const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 20)); });
-const button = () => screen.queryByRole('button', {name: 'Accept my sign-in'});
-const press = () => act(async () => { fireEvent.click(button()!); });
+/** The library was changed where it is, and somebody asks it again. */
+const opens = async ({server, client}: Pick<ReturnType<typeof library>, 'server' | 'client'>) => {
+  server.strict = false;
+  await read(client);
+};
 const title = () => screen.queryByRole('heading')?.textContent;
 const area = () => said(screen.getByRole('main'));
 const offersPages = () => screen.queryAllByRole('button', {name: /New page|New database|Templates/}).length > 0;
@@ -94,41 +93,31 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   window.history.replaceState(null, '', '/');
-  h.account = {activeAccountId: 'a', accounts: [{id: 'a', subject: 'https://account.example#mira'}, {id: 'b', subject: 'https://account.example#firm'}], remintIdentity: vi.fn(async () => null)};
+  h.account = {activeAccountId: 'a', accounts: [{id: 'a', subject: 'https://account.example#mira'}, {id: 'b', subject: 'https://account.example#firm'}]};
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-it('stands in place of the start page, and lets the owner accept their own sign-in', async () => {
+it('stands in place of the start page, and offers nothing that only the library’s computer can do', async () => {
   const {changes, seen} = library();
   await settle();
   expect(title()).toBe(TITLE);
-  expect(area()).toBe(`${TITLE}${OFFER}Accept my sign-in`);
+  expect(area()).toBe(`${TITLE}${REASON}`);
+  expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
   expect(offersPages()).toBe(false);
-  expect(changes).toEqual([]); // nothing before the click
-  await press();
-  await settle();
-  expect(changes).toEqual([{requireAudience: false}]);
-  expect(area()).toBe('Page p1');
-  expect(screen.getByText('Reading list')).toBeTruthy();
-  expect(offersPages()).toBe(true);
+  expect(changes).toEqual([]);
   expect(seen).not.toContain('Welcome');
-  expect(h.showToast).toHaveBeenCalledExactlyOnceWith({message: 'The library accepts your sign-in now.'});
-  expect(h.account!.remintIdentity).toHaveBeenCalledTimes(1);
 });
 
 it('also when the library was opened before the sign-in arrived', async () => {
-  const {client, server, seen} = library({jws: ''});
+  const {client, server} = library({jws: ''});
   await settle();
   expect(area()).toBe('Welcome');
   server.jws = identity('mira');
   await read(client);
   expect(title()).toBe(TITLE);
   expect(offersPages()).toBe(false);
-  seen.length = 0;
-  await press();
-  await settle();
-  expect(area()).toBe('Home');
-  expect(seen).not.toContain('Welcome');
+  await opens({server, client});
+  expect(screen.queryByText(TITLE)).toBeNull();
 });
 
 it('leaves a page that is open where it is, and says so above it', async () => {
@@ -138,10 +127,9 @@ it('leaves a page that is open where it is, and says so above it', async () => {
   server.strict = true;
   await read(client);
   expect(area()).toBe('Page p1');
-  expect(screen.getByRole('status').textContent).toBe(`${TITLE}${OFFER}Accept my sign-in`);
+  expect(screen.getByRole('status').textContent).toBe(`${TITLE}${REASON}`);
   expect(offersPages()).toBe(false);
-  await press();
-  await settle();
+  await opens({server, client});
   expect(screen.queryByRole('status')).toBeNull();
 
   server.strict = true;
@@ -166,8 +154,7 @@ it('leaves everything open that is beside the start page or in another tab', asy
   server.strict = true;
   await read(client);
   expect(area()).toContain(TITLE);
-  await press();
-  await settle();
+  await opens({server, client});
   expect(area()).toBe('Home');
   expect(screen.getByText('Page gone')).toBe(beside); // with what was typed there
   expect({tabs: nav().tabs, panes: nav().panes}).toEqual(before);
@@ -184,53 +171,8 @@ it('marks no start page while it isn’t shown', async () => {
   server.strict = true;
   await read(client);
   expect(home()).not.toBe(marked);
-  await press();
-  await settle();
+  await opens({server, client});
   expect(home()).toBe(marked);
-});
-
-it('still knows the answer after going to another page, until the library has let them in', async () => {
-  const {client, server, open} = library({strict: false, change: 403});
-  await settle();
-  server.strict = true;
-  await read(client);
-  await press();
-  const ANSWER = 'Only its owner can change that, on the computer that holds the library.';
-  expect(screen.getByRole('status').textContent).toBe(`${TITLE}${ANSWER}`);
-  await open(HOME_PAGE_ID);
-  expect(area()).toBe(`${TITLE}${ANSWER}`);
-  server.strict = false;
-  await read(client);
-  server.strict = true;
-  await read(client);
-  expect(button()).not.toBeNull();
-});
-
-it.each([401, 403])('says so when the library still refuses, and doesn’t offer it again (%s)', async (change) => {
-  library({change});
-  await settle();
-  await press();
-  expect(area()).toBe(`${TITLE}Only its owner can change that, on the computer that holds the library.`);
-  expect(button()).toBeNull();
-  expect(h.showToast).not.toHaveBeenCalled();
-});
-
-it('can be tried again when the library wasn’t reached', async () => {
-  const {server} = library({change: 0});
-  await settle();
-  await press();
-  expect(area()).toBe(`${TITLE}That didn’t work. Check your connection and try again.Accept my sign-in`);
-  server.change = 200;
-  await press();
-  await waitFor(() => expect(area()).toBe('Page p1'));
-});
-
-it('only says what is left when the library would have to be given another name', async () => {
-  const {changes} = library({jws: identity('mira', 'books.example')});
-  await settle();
-  expect(area()).toBe(`${TITLE}It only accepts sign-ins for a different web address, and that can only be changed on the computer that holds the library.`);
-  expect(button()).toBeNull();
-  expect(changes).toEqual([]);
 });
 
 it.each([
@@ -258,7 +200,7 @@ it('says that an address is only for apps, also to somebody without an account',
 it('is not there for anybody but the person who was refused', async () => {
   const {again} = library();
   await settle();
-  expect(button()).not.toBeNull();
+  expect(title()).toBe(TITLE);
   h.account = {...h.account!, activeAccountId: 'b'};
   again();
   expect(screen.queryByText(TITLE)).toBeNull();

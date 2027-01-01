@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
     setInstancePolicy: vi.fn(async (patch: object) => patch),
   },
 }));
-vi.mock('@/data/DataProvider', () => ({useData: () => h.data}));
+vi.mock('@/data/DataProvider', () => ({useData: () => h.data, useOptionalData: () => h.data}));
 vi.mock('@/components/ui/toast', () => ({showToast: vi.fn()}));
 vi.mock('../HudProvider', () => ({useHud: () => ({setHud: vi.fn()})}));
 

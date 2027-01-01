@@ -14,8 +14,8 @@ type ConnectionChangeListener = () => void;
 const connectionListeners = new Set<ConnectionChangeListener>();
 
 /**
- * Subscribe to server-connection changes — a new/cleared server URL override or
- * access token. Returns an unsubscribe. Fires only on a real value change (the
+ * Subscribe to server-connection changes — a new/cleared server URL override, or a new
+ * access key for that server. Returns an unsubscribe. Fires only on a real value change (the
  * setters dedupe), so the shell can rebuild the data client without churning it
  * on every no-op set.
  */
@@ -24,10 +24,12 @@ export function onServerOverrideChange(listener: ConnectionChangeListener): () =
   return () => void connectionListeners.delete(listener);
 }
 
-function notifyConnectionChange(): void {
+const notifyConnectionChange = (): void => notify(connectionListeners);
+
+function notify(listeners: Set<() => void>): void {
   // Copy first: a listener that (un)subscribes in its own handler must not
   // perturb the fan-out, and one throwing must not starve the others.
-  for (const listener of [...connectionListeners]) {
+  for (const listener of [...listeners]) {
     try {
       listener();
     } catch {
@@ -50,6 +52,7 @@ export function setServerUrlOverride(url: string | null): void {
   if (typeof localStorage === 'undefined') return;
   const next = url && url.trim().length > 0 ? url.trim() : null;
   const changed = next !== getServerUrlOverride();
+  if (changed) nameStoredToken();
   if (next) {
     localStorage.setItem(SERVER_URL_KEY, next);
   } else {
@@ -85,33 +88,81 @@ export function isMixedContentBlocked(url: string, pageProtocol?: string): boole
 }
 
 /**
- * Access token for a published (LAN) server connection. Paired with
- * {@link getServerUrlOverride} when connecting to another machine's published
- * library — that server requires the token on every request.
+ * Access keys for published servers, which want theirs on every request. Each is kept with
+ * the origin of the server it belongs to, and no other server is ever sent it.
  */
-const SERVER_TOKEN_KEY = 'openbook.serverToken';
+const SERVER_TOKENS_KEY = 'openbook.serverTokens';
+/** Where the one key used to be, without saying whose it was. */
+const UNNAMED_TOKEN_KEY = 'openbook.serverToken';
 
-/** The configured access token for the external server, or `null`. */
-export function getServerTokenOverride(): string | null {
-  if (typeof localStorage === 'undefined') return null;
-  const value = localStorage.getItem(SERVER_TOKEN_KEY);
-  return value && value.trim().length > 0 ? value.trim() : null;
-}
-
-/** Set (or clear, with `null`) the access token. Notifies
- *  {@link onServerOverrideChange} subscribers on a real change so a re-point that
- *  only changes the token still rebuilds the client in place (no reload). */
-export function setServerTokenOverride(token: string | null): void {
-  if (typeof localStorage === 'undefined') return;
-  const next = token && token.trim().length > 0 ? token.trim() : null;
-  const changed = next !== getServerTokenOverride();
-  if (next) {
-    localStorage.setItem(SERVER_TOKEN_KEY, next);
-  } else {
-    localStorage.removeItem(SERVER_TOKEN_KEY);
+const originOf = (server: string | null | undefined): string | null => {
+  try {
+    const {protocol, origin} = new URL(server ?? '');
+    return protocol === 'https:' || protocol === 'http:' ? origin : null;
+  } catch {
+    return null;
   }
-  if (changed) notifyConnectionChange();
+};
+
+/** Whether both addresses are on the same server: scheme, host and port are the same. */
+export const isSameServer = (a: string | null, b: string | null): boolean => originOf(a) !== null && originOf(a) === originOf(b);
+
+function readServerTokens(): Record<string, string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(SERVER_TOKENS_KEY) ?? '{}');
+    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, string> : {};
+  } catch {
+    return {};
+  }
 }
+
+function writeServerToken(origin: string, token: string | null): void {
+  const tokens = readServerTokens();
+  if (token) tokens[origin] = token;
+  else delete tokens[origin];
+  if (Object.keys(tokens).length) localStorage.setItem(SERVER_TOKENS_KEY, JSON.stringify(tokens));
+  else localStorage.removeItem(SERVER_TOKENS_KEY);
+}
+
+/** Once, after an update: a key stored without its server goes to the library that is open.
+ *  The one on this device needs none, so there it is dropped. This runs before another
+ *  library can open. */
+function nameStoredToken(): void {
+  const token = localStorage.getItem(UNNAMED_TOKEN_KEY)?.trim();
+  if (token === undefined) return;
+  localStorage.removeItem(UNNAMED_TOKEN_KEY); // first: it must never wait for another library
+  const origin = originOf(getServerUrlOverride());
+  if (token && origin && !readServerTokens()[origin]) writeServerToken(origin, token);
+}
+
+/** The access key for `server`, or `null` if none is stored for it. */
+export function getServerToken(server: string | null | undefined): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  nameStoredToken();
+  const origin = originOf(server);
+  const token = origin && readServerTokens()[origin];
+  return typeof token === 'string' && token ? token : null;
+}
+
+/** Set (or clear, with `null`) the access key for `server`. Notifies
+ *  {@link onServerOverrideChange} subscribers if the open library is there, so that a new
+ *  key alone rebuilds the client in place (no reload). */
+export function setServerToken(server: string | null, token: string | null): void {
+  if (typeof localStorage === 'undefined') return;
+  const origin = originOf(server);
+  const next = token?.trim() || null;
+  if (!origin || next === getServerToken(server)) return;
+  writeServerToken(origin, next);
+  if (isSameServer(server, getServerUrlOverride())) notifyConnectionChange();
+}
+
+/** @deprecated Use {@link getServerToken}, which says whose key it is. This is the one for the
+ *  server that is set as open. */
+export const getServerTokenOverride = (): string | null => getServerToken(getServerUrlOverride());
+
+/** @deprecated Use {@link setServerToken}. This sets the key for the server that is set as open:
+ *  set another one with {@link setServerUrlOverride} first. */
+export const setServerTokenOverride = (token: string | null): void => setServerToken(getServerUrlOverride(), token);
 
 /**
  * The caller's identity, sent on every data-server request (OB-165). Distinct
@@ -133,6 +184,8 @@ let identityServer: string | null = null;
 /** The server of the library this window has open. Not read from the shared storage once a
  *  client was built: another window may have opened another library since. */
 let openServer: string | null | undefined;
+/** Somebody chose that server by its address, and it isn't the one this app comes with. */
+let openChosen = true;
 let guestName: string | null = null;
 const GUEST_NAME_KEY = 'openbook.guestName';
 
@@ -141,14 +194,32 @@ export function getIdentityServer(): string | null {
   return openServer === undefined ? getServerUrlOverride() : openServer;
 }
 
+/** Whether that server was chosen by its address: anybody can run one, so it isn't trusted as
+ *  the app's own is. */
+export const isChosenServer = (): boolean => getIdentityServer() !== null && openChosen;
+
 /**
  * What a client of `server` presents. Each library gets its own identity: a client never
  * presents the one made for another server, also not while the window goes from one
  * library to the next. Call this when building the client of the library that opens.
+ * `chosen` is false for a server that whoever built the app has set. If that is another
+ * library than before, {@link onLibraryOpen} subscribers hear of it.
  */
-export function identityFor(server: string | null): {getIdentity: () => IdentityCredential; subscribeIdentity: typeof onIdentityChange} {
+export function identityFor(server: string | null, chosen = true): {getIdentity: () => IdentityCredential; subscribeIdentity: typeof onIdentityChange} {
+  const another = server !== getIdentityServer() || chosen !== openChosen;
   openServer = server;
+  openChosen = chosen;
+  if (another) notify(libraryListeners);
   return {getIdentity: () => credentialFor(server), subscribeIdentity: onIdentityChange};
+}
+
+const libraryListeners = new Set<() => void>();
+
+/** Hears when this window goes on to another library, once that one is the one identities are
+ *  for. The address it is chosen by ({@link onServerOverrideChange}) changes before that. */
+export function onLibraryOpen(listener: () => void): () => void {
+  libraryListeners.add(listener);
+  return () => void libraryListeners.delete(listener);
 }
 
 /** The identity for the library this window has open (verified JWS + guest label). */
@@ -190,17 +261,7 @@ export function onIdentityChange(listener: IdentityChangeListener): () => void {
   return () => void identityListeners.delete(listener);
 }
 
-function notifyIdentityChange(): void {
-  // Copy first: a listener that (un)subscribes during its own handler must not
-  // perturb the fan-out, and one throwing must not starve the others.
-  for (const listener of [...identityListeners]) {
-    try {
-      listener();
-    } catch {
-      /* a listener's own failure is its own problem */
-    }
-  }
-}
+const notifyIdentityChange = (): void => notify(identityListeners);
 
 /** Set the verified identity assertion (JWS) for the library this window has open, or
  *  `null` to act as a guest, whichever one it is. */

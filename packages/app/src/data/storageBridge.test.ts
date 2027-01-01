@@ -52,6 +52,7 @@ it('serializes refreshes, includes opaque library settings and omits tokens, tra
   const first = Promise.withResolvers<void>();
   localStorage.setItem('openbook.libraries', '[{"serverUrl":"https://user:pass@example.org"}]');
   for (const key of [
+    'openbook.serverTokens',
     'openbook.serverToken',
     'openbook.account.token.id',
     'openbook.account',

@@ -1,5 +1,7 @@
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import type {DataClient} from '@book.dev/sdk';
+import {DataProvider} from '@/data';
 import ProfileMenu from '../ProfileMenu';
 import {I18nProvider, PlatformCapabilitiesProvider, type PlatformCapabilities} from '@/providers';
 
@@ -28,7 +30,7 @@ vi.mock('@/providers', async (importOriginal) => ({
 const account = (id: string, more: object = {}) =>
   ({id, name: id, email: `${id}@example.com`, personName: 'Mira Voss', accountUrl: 'https://account.example', status: 'connected', identityOnly: false, subject: null, needsSignIn: false, ...more});
 const show = (platform: PlatformCapabilities = {}) => render(
-  <I18nProvider><PlatformCapabilitiesProvider value={platform}><ProfileMenu /></PlatformCapabilitiesProvider></I18nProvider>,
+  <I18nProvider><PlatformCapabilitiesProvider value={platform}><DataProvider client={{connectionBaseUrl: 'https://books.example'} as DataClient}><ProfileMenu /></DataProvider></PlatformCapabilitiesProvider></I18nProvider>,
 );
 const foot = (): HTMLElement => document.querySelector<HTMLElement>('[data-profile-menu]')!;
 const open = (): HTMLElement => {
@@ -37,6 +39,22 @@ const open = (): HTMLElement => {
 };
 
 describe('ProfileMenu', () => {
+  it('lets a visitor sign in to the open library, and says that they aren’t yet', async () => {
+    const askVisit = vi.fn();
+    h.account = {accounts: [account('mira')], activeAccountId: 'mira', visit: {server: 'https://books.example', who: 'x', declined: true}, askVisit};
+    show();
+    expect(foot().textContent).toContain('Not signed in here · mira@example.com');
+    fireEvent.click(within(open()).getByRole('menuitem', {name: 'Sign in to this library…'}));
+    await waitFor(() => expect(askVisit).toHaveBeenCalledOnce());
+  });
+
+  it('says nothing about being a visitor in another library', () => {
+    h.account = {accounts: [account('mira')], activeAccountId: 'mira', visit: {server: 'https://other.example', who: 'x', declined: true}};
+    show();
+    expect(foot().textContent).not.toContain('Not signed in here');
+    expect(within(open()).queryByRole('menuitem', {name: 'Sign in to this library…'})).toBeNull();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     h.profile = {name: '', displayName: '', avatar: '', avatarImage: '', bio: ''};

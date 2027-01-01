@@ -116,13 +116,11 @@ export async function bindForwardingAudience(host: string, deps: AudienceBindDep
   } catch (e) {
     // A phase threw after `audience` may have been set. Never leave the instance
     // requiring an audience the owner can't satisfy: relax back so loopback stays
-    // open. If even this PUT is rejected (the owner is already audience-locked), the
-    // server's loopback-owner recovery accepts a `requireAudience:false` relax from
-    // the signature-verified owner regardless of their token's audience.
+    // open. The desktop app's own server lets it, whatever the owner's token names.
     try {
       await deps.setInstancePolicy({requireAudience: false});
     } catch {
-      /* recovery-on-the-server is the last line; surface the original error below */
+      /* surface the original error below */
     }
     return {status: 'failed', code: 'bindFailed', reason: errText(e)};
   }

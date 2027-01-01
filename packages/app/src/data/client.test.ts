@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
-import {getIdentityServer, isLocalLibrary, setIdentityToken, setServerUrlOverride} from '@book.dev/sdk';
+import {getIdentityServer, isLocalLibrary, setIdentityToken, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
 import {createDesktopClient, DEV_SERVER_URL} from './client';
 
 const h = vi.hoisted(() => {
@@ -92,4 +92,38 @@ it('takes only the library its own server manages for the one on this computer',
   expect(isLocalLibrary(await createDesktopClient())).toBe(false);
   h.info = () => Promise.resolve({managed: false});
   expect(isLocalLibrary(await createDesktopClient())).toBe(false);
+});
+
+it('gives each library only its own access key, in requests and in the live stream', async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  });
+  const keys: Array<[string, string | null]> = [];
+  vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
+    keys.push([new URL(String(input)).origin, new Headers(init?.headers).get('Authorization')]);
+    return new Response('{}');
+  });
+  vi.stubGlobal('EventSource', class {
+    constructor(url: string) { keys.push([new URL(url).origin, new URL(url).searchParams.get('token')]); }
+    addEventListener() { /* nothing is sent */ }
+    close() { /* nor open */ }
+  });
+  const open = async (server: string): Promise<void> => {
+    setServerUrlOverride(server);
+    const client = await createDesktopClient();
+    await client.getInstanceInfo();
+    client.subscribePages(() => undefined)();
+  };
+  setServerToken('https://one.example', 'key of one');
+  await open('https://one.example');
+  await open('https://two.example');
+  await open('http://one.example');
+  expect(keys).toEqual([
+    ['https://one.example', 'Bearer key of one'], ['https://one.example', 'key of one'],
+    ['https://two.example', null], ['https://two.example', null],
+    ['http://one.example', null], ['http://one.example', null],
+  ]);
 });

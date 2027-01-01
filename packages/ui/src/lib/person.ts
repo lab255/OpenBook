@@ -13,6 +13,8 @@ let known: string | null = null;
 let tracking = false;
 /** Off once the account service says it issues no identities: signing in won't bring one. */
 let expected = true;
+/** Their sign-in isn't used in the open library, because they haven't agreed to that. */
+let visiting = false;
 const listeners = new Set<(changed: boolean) => void>();
 const notify = (changed: boolean) => [...listeners].forEach((listener) => listener(changed));
 
@@ -24,7 +26,10 @@ export function trackPerson(): void {
   known = present();
   onIdentityChange(() => {
     const now = present();
-    if (now) expected = true;
+    if (now) {
+      expected = true;
+      visiting = false;
+    }
     const changed = known !== null && now !== null && now !== known;
     known = now ?? known;
     notify(changed);
@@ -97,8 +102,9 @@ export function accountIsHere(here: boolean): void {
   arrived();
 }
 
-/** There is an account, but its sign-in isn't there, or not yet. */
-export const isSignInMissing = (): boolean => hasAccount && expected && present() === null;
+/** There is an account, but its sign-in isn't there, or not yet, or the person hasn't agreed to
+ *  use it here. */
+export const isSignInMissing = (): boolean => hasAccount && (expected || visiting) && present() === null;
 
 /** Waits until nobody is signing in any more, one way or the other. False if that takes longer. */
 export function signInSettles(withinMs: number): Promise<boolean> {
@@ -121,10 +127,12 @@ export function onArrival(listener: () => void): () => void {
   return () => { arrivalListeners.delete(listener); };
 }
 
-/** The account service issues no identities. The person is the same, but carries on as a guest. */
-export function identityUnavailable(): void {
+/** The account service issues no identities, or the open library gets none. The person is the
+ *  same, but carries on as a guest. `untilAgreed`: they can change that here. */
+export function identityUnavailable(untilAgreed = false): void {
   trackPerson();
   expected = false;
+  visiting = untilAgreed;
   notify(false);
 }
 

@@ -1870,6 +1870,20 @@ export const zh: PartialMessages = {
     transcribed: '已转写',
     retryTranscription: '重试转写'
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInHere: {
+    question: '要以{name}的身份登录此资料库吗？',
+    trust: '仅在你信任其运营者时才这样做。你在此处登录期间，对方可能用你的登录访问你的其他资料库。',
+    unencrypted: '此地址未加密，因此网络上的其他人也可能读取你的登录。',
+    signIn: '登录',
+    notNow: '暂不',
+    menu: '登录此资料库…',
+    detail: '未在此处登录',
+    title: '你未在此处登录',
+    text: '你看到的是此资料库无需登录即可显示的内容。登录后可查看你自己的页面。',
+    keyTitle: '此资料库需要访问令牌',
+    keyText: '请向其运营者索取令牌，并在此资料库的设置中输入。之后即可登录。',
+    openSettings: '打开设置',
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInWait: {
     title: '正在等待登录',
     text: '登录完成后，你的页面会打开。',
@@ -1933,11 +1947,6 @@ export const zh: PartialMessages = {
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {otherAddress: {
     title: '此资料库不接受你的登录',
-    offer: '它只接受针对另一个网址的登录。接受你的登录后，此限制将对所有人取消。',
-    accept: '接受我的登录',
-    accepted: '资料库现在接受你的登录了。',
-    refused: '只有其所有者可以在存放该资料库的电脑上更改。',
-    failed: '操作未成功。请检查网络连接后重试。',
     stays: '它只接受针对另一个网址的登录，并且只能在存放该资料库的电脑上更改。',
     appsTitle: '此地址仅供应用使用',
     apps: {mac: '如果它属于这台 Mac，请在资料库菜单中选择这台 Mac 的资料库。', computer: '如果它属于这台电脑，请在资料库菜单中选择这台电脑的资料库。'},

@@ -1872,6 +1872,20 @@ export const de: PartialMessages = {
     transcribed: 'Transkribiert',
     retryTranscription: 'Transkription wiederholen'
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInHere: {
+    question: 'In dieser Bibliothek als {name} anmelden?',
+    trust: 'Mach das nur, wenn du denen vertraust, die sie betreiben. Solange du hier angemeldet bist, könnten sie deine Anmeldung auch bei deinen anderen Bibliotheken verwenden.',
+    unencrypted: 'Diese Adresse ist nicht verschlüsselt, deshalb könnten auch andere im Netzwerk deine Anmeldung mitlesen.',
+    signIn: 'Anmelden',
+    notNow: 'Jetzt nicht',
+    menu: 'In dieser Bibliothek anmelden…',
+    detail: 'Hier nicht angemeldet',
+    title: 'Du bist hier nicht angemeldet',
+    text: 'Du siehst, was diese Bibliothek ohne Anmeldung zeigt. Melde dich an, um deine eigenen Seiten zu sehen.',
+    keyTitle: 'Diese Bibliothek braucht ihr Zugriffstoken',
+    keyText: 'Frag die, die sie betreiben, danach und gib es in den Einstellungen dieser Bibliothek ein. Danach kannst du dich anmelden.',
+    openSettings: 'Einstellungen öffnen',
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {signInWait: {
     title: 'Warten auf deine Anmeldung',
     text: 'Deine Seite öffnet sich, sobald sie da ist.',
@@ -1935,11 +1949,6 @@ export const de: PartialMessages = {
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {otherAddress: {
     title: 'Diese Bibliothek nimmt deine Anmeldung nicht an',
-    offer: 'Sie nimmt nur Anmeldungen für eine andere Webadresse an. Wenn du deine annimmst, entfällt diese Regel für alle.',
-    accept: 'Meine Anmeldung annehmen',
-    accepted: 'Die Bibliothek nimmt deine Anmeldung jetzt an.',
-    refused: 'Ändern kann das nur, wem sie gehört, und zwar auf dem Computer, auf dem die Bibliothek liegt.',
-    failed: 'Das hat nicht geklappt. Prüfe deine Verbindung und versuch es noch einmal.',
     stays: 'Sie nimmt nur Anmeldungen für eine andere Webadresse an, und das lässt sich nur auf dem Computer ändern, auf dem die Bibliothek liegt.',
     appsTitle: 'Diese Adresse ist nur für Apps',
     apps: {mac: 'Wenn sie zu diesem Mac gehört, wähle die Bibliothek dieses Macs im Bibliotheksmenü.', computer: 'Wenn sie zu diesem Computer gehört, wähle die Bibliothek dieses Computers im Bibliotheksmenü.'},

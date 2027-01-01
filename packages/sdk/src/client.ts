@@ -722,6 +722,16 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
  */
 export const globalFetch: FetchLike = (input, init) => fetch(input, init);
 
+/** Says so when a request failed because it may not follow a redirect. A browser doesn't tell.
+ *  Only for `fetch`'s own error: a `fetchImpl` that explains its failures is left alone. */
+function sayRedirect(error: unknown): never {
+  const causes: unknown[] = error instanceof TypeError ? [error, (error as {cause?: unknown}).cause] : [];
+  if (causes.some((one) => one instanceof Error && /redirect/i.test(one.message))) {
+    throw Object.assign(new TypeError('This server redirects; use its final address.'), {cause: error});
+  }
+  throw error;
+}
+
 /**
  * The slice of `EventSource` {@link LiveStream} uses (named events + open/error
  * via `addEventListener`, plus `close`). Defaults to a real `EventSource`; the
@@ -1391,11 +1401,18 @@ export class HttpDataClient implements DataClient {
     const method = init.method ?? 'GET';
     const path = input.slice(this.baseUrl.length);
     const signedIn = Boolean(request.headers[IDENTITY_HEADER] ?? request.headers.Authorization);
+    const stays = this.staysThere(request.headers);
+    Object.assign(request, stays);
     const heedAnswer = heedAddressRefusal(this, request.headers[IDENTITY_HEADER], method, path);
-    return sendTracked(method, path, request, (sent) => this.fetchImpl(input, sent)).then((res) => res.status !== 403 ? heedAnswer(res) : heedNetworkView(
+    return sendTracked(method, path, request, (sent) => this.fetchImpl(input, sent)).catch(sayRedirect).then((res) => res.status !== 403 ? heedAnswer(res) : heedNetworkView(
       this, res, isChange(method, path), () => this.live?.updateUrl(this.buildLiveUrl()),
-      method === 'GET' && signedIn ? () => this.fetchImpl(input, {...init, headers: this.authHeaders(init)}) : undefined,
+      method === 'GET' && signedIn ? () => this.fetchImpl(input, {...init, ...stays, headers: this.authHeaders(init)}) : undefined,
     ));
+  }
+
+  /** The key and the sign-in are for this server: a redirect can't take them to another one. */
+  private staysThere(headers: Record<string, string>): Pick<RequestInit, 'redirect'> {
+    return this.baseUrl && (headers[IDENTITY_HEADER] ?? headers.Authorization) ? {redirect: 'error'} : {};
   }
 
   private authHeaders(init: RequestInit): Record<string, string> {
@@ -2558,6 +2575,7 @@ export class HttpDataClient implements DataClient {
     // Load before starting the reply so cancellation stays synchronous on
     // page close. Keep identity code out of the viewer's client imports.
     const original = headers[IDENTITY_HEADER];
+    const stays = typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__ ? {} : this.staysThere(headers);
     const identity = original && !(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) ? await import('./identity.js') : undefined;
     signal?.throwIfAborted();
     const replyId = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
@@ -2580,7 +2598,7 @@ export class HttpDataClient implements DataClient {
           }
         }
         await this.fetchImpl(url, {
-          method: 'POST', headers: cancelHeaders, keepalive: true, cache: 'no-store',
+          method: 'POST', headers: cancelHeaders, keepalive: true, cache: 'no-store', ...stays,
           body: JSON.stringify({cancelReplyId: replyId, provider}),
         });
       } catch { /* best effort */ }
@@ -2588,12 +2606,13 @@ export class HttpDataClient implements DataClient {
     signal?.addEventListener('abort', cancel, {once: true});
     try {
       const res = await this.fetchImpl(url, {
-        method: 'POST', headers, cache: 'no-store', signal,
+        method: 'POST', headers, cache: 'no-store', signal, ...stays,
         body: JSON.stringify({replyId, messages, provider, model: opts.model, effort: opts.effort, thinking: opts.thinking, skills: opts.skills, pageId: opts.pageId, selection: opts.selection, allowDirectEdits: opts.allowDirectEdits, directEditPageId: opts.directEditPageId, answering: opts.answering, allowExternalTools: opts.allowExternalTools, externalToolsUsed: opts.externalToolsUsed, asksFirst: opts.asksFirst, approvalId: opts.approvalId, denied: opts.denied}),
       });
       await this.readAgentEvents(res, onEvent);
     } catch (error) {
       void cancel();
+      if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__)) sayRedirect(error);
       throw error;
     } finally {
       signal?.removeEventListener('abort', cancel);

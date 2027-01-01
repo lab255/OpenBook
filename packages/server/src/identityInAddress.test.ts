@@ -164,7 +164,7 @@ describe('an identity in the address', () => {
     expect((await store.getInstanceConfig()).guestAccess).not.toBe('off');
   });
 
-  it('can’t lift the audience rule: that takes the header on a direct request', async () => {
+  it('can’t lift the audience rule: that takes the header, and a sign-in that names the library', async () => {
     await store.updateInstanceConfig({audience: 'https://this.example', requireAudience: true});
     const elsewhere = await identity('https://other.example');
     const relax = (path: string, headers: Record<string, string> = {}) => app.request(path, {
@@ -175,11 +175,12 @@ describe('an identity in the address', () => {
       expect((await relax(`${API.instance}?${query}`)).status).toBe(403);
       expect((await relax(`${API.instance}?${query}`, FORWARDED)).status).toBe(403);
     }
-    for (const mark of ['1', '']) {
-      expect((await relax(API.instance, {[IDENTITY_HEADER]: elsewhere, [FORWARDED_HEADER]: mark})).status).toBe(401);
+    const marks: Array<Record<string, string>> = [{}, {[FORWARDED_HEADER]: '1'}, {[FORWARDED_HEADER]: ''}];
+    for (const mark of marks) {
+      expect((await relax(API.instance, {[IDENTITY_HEADER]: elsewhere, ...mark})).status).toBe(401);
     }
     expect((await store.getInstanceConfig()).requireAudience).toBe(true);
-    expect((await relax(API.instance, {[IDENTITY_HEADER]: elsewhere})).status).toBe(200);
+    expect((await relax(API.instance, {[IDENTITY_HEADER]: await identity('https://this.example')})).status).toBe(200);
     expect((await store.getInstanceConfig()).requireAudience).toBe(false);
   });
 

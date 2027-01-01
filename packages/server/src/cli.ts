@@ -5,6 +5,7 @@ import {BackgroundDrainTimeout, PortTakenError, startServer} from './server';
 import {installSidecarParentDeath} from './parentDeath';
 import {createPgliteDb, PostgresDb, type Db} from './db';
 import {isLedgerVerifyAdvisory, verifyLedger} from './ledgerVerify';
+import {PageStore} from './store';
 
 /**
  * Shared CLI runner for both entrypoints (`bin.ts` for Node, `bin.bun.ts` for
@@ -43,6 +44,10 @@ import {isLedgerVerifyAdvisory, verifyLedger} from './ledgerVerify';
  *                                            that enables a policy over history,
  *                                            and a permanently red backup script
  *                                            is how a tamper alarm gets ignored.
+ *   --no-require-audience                    let the library take sign-ins that don't name
+ *                                            it again, and exit (0 done / 2 error). For an
+ *                                            owner whose own sign-in it refuses. Works only
+ *                                            here, on the computer that runs the server.
  *   --fail-on-advisory                       with --verify-ledger: exit 1 on ANY
  *                                            finding, advisory included (strict
  *                                            callers).
@@ -93,6 +98,14 @@ function numeric(value: string | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** Opens the library in `dataDir`, for a command that must not create one there. */
+async function openExisting(dataDir: string, overrides: CliOverrides): Promise<Db | null> {
+  const dir = resolve(dataDir);
+  if (existsSync(join(dir, 'PG_VERSION'))) return createPgliteDb(dir, overrides.pgliteAssets);
+  console.error(`OpenBook: ${dir} is not an OpenBook data directory (no PG_VERSION).`);
+  return null;
+}
+
 export async function runCli(overrides: CliOverrides = {}): Promise<void> {
   const databaseUrl = process.env.OPENBOOK_DATABASE_URL || process.env.DATABASE_URL || undefined;
   const dataDir = flag('data-dir') || process.env.OPENBOOK_DATA_DIR;
@@ -138,12 +151,8 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
         // A typo'd --data-dir must NOT silently create an empty cluster and
         // then report "no ledger — trivially clean". An existing PGlite data
         // dir always carries PG_VERSION.
-        const dir = resolve(dataDir as string);
-        if (!existsSync(join(dir, 'PG_VERSION'))) {
-          console.error(`OpenBook ledger verify: ${dir} is not an OpenBook data directory (no PG_VERSION).`);
-          return;
-        }
-        db = await createPgliteDb(dir, overrides.pgliteAssets);
+        db = await openExisting(dataDir as string, overrides);
+        if (!db) return;
       } else {
         db = new PostgresDb(databaseUrl);
       }
@@ -176,6 +185,26 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     } finally {
       await db?.close().catch(() => {});
       process.exitCode = verifyExit; // after close — see verifyExit's comment
+    }
+  }
+
+  // As above, the exit code is set only after the store has closed.
+  if (process.argv.includes('--no-require-audience')) {
+    let db: Db | null = null;
+    let exit: 0 | 2 = 2;
+    try {
+      db = databaseUrl ? new PostgresDb(databaseUrl) : await openExisting(dataDir as string, overrides);
+      if (!db) return;
+      await new PageStore(db).updateInstanceConfig({requireAudience: false});
+      console.error('OpenBook: the library takes sign-ins that don\'t name it again. Its other rules are unchanged.');
+      exit = 0;
+      return;
+    } catch (err) {
+      console.error('OpenBook: could not change the library. If its server is running, stop it first:', err);
+      return;
+    } finally {
+      await db?.close().catch(() => {});
+      process.exitCode = exit;
     }
   }
 

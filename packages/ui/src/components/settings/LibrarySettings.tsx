@@ -2,9 +2,10 @@ import {useState} from 'react';
 import {Trash2} from 'lucide-react';
 import {PlusIcon} from '@heroicons/react/24/outline';
 import {
+  getServerUrlOverride,
   setServerUrlOverride,
-  getServerTokenOverride,
-  setServerTokenOverride,
+  getServerToken,
+  setServerToken,
   isMixedContentBlocked,
 } from '@book.dev/sdk';
 import {
@@ -15,6 +16,7 @@ import {
   libraryHostLabel,
   type Library,
 } from '@/providers';
+import {forgetServer} from '@/lib/forgetServer';
 import {useReloadAfterSaving} from '@/lib/leaveBrowserPage';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
@@ -36,19 +38,18 @@ import {cn} from '@/lib/utils';
  */
 function LibraryRow({library, active}: {library: Library; active: boolean}) {
   const {t} = useTranslation();
-  const {updateLibrary, removeLibrary} = useLibrary();
+  const {libraries, updateLibrary, removeLibrary} = useLibrary();
   const confirm = useConfirm();
   const reload = useReloadAfterSaving();
   const isLocal = library.serverUrl === null;
-  // The connection controls (token + Reconnect) belong on the active remote row:
-  // the access token is a single device-global override that only applies to the
+  // The connection controls (token + Reconnect) belong on the active remote row: the
   // server this device is actually talking to.
   const isConnection = active && !isLocal;
 
   const [nameDraft, setNameDraft] = useState(library.name);
   const [urlDraft, setUrlDraft] = useState(library.serverUrl ?? '');
   const [urlError, setUrlError] = useState<string | null>(null);
-  const [tokenDraft, setTokenDraft] = useState(() => getServerTokenOverride() ?? '');
+  const [typedToken, setTypedToken] = useState<string | null>(null);
 
   // Commit the name on blur (not per keystroke) so a half-cleared field never
   // leaves a nameless card/switcher row. Blank falls back the same way
@@ -81,6 +82,8 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
   // as mixed content before CORS. Warn and guard rather than fail opaquely.
   const trimmedUrl = urlDraft.trim();
   const urlBlocked = isMixedContentBlocked(trimmedUrl);
+  // The key stored for the server in the field above, so another address doesn't get it.
+  const tokenDraft = typedToken ?? getServerToken(trimmedUrl) ?? '';
 
   // Apply the (possibly edited) URL + token and re-point the live connection the
   // same way `selectLibrary` does: persist the record, set the overrides, reload.
@@ -92,9 +95,11 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
     if (urlBlocked) return; // guarded; the warning explains why
     setUrlError(null);
     void reload(() => {
+      const before = getServerUrlOverride();
       updateLibrary(library.id, {serverUrl: trimmedUrl});
-      setServerTokenOverride(tokenDraft.trim() || null);
+      setServerToken(trimmedUrl, tokenDraft);
       setServerUrlOverride(trimmedUrl);
+      forgetServer(before, libraries.filter((l) => l.id !== library.id).map((l) => l.serverUrl));
     });
   };
 
@@ -202,7 +207,7 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}
-              onChange={(e) => setTokenDraft(e.target.value)}
+              onChange={(e) => setTypedToken(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && reconnect()}
             />
             <p className="mt-1 text-xs text-muted-foreground">{t('connection.remoteTokenHint')}</p>

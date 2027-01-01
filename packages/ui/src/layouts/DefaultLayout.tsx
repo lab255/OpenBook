@@ -30,6 +30,7 @@ import WindowControls from '@/components/WindowControls';
 import {useEffect, useRef} from 'react';
 import {useHud, useNavigation} from '@/providers';
 import {ConfirmProvider} from '@/providers/ConfirmProvider';
+import SignInHere from '@/components/account/SignInHere';
 import {LibraryClosedProvider, useLibraryClosed} from '@/lib/libraryClosed';
 import {cn} from '@/lib/utils';
 import {PAGE_UNDER_PANE} from '@/screens/page-app-classes';
@@ -160,6 +161,7 @@ function Layout(props: DefaultLayoutProps) {
             <MoveAccessDialog/>
             <MeetingSessionHost/>
             <SignedInNotice/>
+            <SignInHere/>
             <ToastHost/>
             <AiBridgeHost/>
             <AgentConversationHost/>

@@ -34,7 +34,7 @@ const keys = new Set([
   'openbook.deviceId', 'openbook.accounts', 'openbook.accounts.active',
   'openbook.serverUrl', 'openbook.guestName', 'openbook.accountUrl',
   'openbook.libraries', 'openbook.workspaces', 'openbook.forwarding.enabled', 'openbook.forwarding.audience', 'openbook.forwarding.account',
-  'openbook.forwarding.signedOut', 'openbook.forwarding.keepAwake', 'openbook.accounts.former',
+  'openbook.forwarding.signedOut', 'openbook.forwarding.keepAwake', 'openbook.accounts.former', 'openbook.signInServers',
   'openbook.trustedRegistries', 'openbook.pluginStores', 'openbook.storeRevocations',
   'openbook.storePluginProvenance', 'openbook.bundledPluginsDismissed',
   'updates.cadence', 'updates.securityOnly', 'updates.advisorySnooze', 'updates.dismissedAdvisoryIds',

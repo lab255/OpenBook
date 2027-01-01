@@ -7,7 +7,8 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
+import {getServerUrlOverride, onServerOverrideChange, setServerUrlOverride} from '@book.dev/sdk';
+import {forgetServer} from '@/lib/forgetServer';
 
 /**
  * A library is a named connection to a server. Switching libraries re-points
@@ -107,10 +108,17 @@ const readLibraries = (): Library[] => {
   return list;
 };
 
+/** The addresses of the libraries that are stored on this device, and of the open one. */
+export const storedAddresses = (): Array<string | null> => readLibraries().map((l) => l.serverUrl);
+
 const writeLibraries = (list: Library[]): void => {
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(LIBRARIES_KEY, JSON.stringify(list));
 };
+
+/** Library `id` was removed or has another address now: its old server may be forgotten. */
+const forgetServerOf = (before: Library[], id: string, after: Library[]): void =>
+  forgetServer(before.find((l) => l.id === id)?.serverUrl ?? null, after.map((l) => l.serverUrl));
 
 const currentIdFor = (list: Library[]): string => {
   const override = getServerUrlOverride();
@@ -166,6 +174,21 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     writeLibraries(list);
   }, []);
 
+  // In the web app this provider stays while another library opens, also one that nobody
+  // selected here: go along with it.
+  const [opened, setOpened] = useState(0);
+  useEffect(() => onServerOverrideChange(() => setOpened((count) => count + 1)), []);
+  useEffect(() => {
+    if (opened === 0) return;
+    const isOpen = (l: Library) => sameTarget(l.serverUrl, getServerUrlOverride());
+    const list = libraries.some(isOpen) ? libraries : readLibraries();
+    if (list !== libraries) {
+      setLibraries(list);
+      writeLibraries(list);
+    }
+    setCurrentId((id) => (list.some((l) => l.id === id && isOpen(l)) ? id : currentIdFor(list)));
+  }, [opened]);
+
   const library = useMemo(
     () => libraries.find((l) => l.id === currentId) ?? libraries[0] ?? LOCAL_LIBRARY,
     [libraries, currentId],
@@ -213,6 +236,7 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         if (prev.length <= 1 || id === currentId) return prev;
         const next = prev.filter((l) => l.id !== id);
         writeLibraries(next);
+        forgetServerOf(prev, id, next);
         return next;
       });
     },
@@ -223,6 +247,7 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setLibraries((prev) => {
       const next = prev.map((l) => (l.id === id ? {...l, ...patch} : l));
       writeLibraries(next);
+      forgetServerOf(prev, id, next);
       return next;
     });
   }, []);

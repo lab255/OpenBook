@@ -20,6 +20,8 @@ import {
   HttpDataClient,
   mintIdentityKeypair,
   refusedIdentity,
+  FORWARDED_HEADER,
+  LOCAL_OWNER_HEADER,
   signIdentity,
   type IdentityClaims,
   type IdentityKeypair,
@@ -262,22 +264,21 @@ describe('audience-bind transition keeps the loopback owner verified', () => {
 });
 
 /**
- * The always-available escape hatch (OB-202, Sasha #2): even if the instance ever
- * ends up `requireAudience:true` while the owner's own loopback token is unscoped
- * (or scoped elsewhere) — a state the enable/disable flow is written to avoid — the
- * owner must be able to RELAX the audience requirement. A token rejected SOLELY for
- * its audience is a signature-verified owner, not a forgery, so `PUT /api/instance`
- * with `requireAudience:false` is reachable; everything else stays fail-closed.
+ * A library that insists on its own name takes no other sign-in, for any request. Lifting that
+ * is for the computer that holds it: the desktop app is known there by its secret, and other
+ * servers have `--no-require-audience`. A connection from the same computer proves nothing.
  */
-describe('loopback-owner recovery from an audience lockout (relax only)', () => {
-  let page: string;
-
-  const putInstance = (a: ReturnType<typeof app>, patch: Record<string, unknown>, jws?: string) =>
+describe('only the computer that holds the library lets it take sign-ins without its name again', () => {
+  const SECRET = 'made-at-launch';
+  const SOCKET = {remoteAddress: '127.0.0.1', localAddress: '127.0.0.1', localPort: 4319};
+  const relax = (a: ReturnType<typeof app>, jws: string, headers: Record<string, string> = {}, socket: object = SOCKET) =>
     a.request('/api/instance', {
       method: 'PUT',
-      headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})},
-      body: JSON.stringify(patch),
-    });
+      headers: {'Host': '127.0.0.1:4319', 'Content-Type': 'application/json', 'X-OpenBook-Client': '1', [IDENTITY_HEADER]: jws, ...headers},
+      body: JSON.stringify({requireAudience: false}),
+    }, {incoming: {socket}});
+  const required = async () => (await store.getInstanceConfig()).requireAudience;
+  let page: string;
 
   beforeEach(async () => {
     await claimAndBind(); // owner=`${ISS}#owner`, audience=SITE_HOST, requireAudience:true
@@ -286,115 +287,50 @@ describe('loopback-owner recovery from an audience lockout (relax only)', () => 
   });
 
   it('GET /api/instance reports requireAudience (so a client can short-circuit on relaunch)', async () => {
-    const a = app();
-    const info = (await (await get(a, '/api/instance', await fwd('owner'))).json()) as {requireAudience?: boolean};
+    const info = (await (await get(app(), '/api/instance', await fwd('owner'))).json()) as {requireAudience?: boolean};
     expect(info.requireAudience).toBe(true);
   });
 
-  it('an unscoped owner token is locked out of pages, but can relax requireAudience and recover', async () => {
+  it.each([
+    ['without a name', undefined],
+    ['for another server', OTHER_HOST],
+  ])('the owner’s sign-in %s changes nothing, wherever it comes from', async (_which, aud) => {
     const a = app();
-    const lockedOwner = await fwd('owner', {aud: undefined});
-    // The lockout: an unscoped owner token is 401 everywhere while requireAudience is on.
-    expect((await get(a, `/api/pages/${page}`, lockedOwner)).status).toBe(401);
-    // Recovery: the SAME token may relax the audience requirement (de-escalation).
-    const relax = await putInstance(a, {requireAudience: false}, lockedOwner);
-    expect(relax.status).toBe(200);
-    expect(((await relax.json()) as {requireAudience?: boolean}).requireAudience).toBe(false);
-    // Recovered: the unscoped owner token now reads its own page again.
-    expect((await get(a, `/api/pages/${page}`, lockedOwner)).status).toBe(200);
-  });
-
-  it('a wrong-audience owner token (scoped to another site) recovers the relax too', async () => {
-    const a = app();
-    const wrongAud = await fwd('owner', {aud: OTHER_HOST});
-    expect((await putInstance(a, {requireAudience: false}, wrongAud)).status).toBe(200);
-  });
-
-  it('recovery is relax-ONLY: an audience-locked owner cannot make any other policy change', async () => {
-    const a = app();
-    const lockedOwner = await fwd('owner', {aud: undefined});
-    // A non-relax patch falls through recovery → the original audience 401 stands.
-    expect((await putInstance(a, {guestAccess: 'read'}, lockedOwner)).status).toBe(401);
-    // …and a relax BUNDLED with any other field is rejected too: recovery accepts only
-    // a patch whose SOLE key is `requireAudience:false`, so a locked owner can't smuggle
-    // a `guestAccess` (or any) change through the relax escape hatch (Sasha #3 / Quinn #1).
-    expect((await putInstance(a, {requireAudience: false, guestAccess: 'off'}, lockedOwner)).status).toBe(401);
-  });
-
-  it('the app’s client hears of the refusal, and only the owner can end it', async () => {
-    const a = app();
-    const clientOf = async (sub: string) => {
-      const jws = await fwd(sub, {aud: undefined});
-      return {jws, client: new HttpDataClient('', undefined, {fetchImpl: async (input, init) => a.request(input, init), getIdentity: () => ({jws})})};
-    };
-    const owner = await clientOf('owner');
-    const stranger = await clientOf('stranger');
-    for (const {client, jws} of [owner, stranger]) {
-      await expect(client.listPages()).rejects.toThrow('401');
-      expect(refusedIdentity(client)).toBe(jws);
+    const jws = await fwd('owner', {aud});
+    expect((await get(a, `/api/pages/${page}`, jws)).status).toBe(401);
+    const from: Array<[string, Record<string, string>?, object?]> = [
+      ['this computer, or a proxy on it that adds nothing'],
+      ['a proxy that says so', {'X-Forwarded-For': '192.0.2.7'}],
+      ['another computer', {}, {...SOCKET, remoteAddress: '192.0.2.7', localAddress: '192.0.2.1'}],
+      ['the web address', {[FORWARDED_HEADER]: '1'}],
+      ['a socket without addresses', {}, {}],
+      ['somebody who guesses the secret', {[LOCAL_OWNER_HEADER]: 'a guess'}],
+      ['the web address with the secret', {[LOCAL_OWNER_HEADER]: SECRET, [FORWARDED_HEADER]: '1'}],
+    ];
+    const withSecret = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), localOwnerSecret: SECRET});
+    for (const [who, headers, socket] of from) {
+      for (const server of [a, withSecret]) expect((await relax(server, jws, headers, socket)).status, who).toBe(401);
     }
-    await expect(stranger.client.setInstancePolicy({requireAudience: false})).rejects.toThrow('403');
-    expect((await store.getInstanceConfig()).requireAudience).toBe(true);
-    await owner.client.setInstancePolicy({requireAudience: false});
-    expect(await owner.client.getInstanceInfo()).toMatchObject({requireAudience: false, you: {verifiedVia: 'jws'}});
-    expect(refusedIdentity(owner.client)).toBeNull();
-    expect((await owner.client.getPage(page))?.id).toBe(page);
+    expect(await required()).toBe(true);
+
+    // The desktop app, through its own bridge.
+    expect((await relax(withSecret, jws, {[LOCAL_OWNER_HEADER]: SECRET})).status).toBe(200);
+    expect(await required()).toBe(false);
+    expect((await get(a, `/api/pages/${page}`, await fwd('owner', {aud: undefined}))).status).toBe(200);
   });
 
-  it('a NON-owner audience-mismatched token cannot relax (the owner-check still gates who)', async () => {
-    const a = app();
-    const stranger = await fwd('stranger', {aud: undefined}); // valid sig, trusted issuer, not the owner
-    expect((await putInstance(a, {requireAudience: false}, stranger)).status).toBe(403);
+  it('the owner whose sign-in does name the library can still change it, from anywhere', async () => {
+    expect((await relax(app(), await fwd('owner'))).status).toBe(200);
+    expect(await required()).toBe(false);
   });
 
-  it('an untrusted-issuer token cannot recover (no signature to trust)', async () => {
+  it('the app’s client hears of the refusal', async () => {
     const a = app();
-    const foreign = await signIdentity(
-      otherKp.privateKey,
-      {
-        iss: 'https://evil.example',
-        sub: 'owner',
-        name: 'owner',
-        iat: Math.floor(Date.now() / 1000) - 30,
-        exp: Math.floor(Date.now() / 1000) + 3600,
-        jti: `jti-evil-${Math.random()}`,
-      },
-      otherKp.publicJwk.kid,
-    );
-    expect((await putInstance(a, {requireAudience: false}, foreign)).status).toBe(401);
-  });
-
-  it('a trusted-issuer token with a BAD signature cannot recover (signature still enforced)', async () => {
-    const a = app();
-    // The header names the TRUSTED issuer and its real key id, but the token is signed
-    // with a DIFFERENT private key — so the signature fails. Recovery neutralizes only
-    // the audience, never the signature: a forgery that merely *claims* the owner stays
-    // 401, so the escape hatch can't be used to mint authority (Sasha #2).
-    const forged = await signIdentity(
-      otherKp.privateKey,
-      {
-        iss: ISS, // trusted issuer…
-        sub: 'owner',
-        name: 'owner',
-        aud: undefined, // …and audience-shaped like a lockout, so only the bad sig stops it
-        iat: Math.floor(Date.now() / 1000) - 30,
-        exp: Math.floor(Date.now() / 1000) + 3600,
-        jti: `jti-badsig-${Math.random()}`,
-      },
-      kp.publicJwk.kid, // the trusted key's id, but the wrong signing key
-    );
-    expect((await putInstance(a, {requireAudience: false}, forged)).status).toBe(401);
-  });
-
-  it('an EXPIRED owner token cannot recover (time window still enforced)', async () => {
-    const a = app();
-    // A genuinely signed owner token, unscoped like a lockout — but past its `exp`.
-    // Recovery must not resurrect it: it relaxes ONLY the audience, never the clock.
-    const expired = await fwd('owner', {
-      aud: undefined,
-      iat: Math.floor(Date.now() / 1000) - 7200,
-      exp: Math.floor(Date.now() / 1000) - 3600,
-    });
-    expect((await putInstance(a, {requireAudience: false}, expired)).status).toBe(401);
+    const jws = await fwd('owner', {aud: undefined});
+    const client = new HttpDataClient('', undefined, {fetchImpl: async (input, init) => a.request(input, init), getIdentity: () => ({jws})});
+    await expect(client.listPages()).rejects.toThrow('401');
+    expect(refusedIdentity(client)).toBe(jws);
+    await expect(client.setInstancePolicy({requireAudience: false})).rejects.toThrow('401');
+    expect(refusedIdentity(client)).toBe(jws);
   });
 });

@@ -25,8 +25,10 @@ const h = vi.hoisted(() => ({
   data: {getInstanceInfo: vi.fn(), setInstancePolicy: vi.fn()} as {getInstanceInfo: Mock; setInstancePolicy: Mock; connectionBaseUrl?: string},
   /** A real client in its place. */
   client: null as object | null,
+  /** As in the web app: the accounts stay while the library changes. Else they start anew. */
+  accountsStay: false,
 }));
-vi.mock('@/data/DataProvider', () => ({useData: () => h.client ?? h.data}));
+vi.mock('@/data/DataProvider', () => ({useData: () => h.client ?? h.data, useOptionalData: () => (h.accountsStay ? null : h.client ?? h.data)}));
 vi.mock('@/components/ui/toast', () => ({showToast: vi.fn()}));
 vi.mock('../HudProvider', () => ({useHud: () => ({setHud: vi.fn()})}));
 
@@ -78,6 +80,10 @@ let identities: boolean;
 let asked: Array<string | null>;
 /** The servers it makes identities out to besides a person's own address. */
 let names: Set<string>;
+/** It leaves the name out without saying so. */
+let nameless: boolean;
+/** The libraries on everybody's list. */
+let listed: Array<{id: string; icon: string; name: string; serverUrl: string | null}> | null;
 /** Holds its answer back until it resolves. */
 let saying: ((aud: string | null) => Promise<void> | undefined) | null;
 /** The keychain can't be read. */
@@ -119,14 +125,14 @@ const accountService: typeof fetch = async (input, init) => {
   const key = new Headers(init?.headers).get('authorization')?.slice(7) ?? '';
   if (refused.has(key)) return answer(401, {error: 'unauthorized'});
   const person = key.split('-')[0];
-  if (pathname === '/api/settings') return answer(200, {settings: {}, updatedAt: null});
+  if (pathname === '/api/settings') return answer(200, listed ? {settings: {libraries: listed}, updatedAt: '2027-01-01T00:00:00Z'} : {settings: {}, updatedAt: null});
   if (pathname === '/api/identity/token') {
     if (!identities) return answer(503, {error: 'unavailable'});
     const aud = searchParams.get('aud') ?? undefined;
     asked.push(aud ?? null);
     await saying?.(aud ?? null);
     if (aud && aud !== `${person}.book.cloud` && !names.has(aud)) return answer(400, {error: 'not a name of yours'});
-    const claims = {aud, iss: ISSUER, sub: person, name: person, email: `${person}@example.com`, exp: Math.floor(Date.now() / 1000) + 3600};
+    const claims = {aud: nameless ? undefined : aud, iss: ISSUER, sub: person, name: person, email: `${person}@example.com`, exp: Math.floor(Date.now() / 1000) + 3600};
     return answer(200, {identity: `${b64({alg: 'EdDSA', typ: 'JWT'})}.${b64(claims)}.sig`, expiresAt: new Date(claims.exp * 1000).toISOString()});
   }
   if (pathname === '/api/sites') {
@@ -198,7 +204,9 @@ function openApp(more: PlatformCapabilities = {}) {
       <PreferencesProvider>
         <PlatformCapabilitiesProvider value={platform}>
           <LibraryProvider>
-            <Shell><AccountProvider><ForwardingProvider>{children}</ForwardingProvider></AccountProvider></Shell>
+            {h.accountsStay
+              ? <AccountProvider><Shell><ForwardingProvider>{children}</ForwardingProvider></Shell></AccountProvider>
+              : <Shell><AccountProvider><ForwardingProvider>{children}</ForwardingProvider></AccountProvider></Shell>}
           </LibraryProvider>
         </PlatformCapabilitiesProvider>
       </PreferencesProvider>
@@ -274,6 +282,8 @@ beforeEach(() => {
   identities = true;
   asked = [];
   names = new Set();
+  nameless = false;
+  listed = null;
   saying = null;
   received = [];
   locked = false;
@@ -1197,11 +1207,12 @@ describe('each library gets its own identity', () => {
     expect(decodeIdentity(app.result.current.account.identityHere.kept()!)?.claims.aud).toBe(MINE);
   });
 
-  it('one for no particular server where the account service refuses the server’s name', async () => {
+  it('one without a name where the account service has none, once the person agrees', async () => {
     names.clear();
     open(OTHER);
     const app = openApp();
     await signIn(app, 'mira-1');
+    act(() => app.result.current.account.answerVisit(app.result.current.account.visit!, true));
     await act(async () => app.result.current.web.enable(agrees));
     await online(app);
     await strict();
@@ -1289,5 +1300,212 @@ describe('each library gets its own identity', () => {
     go();
     await act(async () => { expect(await late).toBeNull(); });
     expect(await sent()).toEqual({'https://second.example': ['second.example']});
+  });
+});
+
+describe.each([['anew', false], ['on', true]])('a sign-in without a name is only for servers that the person trusts (accounts go %s with another library)', (_how, stay) => {
+  const [ONE, TWO] = ['https://one.example', 'https://two.example'];
+  const who = (sub: string) => `${ISSUER}#${sub}`;
+  let client: HttpDataClient;
+  let closeLive = (): void => undefined;
+  let app: App;
+  const account = () => app.result.current.account;
+
+  function open(server: string, chosen = true): void {
+    closeLive();
+    client?.dispose();
+    setServerUrlOverride(server);
+    client = new HttpDataClient(server, undefined, {
+      ...identityFor(server, chosen),
+      fetchImpl: async (input, init) => {
+        took(server, input, init);
+        return answer(200, info());
+      },
+      createLiveSource: (url) => {
+        took(server, url);
+        return {addEventListener: () => undefined, close: () => undefined} as never;
+      },
+    });
+    h.client = client;
+    closeLive = client.subscribePages(() => undefined);
+  }
+  const goTo = async (server: string) => {
+    await act(async () => { open(server); reopen(); });
+    await settle();
+  };
+  /** Whose sign-ins the open library is sent, in requests and in the live stream. */
+  const sent = async (): Promise<string[]> => {
+    await settle();
+    await act(async () => { await client.getInstanceInfo(); });
+    return [...new Set(received.filter((one) => one.server === client.connectionBaseUrl).map((one) => one.sub))];
+  };
+  const answerIt = (yes: boolean) => act(async () => account().answerVisit(account().visit!, yes));
+
+  beforeEach(() => {
+    h.accountsStay = stay;
+    open(ONE);
+  });
+  afterEach(() => {
+    h.accountsStay = false;
+    closeLive();
+    closeLive = () => undefined;
+    client.dispose();
+    setServerUrlOverride(null);
+    identityFor(null);
+  });
+
+  it('so a new one is opened without it, and the person can still agree after “Not now”', async () => {
+    app = openApp();
+    await signIn(app, 'mira-1');
+    expect(await sent()).toEqual([]);
+    expect(account()).toMatchObject({visit: {server: ONE, who: who('mira'), declined: false}, identityExpired: false, status: 'connected'});
+    expect(account().accounts[0].email).toBe('mira@example.com');
+
+    await answerIt(false);
+    await goTo(ONE);
+    expect(account().visit?.declined).toBe(true); // not asked at every start
+    expect(await sent()).toEqual([]);
+
+    act(() => account().askVisit());
+    const visit = account().visit;
+    expect(visit?.declined).toBe(false);
+    act(() => account().askVisit()); // each time they ask counts, so that the library is asked again
+    expect(account().visit).not.toBe(visit);
+    await answerIt(true);
+    expect(await sent()).toEqual(['mira']);
+    expect(account().visit).toBeNull();
+    await goTo(ONE);
+    expect(account().visit).toBeNull();
+  });
+
+  it('and the account service isn’t even asked for one', async () => {
+    app = openApp();
+    await signIn(app, 'mira-1');
+    asked = [];
+    await goTo(TWO);
+    await act(async () => { await account().remintIdentity(); });
+    expect(new Set(asked)).toEqual(new Set(['two.example']));
+  });
+
+  it('each server by its scheme, host and port, and each person by themselves', async () => {
+    app = openApp();
+    await signIn(app, 'mira-1');
+    await answerIt(true);
+    for (const other of [TWO, 'http://one.example', 'https://one.example:444']) {
+      await goTo(other);
+      expect(await sent(), other).toEqual([]);
+      expect(account().visit?.server).toBe(other);
+    }
+    await goTo(`${ONE}/books`);
+    expect(await sent()).toEqual(['mira']);
+    await signIn(app, 'firm-1');
+    await settle();
+    expect(account().visit).toMatchObject({who: who('firm'), declined: false});
+    received = [];
+    expect(await sent()).toEqual([]);
+  });
+
+  it('and an answer counts only for the library and the person in the question', async () => {
+    app = openApp();
+    await signIn(app, 'mira-1');
+    const visit = account().visit!;
+    await goTo(TWO);
+    await act(async () => account().answerVisit(visit, true));
+    expect(await sent()).toEqual([]);
+    await goTo(ONE);
+    expect(account().visit).not.toBeNull();
+  });
+
+  it('until they sign out', async () => {
+    app = openApp();
+    const mira = await signIn(app, 'mira-1');
+    await answerIt(true);
+    expect(await sent()).toEqual(['mira']);
+    act(() => account().signOut(mira));
+    await waitFor(() => expect(account().status).toBe('disconnected'));
+    received = [];
+    await signIn(app, 'mira-2');
+    expect(await sent()).toEqual([]);
+    expect(account().visit).not.toBeNull();
+  });
+
+  it('also when the account service leaves the name out without saying so', async () => {
+    names.add('one.example');
+    nameless = true;
+    app = openApp();
+    await signIn(app, 'mira-1');
+    expect(await sent()).toEqual([]);
+    expect(account().visit?.server).toBe(ONE);
+    await answerIt(true);
+    expect(await sent()).toEqual(['mira']);
+  });
+
+  it('but one with the server’s name needs no question', async () => {
+    names.add('one.example');
+    app = openApp();
+    await signIn(app, 'mira-1');
+    expect(await sent()).toEqual(['mira']);
+    expect(received.every((one) => one.to === 'one.example')).toBe(true);
+    expect(account().visit).toBeNull();
+  });
+
+  it('nor does the server that the app itself comes with', async () => {
+    open(ONE, false);
+    app = openApp();
+    await signIn(app, 'mira-1');
+    expect(await sent()).toEqual(['mira']);
+  });
+
+  it('and libraries that were here before the question existed count as trusted, but not those that only the account lists', async () => {
+    app = openApp();
+    await signIn(app, 'mira-1');
+    localStorage.removeItem('openbook.signInServers');
+    localStorage.setItem('openbook.libraries', JSON.stringify([{id: 'one', icon: '', name: 'One', serverUrl: ONE}]));
+    listed = [{id: 'one', icon: '', name: 'One', serverUrl: ONE}, {id: 'two', icon: '', name: 'Two', serverUrl: TWO}];
+    app = await restart(app);
+    expect(await sent()).toEqual(['mira']);
+    await goTo(TWO);
+    expect(await sent()).toEqual([]);
+    app = await restart(app); // the list is stored here by now
+    expect(await sent()).toEqual([]);
+    expect(account().visit?.server).toBe(TWO);
+    await goTo(ONE);
+    received = [];
+    expect(await sent()).toEqual(['mira']);
+
+    // Removed on another device, and back on the list later.
+    await goTo(TWO);
+    listed = [{id: 'two', icon: '', name: 'Two', serverUrl: TWO}];
+    await act(async () => account().syncNow());
+    await settle();
+    await goTo(ONE);
+    received = [];
+    expect(await sent()).toEqual([]);
+  });
+
+  it('but one of them without encryption is asked about once, except on this computer', async () => {
+    const [NETWORK, HERE] = ['http://books.example:4319', 'http://127.0.0.1:4319'];
+    app = openApp();
+    await signIn(app, 'mira-1');
+    localStorage.removeItem('openbook.signInServers');
+    listed = [NETWORK, HERE].map((serverUrl, at) => ({id: `library-${at}`, icon: '', name: 'Books', serverUrl}));
+    localStorage.setItem('openbook.libraries', JSON.stringify([...listed, {id: 'odd', icon: '', name: 'Odd', serverUrl: 'books:4319'}]));
+    app = await restart(app);
+    await goTo(HERE);
+    expect(await sent()).toEqual(['mira']);
+    await goTo(NETWORK);
+    expect(await sent()).toEqual([]);
+    expect(account().visit).toMatchObject({server: NETWORK, declined: false});
+    await answerIt(true);
+    app = await restart(app);
+    expect(await sent()).toEqual(['mira']);
+  });
+
+  it('and an answer in another window counts here too', async () => {
+    app = openApp();
+    await signIn(app, 'mira-1');
+    localStorage.setItem('openbook.signInServers', JSON.stringify({[who('mira')]: {[ONE]: true}}));
+    await act(async () => void window.dispatchEvent(new StorageEvent('storage', {key: 'openbook.signInServers'})));
+    expect(await sent()).toEqual(['mira']);
   });
 });
