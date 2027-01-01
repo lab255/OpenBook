@@ -60,6 +60,7 @@ const normal = {
     'localOwnerHatch', 'ownerSettingsGate', 'forwardedClaim', 'webAddressSignIn', 'multiUser', 'gating',
     'mcpHttp', 'mcpRoutes', 'originHardening', 'hostGuard', 'forwarding', 'lanUi',
     'auth', 'identity', 'revocation', 'defaultIssuer', 'instanceId', 'authors',
+    'clientRedirects', 'clientRefusals', 'noRequireAudienceCli',
   ],
   // What lets somebody in: agent keys, sign-in through another service, invitations, AI.
   credentials: ['aiGating', 'searchVisiblePages', 'remoteMcp', 'ableOidc', 'agentTokens', 'agentWebPages', 'invitationNotice'],
