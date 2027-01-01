@@ -72,7 +72,7 @@ export const isViewable = (method: string, path: string): boolean =>
 const socketOf = (env: unknown) => (env as SocketEnv | undefined)?.incoming?.socket;
 
 /** Both ends on this computer. Unknown counts as elsewhere. */
-function fromThisComputer(env: unknown): boolean {
+export function fromThisComputer(env: unknown): boolean {
   const socket = socketOf(env);
   const loopback = (address?: string) => !!address && isLoopbackHostname(address.replace(/^::ffff:/i, ''));
   return loopback(socket?.remoteAddress) && loopback(socket?.localAddress);
@@ -95,7 +95,7 @@ function refusal(env: unknown): {error: string; code: string} {
  */
 export function networkViewGuard(localOwnerSecret: string | undefined, owned: () => Promise<boolean>): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    if (!(c.env as NetworkViewEnv | undefined)?.networkView) return next();
+    if (!(c.env as NetworkViewEnv | undefined)?.networkView || c.get('device') || c.get('doorCall') !== undefined) return next();
     if (fromThisComputer(c.env) && (c.req.path === AGENT_PROOF_PATH || carriesKey(c, localOwnerSecret))) return next();
     // An app or a person who is signed in gets told, rather than shown less than they had.
     const signedIn = bearerAgentToken(c) || c.req.header(IDENTITY_HEADER) || c.req.query(IDENTITY_QUERY);

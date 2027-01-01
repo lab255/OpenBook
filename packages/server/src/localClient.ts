@@ -910,6 +910,10 @@ export class LocalDataClient implements DataClient {
     return Promise.resolve(false);
   }
 
+  removeDevice(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
   setAgentTokenWebPages(): Promise<AgentTokenMeta> {
     return Promise.reject(
       new Error('Agent tokens run on the desktop app or a connected server — not in the browser.'),

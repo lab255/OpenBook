@@ -1049,6 +1049,66 @@ const MIGRATIONS: Migration[] = [
     'ALTER TABLE comments ADD COLUMN proposal_id UUID REFERENCES proposals(id) ON DELETE CASCADE',
     'CREATE INDEX comments_proposal_idx ON comments (page_id) WHERE proposal_id IS NOT NULL',
   ], after: adoptSuggestedDatabases},
+  {name: '0048_devices', statements: [
+    // Other computers that the owner let connect directly (see devices.ts). `key_id` and `door`
+    // are the fingerprints of the two keys. Who uses one is the owner's choice; `subject` and
+    // `email` say whose page rights that gives. One that has ended stays known by its key.
+    `CREATE TABLE devices (
+      id UUID PRIMARY KEY,
+      key_id TEXT NOT NULL,
+      door TEXT NOT NULL,
+      name TEXT NOT NULL,
+      used_by TEXT NOT NULL CHECK (used_by IN ('me', 'person', 'new')),
+      subject TEXT,
+      email TEXT,
+      issuer TEXT,
+      person_name TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_seen_at TIMESTAMPTZ,
+      ended_at TIMESTAMPTZ,
+      ended_by TEXT CHECK (ended_by IN ('removed', 'person-gone', 'owner-changed')),
+      CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+    )`,
+    'CREATE UNIQUE INDEX devices_key_idx ON devices (key_id, door) WHERE ended_at IS NULL',
+    // A device ends for good with whatever gave it access: sharing with the person again, or
+    // the first owner coming back, doesn't bring it back. The database sees to it, so that it
+    // holds for every writer, older versions of the app included. It looks when the change is
+    // complete, as one change can take access away and give it again.
+    `CREATE FUNCTION end_devices_without_person() RETURNS trigger AS $$
+     BEGIN
+       UPDATE devices d SET ended_at = now(), ended_by = 'person-gone', subject = NULL, email = NULL, issuer = NULL
+        WHERE d.ended_at IS NULL AND d.used_by = 'person'
+          AND NOT EXISTS (SELECT 1 FROM members m WHERE m.status IN ('active', 'invited') AND (m.subject = d.subject OR (m.subject IS NULL AND lower(m.email) = d.email AND m.issuer = d.issuer)))
+          AND NOT EXISTS (SELECT 1 FROM page_acl a WHERE a.subject = d.subject OR (lower(a.email) = d.email AND a.issuer = d.issuer));
+       RETURN NULL;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE CONSTRAINT TRIGGER devices_end_with_member AFTER DELETE OR UPDATE OF subject, email, issuer, status ON members
+     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION end_devices_without_person()`,
+    `CREATE CONSTRAINT TRIGGER devices_end_with_share AFTER DELETE OR UPDATE OF subject, email, issuer ON page_acl
+     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION end_devices_without_person()`,
+    // The devices of the owner before, and those of the person who is the owner now: they were
+    // let in with less than an owner has.
+    `CREATE FUNCTION end_devices_of_owners() RETURNS trigger AS $$
+     BEGIN
+       UPDATE devices SET ended_at = now(), ended_by = 'owner-changed', subject = NULL, email = NULL, issuer = NULL
+        WHERE ended_at IS NULL AND (used_by = 'me' OR subject = NEW.value->>'ownerSubject');
+       RETURN NULL;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE TRIGGER devices_end_with_owner AFTER UPDATE ON settings FOR EACH ROW
+     WHEN (NEW.key = 'instance' AND OLD.value->>'ownerSubject' IS DISTINCT FROM NEW.value->>'ownerSubject')
+     EXECUTE FUNCTION end_devices_of_owners()`,
+    // A new id for the list with every change to who may connect. The app keeps the last one
+    // outside the library, and so notices when an older copy of the library was put back.
+    `CREATE FUNCTION renew_devices_list() RETURNS trigger AS $$
+     BEGIN
+       INSERT INTO settings (key, value) VALUES ('devicesList', jsonb_build_object('id', gen_random_uuid()))
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+       RETURN NULL;
+     END; $$ LANGUAGE plpgsql`,
+    'CREATE TRIGGER devices_list_grows AFTER INSERT ON devices FOR EACH ROW EXECUTE FUNCTION renew_devices_list()',
+    `CREATE TRIGGER devices_list_shrinks AFTER UPDATE OF ended_at ON devices FOR EACH ROW
+     WHEN (OLD.ended_at IS DISTINCT FROM NEW.ended_at) EXECUTE FUNCTION renew_devices_list()`,
+  ]},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

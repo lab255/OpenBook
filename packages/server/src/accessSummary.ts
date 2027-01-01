@@ -23,8 +23,9 @@ async function publishedForms(store: PageStore): Promise<AccessForm[]> {
   return forms;
 }
 
-export async function accessSummary(store: PageStore): Promise<AccessSummary> {
-  const [library, forms, enabled, remote, config, directPages, tokens] = await Promise.all([
+/** `door`: the key of the app that lets other computers in, where there is one. */
+export async function accessSummary(store: PageStore, door?: string | null): Promise<AccessSummary> {
+  const [library, forms, enabled, remote, config, directPages, tokens, devices] = await Promise.all([
     store.libraryAccess(),
     publishedForms(store),
     isAgentApiEnabled(store),
@@ -32,11 +33,13 @@ export async function accessSummary(store: PageStore): Promise<AccessSummary> {
     store.getInstanceConfig(),
     store.listDirectEditPages(),
     store.listAgentTokens(),
+    door ? store.devices.list(door) : undefined,
   ]);
   const now = Date.now();
   const working = tokens.filter((t) => !t.revoked && (t.expiresAt === null || Date.parse(t.expiresAt) > now));
   return {
     ...library,
+    ...(devices && {devices}),
     forms,
     agents: {enabled, remote, edits: config.agentEdits ?? 'suggest', directPages, tokens: working},
   };

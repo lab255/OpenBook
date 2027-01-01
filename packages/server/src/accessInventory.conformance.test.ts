@@ -4,6 +4,7 @@ import { createApp } from './app';
 import { PageStore } from './store';
 import { PageHub } from './hub';
 import { AiService } from './ai/service';
+import { DEVICE_ROUTES } from './devices';
 // Registration only: construction does no I/O. Optional routers are enabled.
 const store = {} as PageStore;
 const app = createApp(store, {} as AiService, new PageHub(), {
@@ -26,6 +27,21 @@ test('A7 inventory equals every registered method/path, including optional route
   // Mutation probes: an undeclared route and a removed entry both break equality.
   expect([...declared, 'POST /api/unguarded']).not.toEqual(registered);
   expect(declared.slice(1)).not.toEqual(registered);
+});
+
+test('every route says whether another computer may ask for it, and a new one has to', () => {
+  const inventory = JSON.parse(readFileSync(new URL('./access-route-inventory.json', import.meta.url), 'utf8')) as Array<{
+    method: string; path: string; gate: string; device?: string;
+  }>;
+  const undecided = (registered: Array<{method: string; path: string}>) => registered
+    .filter((r) => !['yes', 'no'].includes(inventory.find((i) => i.method === r.method && i.path === r.path)?.device ?? ''))
+    .map((r) => `${r.method} ${r.path}`);
+  expect(undecided(routes)).toEqual([]);
+  expect(undecided([...routes, {method: 'GET', path: '/api/new'}])).toEqual(['GET /api/new']);
+  const allowed = inventory.filter((r) => r.device === 'yes');
+  expect(allowed.map((r) => `${r.method} ${r.path}`).sort()).toEqual([...DEVICE_ROUTES].sort());
+  // Managing the library stays on the computer that keeps it.
+  expect(allowed.filter((r) => ['admin', 'owner', 'owner-here', 'door', 'roster', 'inference', 'PAT-only', 'ledger'].includes(r.gate))).toEqual([]);
 });
 
 // Scope eligibility, not a path-family regex, determines the behavioural sweep.

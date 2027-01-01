@@ -73,6 +73,7 @@ import {askerOf, assistantFor, emailKeyFor, emailKeyOf, isVisitor, namedAs, revi
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
+import {claimDevices, Devices} from './devices';
 import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import {isAgentApiEnabled, type AgentTokenRow} from './agentTokens';
 import {
@@ -1799,7 +1800,7 @@ export class PageStore {
     }
     const aclRows = await this.db.query<AclRow>(
       `SELECT ${ACL_COLS} FROM page_acl
-       WHERE page_id = ANY($1)
+       WHERE page_id = ANY($1) AND (subject IS NULL OR subject NOT LIKE 'device:%')
        ORDER BY page_id ASC, created_at ASC`,
       [pageIds],
     );
@@ -4598,7 +4599,7 @@ export class PageStore {
   /** Somebody who was only added to pages by name can open the copy they made of one, or
    *  the page they let an app make under one. */
   private async keepWithMakerTx(tx: Db, id: string, author?: Principal): Promise<void> {
-    if (author?.verifiedVia !== 'jws' || !author.subject) return;
+    if ((author?.verifiedVia !== 'jws' && author?.verifiedVia !== 'device') || !author.subject) return;
     const can = await this.accessCheck(tx, author, {nodes: await readAccessNodes(tx, [id])});
     if (can(id).canWrite) return;
     await tx.query('INSERT INTO page_acl (page_id, subject, level, invited_by) VALUES ($1, $2, \'write\', $2)', [id, author.subject]);
@@ -4905,6 +4906,13 @@ export class PageStore {
   async removePlugin(id: string): Promise<boolean> {
     const rows = await this.db.query<{id: string}>('DELETE FROM plugins WHERE id = $1 RETURNING id', [id]);
     return rows.length > 0;
+  }
+
+  // ── Other computers that connect directly ────────────────────────────────────
+
+  private deviceStore: Devices | null = null;
+  get devices(): Devices {
+    return this.deviceStore ??= new Devices(this.db, (db) => new PageStore(db).getInstanceConfig(), () => this.bumpAccess());
   }
 
   // ── New pages, rows and databases that wait for a person ─────────────────────
@@ -6695,6 +6703,7 @@ export class PageStore {
     await tx.query('SELECT 1 FROM settings WHERE key = \'instance\' FOR SHARE');
     await tx.query('SELECT 1 FROM members WHERE subject = $1 ORDER BY id FOR SHARE', [by.subject]);
     if (by.verifiedVia === 'pat' && by.assertion?.kid) await store.requireAgentToken(by.assertion.kid);
+    if (by.verifiedVia === 'device') await store.devices.hold(tx, by);
     return store;
   }
 
@@ -6873,7 +6882,10 @@ export class PageStore {
       );
       // A claim re-keys invited grants to the now-signed-in subject — its access
       // is live this same request, so invalidate the live read-gate cache too.
-      if (members.length > 0 || acls.length > 0 || merged.length > 0) this.bumpAccess();
+      if (members.length > 0 || acls.length > 0 || merged.length > 0) {
+        await claimDevices(tx, subject, email, authority);
+        this.bumpAccess();
+      }
       return {members: members.length, acls: acls.length};
     });
   }
@@ -6897,17 +6909,19 @@ export class PageStore {
    */
   async accessBase(principal: Principal, cfg?: InstanceConfig): Promise<AccessBase> {
     const full = cfg ?? (await this.getInstanceConfig());
-    const role = await this.resolveMemberRole(principal, full);
+    const device = principal.verifiedVia === 'device' ? await this.devices.now(principal, full) : undefined;
+    const role = device ? device.role : await this.resolveMemberRole(principal, full);
     return {
       full,
       role,
+      ...(device === undefined ? {} : {device: device?.use ?? null}),
       config: {
         guestAccess: full.guestAccess,
         ownerSubject: full.ownerSubject,
         defaultVisibility: full.defaultVisibility,
         emailAuthority: full.emailAuthority,
       },
-      emailIsAuthoritative: isEmailAuthoritative(principal, full),
+      emailIsAuthoritative: device ? device.emailCounts : isEmailAuthoritative(principal, full),
     };
   }
 
@@ -6944,7 +6958,7 @@ export class PageStore {
     const decision = authorize(
       principal,
       {visibility: node.visibility, acl: access.grants.map(({grant}) => grant)},
-      {config: base.config, role: base.role, effectiveVisibility: access.visibility, emailIsAuthoritative: base.emailIsAuthoritative},
+      {config: base.config, role: base.role, effectiveVisibility: access.visibility, emailIsAuthoritative: base.emailIsAuthoritative, device: base.device},
     );
     return node.trashed && !evenInTrash && !hasOwnAccess(decision) ? {canRead: false, canWrite: false, reason: 'in-trash'} : decision;
   }
@@ -6972,7 +6986,7 @@ export class PageStore {
    * there were keys, that leaves open whether it was one of those.
    */
   private async membersAmong(pageId: string, accounts: Array<Account | null>): Promise<(account: Account | null) => boolean | undefined> {
-    const signedIn = accounts.filter((one): one is Account => one?.via === 'jws' || one?.via === 'pat');
+    const signedIn = accounts.filter((one): one is Account => one?.via === 'jws' || one?.via === 'pat' || one?.via === 'device');
     const config = await this.getInstanceConfig();
     if (config.ownerSubject == null) return () => undefined;
     const key = ({subject, emailKey}: Account): string => JSON.stringify([subject, emailKey ?? null]);
@@ -7020,7 +7034,7 @@ export class PageStore {
     return authorize(
       principal,
       {visibility: 'inherit', acl: []},
-      {config: b.config, role: b.role, effectiveVisibility, emailIsAuthoritative: b.emailIsAuthoritative},
+      {config: b.config, role: b.role, effectiveVisibility, emailIsAuthoritative: b.emailIsAuthoritative, device: b.device},
     );
   }
 
@@ -7032,6 +7046,7 @@ export class PageStore {
    */
   private blanketRead(principal: Principal, base: AccessBase): boolean | null {
     const {config} = base;
+    if (principal.verifiedVia === 'device') return !base.device || config.ownerSubject === undefined ? false : base.device === 'me' || base.role === 'admin' || null;
     // A PAT rides the same page-independent rungs `authorize()` grants it: the
     // unclaimed rule-0 short-circuit (privileged), and — when bound to the owner
     // subject — the owner rung. Kept in lock-step with authorize's rule-0
@@ -7061,6 +7076,7 @@ export class PageStore {
    * still have unlisted pages removed from every enumeration. */
   private listingPrivileged(principal: Principal, base: AccessBase): boolean {
     if (principal.verifiedVia === 'local') return true;
+    if (principal.verifiedVia === 'device') return !!base.device && (base.device === 'me' || base.role === 'admin');
     if (
       (principal.verifiedVia === 'jws' || principal.verifiedVia === 'pat') &&
       principal.subject === base.config.ownerSubject
@@ -7842,6 +7858,8 @@ export interface AccessBase {
   config: AccessCtx['config'];
   /** Whether the principal's email may drive persona / email-ACL matching (B1). */
   emailIsAuthoritative: boolean;
+  /** For a device: who uses it, or null when it may do nothing any more. */
+  device?: AccessCtx['device'];
 }
 
 // ── Sharing & access: input shapes + row mappers (OB-189) ────────────────────

@@ -75,7 +75,7 @@ export function portKeyGuard(localOwnerSecret: string | undefined): MiddlewareHa
     // Neither says anything about the library: liveness, and a connector's check of the
     // server before it hands over its token.
     if (path === '/health' || path === AGENT_PROOF_PATH) return next();
-    if (carriesKey(c, localOwnerSecret)) return next();
+    if (c.get('device') || c.get('doorCall') !== undefined || carriesKey(c, localOwnerSecret)) return next();
     return c.json(PORT_KEY_ERROR, 401);
   };
 }

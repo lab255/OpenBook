@@ -10,6 +10,9 @@ on:
       - '.github/workflows/linux-packages.sh'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
+      - 'packages/server/scripts/door.test.mjs'
+      - 'packages/server/src/doorMark.ts'
+      - 'packages/server/src/whileAllowed.ts'
       - 'packages/server/src/listeners.ts'
   push:
     branches: [main]
@@ -20,6 +23,9 @@ on:
       - '.github/workflows/linux-packages.sh'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
+      - 'packages/server/scripts/door.test.mjs'
+      - 'packages/server/src/doorMark.ts'
+      - 'packages/server/src/whileAllowed.ts'
       - 'packages/server/src/listeners.ts'
 
 permissions:
@@ -62,6 +68,11 @@ jobs:
         working-directory: packages/server
         timeout-minutes: 2
         run: bun scripts/stopping.test.mjs
+      - name: The server reads what the door for other computers relies on
+        if: runner.os != 'Linux'
+        working-directory: packages/server
+        timeout-minutes: 2
+        run: bun scripts/door.test.mjs
       - uses: dtolnay/rust-toolchain@stable
         id: rust
       - uses: actions/cache@v4

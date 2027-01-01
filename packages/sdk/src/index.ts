@@ -402,6 +402,7 @@ export {
   type LibraryRoster,
   type LibraryRosterEntry,
 } from './provenance.js';
+export {DEVICE_MARK_HEADER, DEVICE_USES, DOOR_CALL_HEADER, type DeviceRefusal, type DeviceUse, type LibraryDevice, type LibraryDevices} from './devices.js';
 export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary, MyPageAccess, PageMoveAccess, PageMoveOpens, PageSharing, SharingLeftOut, SharingStop, SharingPage, SharingKept, SharingUnder, SharingUnderAfter} from './access.js';
 export {
   authorize,

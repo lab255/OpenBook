@@ -13,7 +13,8 @@
  * OB-190 (enforcement) and is intentionally NOT here.
  */
 
-import type {Principal} from './identity.js';
+import type {DeviceUse} from './devices.js';
+import type {Principal, VerifiedVia} from './identity.js';
 import type {InstanceConfig} from './provenance.js';
 import type {AclLevel, MemberRole, PageVisibility} from './types.js';
 
@@ -77,6 +78,12 @@ export interface AccessCtx {
    * (B1). Only then does email matching fire. See {@link isEmailAuthoritative}.
    */
   emailIsAuthoritative: boolean;
+  /**
+   * For a device: who uses it, read from the library for this very decision. Without it, a
+   * device may do nothing. {@link role} and {@link emailIsAuthoritative} are then those of the
+   * person whom the owner chose.
+   */
+  device?: DeviceUse | null;
 }
 
 /** The decision: independent read/write grants plus the deciding rung's reason. */
@@ -127,7 +134,7 @@ function matchAcl(principal: Principal, acl: AclEntry[], ctx: AccessCtx): AclLev
   // A **subject** entry matches a `jws` OR a `pat` principal with that subject: an
   // agent PAT (AGENT-6) rides the exact subject-keyed grants its bound user has. An
   // **email** entry stays jws-only (a PAT carries no persona email — see below).
-  const subjectEligible = principal.verifiedVia === 'jws' || principal.verifiedVia === 'pat';
+  const subjectEligible = principal.verifiedVia === 'jws' || principal.verifiedVia === 'pat' || principal.verifiedVia === 'device';
   let best: AclLevel | null = null;
   for (const entry of acl) {
     let matches = false;
@@ -158,7 +165,7 @@ function scopeAllowsRead(principal: Principal, ctx: AccessCtx, guestBlocked: boo
   case 'authenticated':
     // Any signed-in (jws) user, or an agent PAT bound to one (AGENT-6); guests
     // denied (N8).
-    return principal.verifiedVia === 'jws' || principal.verifiedVia === 'pat';
+    return principal.verifiedVia === 'jws' || principal.verifiedVia === 'pat' || ctx.device === 'person';
   case 'members':
     // Only active roster members — an active row resolves to a non-null role.
     // A signed-in non-member or invited/suspended persona (role null) gets
@@ -169,6 +176,10 @@ function scopeAllowsRead(principal: Principal, ctx: AccessCtx, guestBlocked: boo
     return false;
   }
 }
+
+/** Every kind of caller that the rules below are written for. Any other is refused, rather than
+ *  taken for a visitor. */
+const JUDGED: Record<VerifiedVia, true> = {jws: true, guest: true, unverified: true, synced: true, local: true, pat: true, device: true};
 
 /**
  * Decide read+write for a principal on a page (contract §1.2 precedence ladder).
@@ -188,6 +199,7 @@ function scopeAllowsRead(principal: Principal, ctx: AccessCtx, guestBlocked: boo
  */
 export function authorize(principal: Principal, page: AccessPage, ctx: AccessCtx): Decision {
   const {config} = ctx;
+  if (JUDGED[principal.verifiedVia] !== true) return {canRead: false, canWrite: false, reason: 'unknown-caller'};
   const isLocal = principal.verifiedVia === 'local';
   const isJws = principal.verifiedVia === 'jws';
   // An agent PAT (AGENT-6) rides the SUBJECT-keyed rungs its bound user would —
@@ -197,6 +209,14 @@ export function authorize(principal: Principal, page: AccessPage, ctx: AccessCtx
   // admin/viewer rung) and carries no persona email (no email-ACL). Its write
   // ceiling is additionally enforced out-of-band by the HTTP scope-gate.
   const isPat = principal.verifiedVia === 'pat';
+  // A device has the page rights of whoever uses it, and only while the library says who that
+  // is. None of the rules for an owner below are for it, and a library without one has none.
+  const isDevice = principal.verifiedVia === 'device';
+  if (isDevice && (!ctx.device || config.ownerSubject === undefined)) return {canRead: false, canWrite: false, reason: 'no-device'};
+  if (isDevice && ctx.device === 'me') {
+    const own = principal.subject === config.ownerSubject;
+    return {canRead: own, canWrite: own, reason: own ? 'own-device' : 'no-device'};
+  }
 
   // Rule 0 — unclaimed instance: legacy short-circuit, preserving today's
   // loopback behaviour exactly. Roster/scope/ACL don't exist until claimed; the
@@ -225,7 +245,7 @@ export function authorize(principal: Principal, page: AccessPage, ctx: AccessCtx
   // past the `guestAccess='off'` floor onto a `public` page either (defence in
   // depth behind the middleware, which already rejects such principals at the gate
   // on an identity-enabled instance).
-  const guestBlocked = !isJws && !isLocal && !isPat && config.guestAccess === 'off';
+  const guestBlocked = !isJws && !isLocal && !isPat && !(isDevice && ctx.device === 'person') && config.guestAccess === 'off';
   const scopeRead = scopeAllowsRead(principal, ctx, guestBlocked); // rule 5
 
   // WRITE — only rules 1/2/3(write)/4(admin) ever grant it. `viewer` is locked,

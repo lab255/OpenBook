@@ -12,6 +12,13 @@ export type AppVariables = {
    * own instance even when their account identity is absent, stale, or drifted.
    */
   localOwner?: boolean;
+  /** Set for a request from another computer that the owner let connect (deviceRequest.ts). It
+   *  is then that device's, whatever else it presents. */
+  device?: {id: string; principal: Principal};
+  /** Set for a call that the door itself made, with the body it signed (deviceRequest.ts). */
+  doorCall?: string;
+  /** The edit log has an entry for this request. */
+  editNoted?: true;
   /** Set when the request came in where only viewing is possible: it is a guest, whatever it presents (networkView.ts). */
   viewOnly?: boolean;
   /**

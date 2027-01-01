@@ -1,8 +1,11 @@
 import type { PrincipalClass } from './accessFixture';
+import { deviceClasses, type DeviceClass } from './deviceFixture';
 export interface Route {
   method: string;
   path: string;
   gate: string;
+  /** Whether another computer that connects directly may ask for it. */
+  device?: 'yes' | 'no';
   enumeration: boolean;
   patScopes: string[];
   unexercised?: string;
@@ -13,6 +16,7 @@ export type Outcome = {
   kind: 'gate-denied';
   status: number;
   error: string;
+  code?: string;
 };
 const admitted: Outcome = { kind: 'admitted' };
 const denied = (status: number, error: string): Outcome => ({ kind: 'gate-denied', status, error });
@@ -49,6 +53,10 @@ export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcom
     : denied(403, 'only the instance owner or an admin can manage the roster'),
   owner: (who) => ['owner', 'local'].includes(who) ? admitted
     : denied(403, 'only the instance owner can change host-sensitive configuration'),
+  'owner-here': (who) => who === 'local' ? admitted : who === 'owner'
+    ? denied(403, 'connected computers are managed on the computer that keeps the library')
+    : denied(403, 'only the instance owner can change host-sensitive configuration'),
+  door: () => ({...denied(401, 'this request didn\'t come in the way it says'), code: 'device-mark'} as Outcome),
   'PAT-only': (who) => who.endsWith('-pat') ? admitted : denied(401, 'unauthorized'),
   capability: () => denied(404, 'form not found'),
   // Provider off: paid-inference admission itself is not exercised.
@@ -57,7 +65,17 @@ export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcom
   public: () => admitted,
   'public-oidc': () => admitted,
 };
-export function expectedOutcome(route: Route, who: PrincipalClass): Outcome {
+export function expectedOutcome(route: Route, who: PrincipalClass | DeviceClass): Outcome {
+  // A device may do what its person may do, in the routes that are for devices.
+  if (who in deviceClasses) {
+    return route.device === 'yes' ? expectedOutcome(route, deviceClasses[who as DeviceClass])
+      : { ...denied(403, 'this is only done on the computer that keeps the library'), code: 'device-not-here' } as Outcome;
+  }
+  return expectedForPerson(route, who as PrincipalClass);
+}
+function expectedForPerson(route: Route, who: PrincipalClass): Outcome {
+  // Ahead of who is asking.
+  if (route.gate === 'door') return gates.door!(who, route);
   if (who.endsWith('-pat') && !route.patScopes.includes(who === 'read-pat' ? 'read' : 'write')) {
     return denied(403, 'this agent token is not permitted to access this resource');
   }

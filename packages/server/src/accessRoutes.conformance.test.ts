@@ -4,6 +4,7 @@ import * as Y from 'yjs';
 import { localPrincipal } from '@book.dev/sdk';
 import { accessFixture, classes, snapshot, ISS, type PrincipalClass } from './testUtils/accessFixture';
 import { expectedOutcome, type Route } from './testUtils/accessExpectations';
+import { DOOR_SECRET, deviceClasses, letDevicesIn, type DeviceClass } from './testUtils/deviceFixture';
 const inventory: Route[] = JSON.parse(readFileSync(new URL('./access-route-inventory.json', import.meta.url), 'utf8'));
 const goldenPath = new URL('./access-route-statuses.json', import.meta.url);
 const expected = process.env.REGENERATE_ACCESS_STATUSES === '1' ? null : JSON.parse(readFileSync(goldenPath, 'utf8'));
@@ -13,13 +14,14 @@ const assertDenial = (status: number, body: string, outcome: ReturnType<typeof e
   if (outcome.kind !== 'gate-denied')
     throw new Error('expected a denial declaration');
   expect(status).toBe(outcome.status);
-  expect(body).toBe(JSON.stringify({ error: outcome.error }));
+  expect(body).toBe(JSON.stringify({ error: outcome.error, code: outcome.code }));
 };
-for (const who of classes) {
+const everyone = [...classes, ...Object.keys(deviceClasses) as DeviceClass[]];
+for (const who of everyone) {
   test(`A7 declared gates: ${who}, isolated seeded fixture`, async () => {
     const f = await accessFixture();
     try {
-      const app = f.app();
+      const app = f.app({ doorSecret: DOOR_SECRET });
       const ledger = await f.store.ledger.ensureSetup();
       const ledgerIds = await f.store.ledgerIds();
       for (const id of new Set([ledger.hostPageId!, ...Object.values(ledgerIds!.hostPages)])) {
@@ -61,6 +63,7 @@ for (const who of classes) {
         return { database, row, asset, version: versions[0]! };
       };
       const shared = await seed(sharedPage);
+      const device = who in deviceClasses ? (await letDevicesIn(f.store, app))[who as DeviceClass] : null;
       const trash = await f.page();
       await f.store.deletePage(trash.id);
       for (const [index, route] of inventory.entries()) {
@@ -126,7 +129,7 @@ for (const who of classes) {
           f.headers[who] = (await f.mint(who === 'read-pat' ? 'read' : 'write')).headers;
           headers = f.headers[who];
         }
-        const res = await app.request(path, {
+        const res = await (device?.request ?? app.request)(path, {
           method,
           headers: { 'Content-Type': 'application/json', 'X-OpenBook-Client': '1', ...headers },
           ...(method === 'GET' ? {} : { body: JSON.stringify(body) })
@@ -173,10 +176,10 @@ for (const who of classes) {
   }, 60000);
 }
 afterAll(() => {
-  expect(Object.keys(observations)).toHaveLength(classes.length);
+  expect(Object.keys(observations)).toHaveLength(everyone.length);
   const protectedRoutes = inventory.filter((r) => !['public', 'public-oidc', 'enumeration'].includes(r.gate));
-  expect(protectedRoutes).toHaveLength(140);
-  expect(protectedRoutes.filter((r) => r.unexercised)).toHaveLength(55);
+  expect(protectedRoutes).toHaveLength(146);
+  expect(protectedRoutes.filter((r) => r.unexercised)).toHaveLength(60);
   for (const route of protectedRoutes) {
     if (route.unexercised) {
       expect(route.unexercised.length).toBeGreaterThan(20);

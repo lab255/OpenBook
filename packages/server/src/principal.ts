@@ -13,8 +13,8 @@
 
 import {timingSafeEqual} from 'node:crypto';
 import type {Context} from 'hono';
+import {fromElsewhere} from './elsewhere';
 import {
-  FORWARDED_HEADER,
   LOCAL_OWNER_HEADER,
   decodeIdentity,
   guestNameFrom,
@@ -93,7 +93,7 @@ function isWriteMethod(method: string): boolean {
  * in the app's own webview. A match ⇒ machine-owner authority.
  *
  * Two hard rules keep the trust boundary tight:
- *  - a request carrying {@link FORWARDED_HEADER} NEVER matches, whatever it
+ *  - a request carrying {@link fromElsewhere} another computer NEVER matches, whatever it
  *    presents — tunnel-relayed traffic shares the same IPC transport, and the
  *    tunnel both marks every request it forwards and strips inbound copies of the
  *    secret, so this is defence in depth on top of that strip;
@@ -105,7 +105,7 @@ function isWriteMethod(method: string): boolean {
  */
 export function isLocalOwnerRequest(c: Context, secret: string | undefined): boolean {
   if (!secret) return false;
-  if (c.req.header(FORWARDED_HEADER)) return false;
+  if (fromElsewhere(c)) return false;
   const presented = c.req.header(LOCAL_OWNER_HEADER);
   if (!presented) return false;
   const a = Buffer.from(presented);
@@ -123,7 +123,7 @@ const STREAM_PATH = /^\/api\/(?:live|stream|(?:pages|databases)\/[^/]+\/stream)$
 function presentedIdentity(c: Context): string | undefined {
   const inHeader = c.req.header(IDENTITY_HEADER);
   if (inHeader !== undefined) return inHeader;
-  if (c.req.header(FORWARDED_HEADER) !== undefined) return undefined;
+  if (fromElsewhere(c)) return undefined;
   return c.req.method === 'GET' && STREAM_PATH.test(c.req.path) ? c.req.query(IDENTITY_QUERY) : undefined;
 }
 

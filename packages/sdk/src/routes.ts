@@ -315,6 +315,10 @@ export const API = {
   agentWebLog: '/api/agent-tokens/web-pages',
   /** One agent token by id: `DELETE` revokes it, `PATCH {webPages}` lets it save web pages or stops it. */
   agentToken: (id: string): string => `/api/agent-tokens/${encodeURIComponent(id)}`,
+  /** Other computers that may connect directly: `GET` lists them (the owner only). */
+  devices: '/api/devices',
+  /** One of them by id: `DELETE` ends its access (the owner only). */
+  device: (id: string): string => `/api/devices/${encodeURIComponent(id)}`,
   /**
    * Remote streamable-HTTP MCP transport (AGENT-5 — handler built separately).
    * Declared here so the AGENT-6 scope-gate can allowlist it; harmless until the

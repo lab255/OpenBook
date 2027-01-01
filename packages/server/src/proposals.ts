@@ -100,7 +100,7 @@ const COLS = `p.id, p.page_id, p.new_id, p.kind, p.status, p.name, p.content, p.
   p.sender_token IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_tokens t WHERE t.id = p.sender_token AND t.revoked_at IS NULL) AS sender_removed`;
 
 /** Everyone else (keys and connections, whatever they may do) only proposes. */
-const PEOPLE: ReadonlySet<VerifiedVia> = new Set<VerifiedVia>(['jws', 'local', 'guest', 'unverified']);
+const PEOPLE: ReadonlySet<VerifiedVia> = new Set<VerifiedVia>(['jws', 'local', 'device', 'guest', 'unverified']);
 const isPerson = (who: Principal): boolean => PEOPLE.has(who.verifiedVia);
 
 const refuse = (status: 400 | 403 | 404 | 409 | 413 | 429, message: string): never => {

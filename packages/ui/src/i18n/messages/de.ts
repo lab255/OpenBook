@@ -1313,6 +1313,21 @@ export const de: PartialMessages = {
   },
   // Settings → Access. {device} is `mac` or `computer`.
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    // Settings → Access → Computers: other computers that connect to this library directly.
+    computers: {
+      title: 'Computer',
+      yours: 'Deiner',
+      every: 'Kann jede Seite öffnen und ändern',
+      publicOnly: 'Nur öffentliche Seiten',
+      active: 'Gerade aktiv',
+      last: 'Zuletzt verbunden: {when}',
+      never: 'Noch nicht verbunden',
+      ownerAway: 'Keine Verbindung, solange die Bibliothek ohne angemeldeten Inhaber ist',
+      removeBody: 'Er kann diese Bibliothek dann nicht mehr öffnen. Um ihn wieder zuzulassen, verbinde ihn neu.',
+      withOne: 'Auf diesem {device} und 1 verbundenen Computer',
+      withMany: 'Auf diesem {device} und {n} verbundenen Computern',
+      too: 'Verbundene Computer können sie auch öffnen.',
+    },
     access: {
       title: 'Zugriff',
       description: 'Wer und was diese Bibliothek öffnen kann.',

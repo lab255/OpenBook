@@ -39,7 +39,8 @@ import type {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import {createOpenBookMcpServer, type OpenBookMcpOptions} from '@book.dev/mcp';
-import {API, FORWARDED_HEADER, HttpDataClient, WEB_PAGE_LIMITS, type FetchLike} from '@book.dev/sdk';
+import {API, HttpDataClient, WEB_PAGE_LIMITS, type FetchLike} from '@book.dev/sdk';
+import {fromElsewhere} from './elsewhere';
 import {throughWebAddress, WITHIN_WEB_REQUEST} from './webAddress';
 import {requireAccess} from './access';
 import type {AppEnv} from './appEnv';
@@ -91,7 +92,7 @@ export function mountMcpHttp(app: Hono<AppEnv>, store: PageStore): void {
       //    second line if the mount order ever changes. A forwarded request that fails
       //    the conjunction (or a marker present with remote OFF / a non-remote token)
       //    403s exactly as the loopback/LAN-only feature did before AGENT-7.
-      if (c.req.header(FORWARDED_HEADER) && !(await remoteMcpAdmitted(c, store, agentToken.remote))) {
+      if (fromElsewhere(c) && !(await remoteMcpAdmitted(c, store, agentToken.remote))) {
         return c.json({error: 'the MCP endpoint is not accessible over a forwarded connection'}, 403);
       }
 

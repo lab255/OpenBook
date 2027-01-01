@@ -18,7 +18,6 @@ import {
   AGENT_TOKEN_REACH_HEADER,
   LOCAL_CREATE_HEADER,
   WEB_SOURCE_LOCKED,
-  FORWARDED_HEADER,
   FORM_SUBMISSION_PROPERTY_ID,
   FORM_UPLOAD_MAX_FILE_BYTES,
   FORM_UPLOAD_MAX_FILES,
@@ -139,12 +138,15 @@ import {
   isAgentRemoteEnabled,
 } from './agentTokens';
 import {mountAgentTokenRoutes} from './agentTokenRoutes';
+import {mountDeviceRoutes, seesDevices, setDevicesOwner} from './deviceRoutes';
 import {isAbleOidcPublicRequest, mountAbleOidcRoutes} from './ableOidcRoutes';
 import type {AbleOidcOptions} from './ableOidc';
 import {mountMcpHttp} from './mcpHttp';
 import {agentMayEditDirectly, authoredSubject, resolveAgentEditsForPage} from './agentWriteGate';
 import {mountUi} from './ui';
 import {hostAllowlistGuard} from './hostGuard';
+import {deviceGuard, notForDevices, type Door} from './deviceRequest';
+import {fromElsewhere} from './elsewhere';
 import {networkViewGuard} from './networkView';
 import {portKeyGuard} from './portKey';
 import {webAddress} from './webAddress';
@@ -242,7 +244,9 @@ function idempotencyActorScope(principal: Principal): string {
   if (principal.verifiedVia === 'jws' || principal.verifiedVia === 'pat' || principal.verifiedVia === 'local') {
     return principal.subject;
   }
-  return `guest:${principal.subject.replace(/^guest:/, '')}`;
+  if (principal.verifiedVia === 'device') return `device:${principal.assertion?.kid}`;
+  if (principal.verifiedVia === 'guest' || principal.verifiedVia === 'unverified') return `guest:${principal.subject.replace(/^guest:/, '')}`;
+  throw new HTTPException(401, {message: 'it isn\'t known who is asking'});
 }
 
 /** SHA-256 over four-byte-big-endian-length-prefixed tuple members (§4.2). */
@@ -515,6 +519,9 @@ export interface AppOptions {
    * the in-browser client) ⇒ the hatch is inert.
    */
   localOwnerSecret?: string;
+  /** What the desktop app's door for other computers signs with (doorMark.ts). Without it no
+   *  device connects. */
+  doorSecret?: Uint8Array;
   /**
    * The server-managed AI usage-attribution log (C1). When provided, the AI
    * routes log a usage row per model call through it, and the database write
@@ -819,7 +826,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // on shutdown BEFORE the store closes — the no-lost-edit-on-shutdown guarantee.
   (app as AppWithCollab).collabPersist = persister;
 
-  // DNS-rebinding guard (STAB-10). MUST run first, ahead of CORS and the served UI, so a
+  // Other computers that the owner let connect directly (see deviceRequest.ts). First of all,
+  // so that a request with a mark is refused or that device's, whatever else it says or asks.
+  const door: Door | undefined = opts.doorSecret && {secret: opts.doorSecret, key: null};
+  app.use('*', deviceGuard(store, door, (c, what) => logEdit(c, null, 'device.edit', what)));
+
+  // DNS-rebinding guard (STAB-10). MUST run ahead of CORS and the served UI, so a
   // rebound foreign `Host` on a loopback/LAN TCP bind is refused before any handler sees it
   // (closes the STAB-8 same-origin-via-rebinding bypass). Inert off the TCP transport (UDS /
   // in-webview / `app.request`), so it never touches the desktop IPC path — see hostGuard.ts.
@@ -879,7 +891,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // of every credential gate. It is absent while the agent API is off, and never answers
   // a forwarded request: a public address is identified by its TLS certificate.
   app.get(AGENT_PROOF_PATH, async (c) => {
-    const forwarded = !!c.req.header(FORWARDED_HEADER);
+    const forwarded = fromElsewhere(c);
     if (!forwarded && proofLimiter.exceeded('all')) return c.json({error: 'too many token checks'}, 429);
     const proof = !forwarded && (await isAgentApiEnabled(store))
       ? answerAgentProof(await store.liveAgentTokenHashes(), c.req.query('id') ?? '', c.req.query('nonce') ?? '')
@@ -923,6 +935,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
         isDatabaseFormPublicRequest(c.req.method, c.req.path) ||
         isAbleOidcPublicRequest(c.req.method, c.req.path)
       ) return next();
+      if (c.get('device') || c.get('doorCall') !== undefined) return next();
       // An agent PAT (AGENT-6) is its OWN credential class and, when valid, satisfies
       // reachability on its own ("PAT ≥ accessToken" — an intentional LAN trust
       // change): don't measure a `Bearer obat_…` against the instance accessToken
@@ -952,7 +965,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // tunnel). A loopback request never carries the marker, so the local single-user
   // experience is untouched. `/health` is not under `/api/*` and stays reachable.
   app.use('/api/*', async (c, next) => {
-    if (!c.req.header(FORWARDED_HEADER)) return next();
+    if (!fromElsewhere(c)) return next();
     const {ownerSubject} = await store.getInstanceConfig();
     if (!ownerSubject) {
       return c.json(
@@ -970,6 +983,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // With no identity provider configured the instance stays legacy: everyone is
   // an anonymous guest with full access.
   app.use('/api/*', async (c, next) => {
+    const device = c.get('device');
+    if (device) {
+      c.set('principal', device.principal);
+      return next();
+    }
+    // The door asks for itself. Letting a computer in takes the owner's secret as well.
+    if (c.get('doorCall') !== undefined && !isLocalOwnerRequest(c, opts.localOwnerSecret)) {
+      c.set('principal', guestPrincipal());
+      return next();
+    }
     // A view-only listener signs nobody in: everyone it lets through is a guest.
     if (c.get('viewOnly')) {
       const guest = guestPrincipal();
@@ -998,7 +1021,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
     let principal: Principal;
     if (pat) {
-      const forwarded = !!c.req.header(FORWARDED_HEADER);
+      const forwarded = fromElsewhere(c);
       // Whether this request must satisfy the REMOTE-MCP conjunction (AGENT-7). A
       // FORWARDED PAT always must; when `OPENBOOK_REQUIRE_REMOTE_FLAG` is set a
       // MARKER-LESS PAT must too (R4 — closes the direct-to-origin self-host residual
@@ -1165,7 +1188,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.use('/api/*', async (c, next) => {
     const method = c.req.method;
     const mutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
-    const nonSimpleAuth = c.req.header(CLIENT_HEADER) || c.req.header('Authorization');
+    const nonSimpleAuth = c.req.header(CLIENT_HEADER) || c.req.header('Authorization') || c.get('doorCall') !== undefined;
     if (mutating && c.get('principal')?.kind === 'guest' && !nonSimpleAuth) {
       return c.json(
         {error: 'this write must originate from an OpenBook client (missing X-OpenBook-Client header)'},
@@ -1237,7 +1260,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // Record one change to the durable edit log, attributed to the request's
   // principal. Best-effort + fire-after-commit: a lost log row never costs data,
   // and provenance must not be able to fail a write.
-  const logEdit = (c: {get(k: 'principal'): Principal}, pageId: string | null, kind: string, summary = ''): void => {
+  const logEdit = (c: Context<AppEnv>, pageId: string | null, kind: string, summary = ''): void => {
+    c.set('editNoted', true);
     void store.logEdit({pageId, author: c.get('principal'), kind, summary}).catch((err) => {
       console.error('OpenBook edit-log write failed:', err);
     });
@@ -1310,6 +1334,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // scope-gate deny it); minting binds each token to the minter's own verified
   // subject.
   mountAgentTokenRoutes(app, store, logEdit);
+  mountDeviceRoutes(app, store, door, logEdit);
   if (opts.ableOidc) mountAbleOidcRoutes(app, store, opts.ableOidc);
 
   app.get(API.health, (c) => {
@@ -2119,6 +2144,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAgentDirectWrite(c, id);
     const body = await c.req.json<{parentId?: string | null; orderedIds?: string[]; confirm?: string}>();
     if (body.confirm !== undefined && typeof body.confirm !== 'string') return c.json({error: 'confirm must be a string'}, 400);
+    // It lets more people open the page, and sharing is done on the computer with the library.
+    if (body.confirm !== undefined && c.get('device')) return notForDevices(c);
     const existing = await store.getPage(id);
     if (!existing) return c.json({error: 'page not found'}, 404);
     const response = await executeDurableWrite(c, async (activeStore) => {
@@ -2311,6 +2338,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const principal = c.get('principal');
     const current = await store.getInstanceConfig();
     const patch = await c.req.json<Partial<InstanceConfig>>();
+    if ('devicesOwner' in patch) return setDevicesOwner(c, store, door, patch);
 
     // AGED-1: enum-validate the agent-edits mode before any owner/claim path so an
     // unknown value is a 400 (never silently persisted by the shallow merge). Only
@@ -2328,7 +2356,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       }
       // Decided where the library is. Through the address itself it could only be turned
       // off, by somebody who then can't turn it on again.
-      if (c.req.header(FORWARDED_HEADER)) return c.json({error: `${key} can only be changed on the device that holds the library`}, 403);
+      if (fromElsewhere(c)) return c.json({error: `${key} can only be changed on the device that holds the library`}, 403);
     }
     if (patch.agentEdits !== undefined && !AGENT_EDITS_MODES.includes(patch.agentEdits)) {
       return c.json({error: 'agentEdits must be "suggest" or "direct"'}, 400);
@@ -2461,7 +2489,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // else while nobody owns the library.
   app.get(API.access, async (c) => {
     await requireRosterMutation(c, store);
-    return c.json(await accessSummary(store));
+    // Admins manage people, but the computers are the owner's alone.
+    return c.json(await accessSummary(store, await seesDevices(c, store) ? door?.key : null));
   });
 
   app.get(API.members, async (c) => {
@@ -3851,7 +3880,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // requests a web page (`refuseWebPage` in packages/mcp/src/bin.ts). The answer to a token
   // says what the token is for. This is the answer to a caller without one.
   app.use('/api/*', async (c, next) => {
-    if (c.req.path === '/api/comments' && c.req.method === 'POST' && !c.get('agentToken') && !c.req.header(FORWARDED_HEADER) && !agentRequireRemoteFlagOn()
+    if (c.req.path === '/api/comments' && c.req.method === 'POST' && !c.get('agentToken') && !fromElsewhere(c) && !agentRequireRemoteFlagOn()
       && (await store.decideCreateAccess(c.get('principal'))).canWrite) c.header(LOCAL_CREATE_HEADER, '1');
     return next();
   });
