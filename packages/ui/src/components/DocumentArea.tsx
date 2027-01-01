@@ -10,6 +10,7 @@ import WaitingForSignIn from '@/components/WaitingForSignIn';
 import {CloudOff} from 'lucide-react';
 import {t} from '@/i18n';
 import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
+import {useLibraryLabel} from '@/lib/libraryName';
 
 /**
  * The document workspace for this window: the primary page. Tabs themselves
@@ -21,13 +22,14 @@ import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
 export default function DocumentArea() {
   const {panes, focusedPaneId, splitOpen, focusPane, loading, asVisitor, error, siteOffline, retryInitialLoad} = useNavigation();
   const {library} = useLibrary();
+  const label = useLibraryLabel()(library);
   const {covers} = useLibraryClosed();
 
   if (covers) return <LibraryClosed />;
   if (loading) return null;
   if (error) {
     const host = library.serverUrl ? libraryHostLabel(library.serverUrl) : null;
-    const libraryLabel = host && library.name !== host ? `${library.name} · ${host}` : host ?? library.name;
+    const libraryLabel = host && label !== host ? `${label} · ${host}` : label;
     return (
       <section className="flex h-full min-h-0 w-full items-center justify-center px-6 py-20" role="alert">
         <div className="flex max-w-sm flex-col items-center gap-4 text-center">

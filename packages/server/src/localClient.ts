@@ -750,6 +750,7 @@ export class LocalDataClient implements DataClient {
       // a second probe. Mirrors the HTTP `GET /api/instance` field.
       agentEdits: config.agentEdits,
       instanceId: config.instanceId ?? null,
+      name: config.name ?? null,
       ownerSubject: config.ownerSubject ?? null,
       trustedIssuers: config.trustedIssuers.map((i) => i.issuer),
       audience: config.audience ?? null,

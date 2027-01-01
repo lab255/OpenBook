@@ -349,6 +349,7 @@ export {
   resolveAccountUrl,
   type AccountSettings,
   type IdentityTokenResult,
+  type OwnSite,
 } from './account.js';
 export {
   guestPrincipal,
@@ -390,6 +391,8 @@ export {
 } from './identity.js';
 export {
   DEFAULT_INSTANCE_CONFIG,
+  LIBRARY_NAME_MAX,
+  plainLibraryName,
   type GuestAccess,
   type TrustedIssuerConfig,
   type InstanceConfig,

@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {answered, forServer, hasUnsent, hear, inRow, isOlder, joined, mayDiffer, oneAtATime, sinceEarlier, type LibraryRecord, type SentList} from '../accountLibraries';
+import {answered, forServer, hasUnsent, hear, inRow, isOlder, joined, mayDiffer, oneAtATime, sinceEarlier, withOwnSites, type LibraryRecord, type SentList} from '../accountLibraries';
 import type {Library} from '../LibraryProvider';
 
 const LOCAL: Library = {id: 'local', icon: '🏡', name: 'My Library', serverUrl: null};
@@ -11,6 +11,10 @@ const heard = (libraries: Library[], server = libraries): LibraryRecord => ({lib
 const sent = (libraries: Library[], when = 0): SentList => ({key: libraries.map((entry) => entry.id).join(), at: when, libraries});
 
 describe('the server’s list, once heard', () => {
+  it('leaves those in their order that were put back', () => {
+    const [d] = [lib('d')];
+    expect(names(hear(heard([LOCAL, a, b, c, d], [LOCAL, a, d]), [LOCAL, a, d], at(2)))).toEqual(['My Library', 'a', 'b', 'c', 'd']);
+  });
   it('gets what was done here put on top', () => {
     const here = heard([LOCAL, {...a, name: 'renamed'}, c], [LOCAL, a, b]);
     const next = hear(here, [LOCAL, a, b, lib('elsewhere')], at(2));
@@ -40,6 +44,60 @@ describe('the server’s list, once heard', () => {
     expect([hasUnsent(here), mayDiffer(here)]).toEqual([false, true]);
     const next = hear(here, [LOCAL, a, b], at(2), 1_000);
     expect(names(next)).toEqual(['My Library', 'b']);
+  });
+});
+
+describe('the person’s own web addresses', () => {
+  const recipes = {prefix: 'recipes', host: 'recipes.book.cloud'};
+  const entry = (serverUrl: string): Library => ({...lib('by hand'), serverUrl});
+  const addresses = ({libraries}: LibraryRecord): Array<string | null> => libraries!.map((one) => one.serverUrl);
+
+  it('come on the list once, and are sent', () => {
+    const next = withOwnSites(heard([LOCAL, a]), [recipes]);
+    expect(addresses(next)).toEqual([null, a.serverUrl, 'https://recipes.book.cloud']);
+    expect(hasUnsent(next)).toBe(true);
+    expect(withOwnSites(next, [recipes])).toBe(next);
+  });
+  it.each(['https://recipes.book.cloud', 'https://recipes.book.pub/', 'https://books.example'])('don’t come twice where somebody added %s', (url) => {
+    expect(addresses(withOwnSites(heard([LOCAL, entry(url)]), [{...recipes, host: 'books.example'}]))).toEqual([null, url]);
+  });
+  it('stay away once they were removed, here or elsewhere', () => {
+    const all = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+    const [local] = all;
+    expect(addresses(withOwnSites({...heard(all), libraries: [local]}, [recipes]))).toEqual([null]);
+    expect(addresses(withOwnSites(hear(heard(all), [local], at(2)), [recipes]))).toEqual([null]);
+  });
+  it('stay away also if the entry that notes them was edited here meanwhile', () => {
+    const [local] = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+    const here = heard([{...LOCAL, icon: '🏠'}], [LOCAL]);
+    const next = withOwnSites(hear(here, [local], at(2)), [recipes]);
+    expect([addresses(next), next.libraries![0].icon]).toEqual([[null], '🏠']);
+  });
+  it('make way for an entry that somebody made, under each name of the address', () => {
+    for (const url of ['https://recipes.book.cloud', 'https://recipes.book.pub']) {
+      const grandma = {...entry(url), name: 'Grandma'};
+      const incoming = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+      const next = hear(heard([LOCAL, grandma], [LOCAL]), incoming, at(2));
+      expect(next.libraries!.slice(1)).toEqual([grandma]);
+      expect(next.libraries!.length).toBe(2);
+      expect(withOwnSites(hear(heard(incoming), next.libraries!, at(3)), [recipes]).libraries!.slice(1)).toEqual([grandma]);
+    }
+  });
+  it('count as made by somebody once they were renamed', () => {
+    const [local, auto] = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+    const mine = {...auto, name: 'Grandma'};
+    expect(names(hear(heard([local, mine], [local, auto]), [local, auto], at(2)))).toEqual(['My Library', 'Grandma']);
+  });
+  it('have the same id on each device, so that two at once mean one', () => {
+    const [one, two] = [LOCAL, LOCAL].map((local) => withOwnSites(heard([local]), [recipes]));
+    expect(addresses(hear(one, two.libraries!, at(2)))).toEqual([null, 'https://recipes.book.cloud']);
+  });
+  it.each(['', 'a.book.cloud@evil.example', 'evil.example/a.book.cloud', 'evil.example?', 'evil.example#', ' a.book.cloud'])('have nothing but a host (%s)', (host) => {
+    expect(withOwnSites(heard([LOCAL]), [{prefix: 'a', host}])).toEqual(heard([LOCAL]));
+  });
+  it('don’t come a second time under an id that is on the list', () => {
+    const moved = {...lib('my'), id: 'web-recipes'};
+    expect(addresses(withOwnSites(heard([LOCAL, moved]), [recipes]))).toEqual([null, moved.serverUrl]);
   });
 });
 

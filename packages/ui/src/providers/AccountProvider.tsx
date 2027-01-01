@@ -14,6 +14,7 @@ import {
   resolveAccountUrl,
   setIdentityToken,
   type AccountSettings,
+  type OwnSite,
 } from '@book.dev/sdk';
 import {audienceOf, keepsThisLibrary, servesThisPage, takesIdentity} from './identityTarget';
 import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabilitiesProvider';
@@ -21,7 +22,7 @@ import {usePreferences, mergePreferences, type Preferences, type DeepPartial} fr
 import {isLibrary, readList, storedAddresses, useLibrary, writeLibraries, type Library} from './LibraryProvider';
 import {
   NOTHING_HERE, answered, editOnDevice, forServer, fromEarlier, hasUnsent, hear, isOlder, mayDiffer, onDevice, oneAtATime, readDevice,
-  foundIn, inRow, joined, librariesIn, ofUnknown, recordIn, sinceEarlier, startAccount, storedRecord, unsentIn, writeDevice,
+  foundIn, inRow, joined, librariesIn, ofUnknown, recordIn, sinceEarlier, startAccount, storedRecord, unsentIn, withOwnSites, writeDevice,
   type EarlierNotes, type LibraryRecord, type SentList,
 } from './accountLibraries';
 import {useOptionalData} from '@/data/DataProvider';
@@ -688,6 +689,8 @@ const libraryKeys = (libraries: Library[]): Omit<SyncBlob, 'preferences'> => ({l
  *  long after each further one. Whatever sets it off, a failing service gets few. */
 const SAVE_PAUSE_MS = 5_000;
 const LONGEST_SAVE_PAUSE_MS = 5 * 60_000;
+/** How long the service has to say which web addresses the person's libraries have. The list doesn't wait for it. */
+const OWN_SITES_LIMIT_MS = 15_000;
 
 /** Whom a list on this device belongs to, also after that account was signed out. Two windows
  *  can each have signed the same person in, which makes two rows with one list. An account
@@ -785,6 +788,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // made here is sent. And the account they are of: until that one's are here, none are sent.
   const syncedPreferences = useRef<string | null>(null);
   const preferencesOf = useRef<string | null | undefined>(undefined);
+  /** The web addresses of each account's own libraries, once its service has said so. */
+  const ownSites = useRef(new Map<string, OwnSite[]>());
+  const askingSites = useRef(new Map<string, Promise<OwnSite[]>>());
   /** The accounts whose last save failed: how many in a row, and how long to pause. */
   const failedSaves = useRef(new Map<string, {times: number; until: number}>());
   // In-memory token cache for this session, so switching accounts is instant and
@@ -995,6 +1001,11 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return [...(readStoredIndex() ?? indexRef.current), ...Object.values(device?.former ?? {}), {libraries: device ? onDevice(device) : []}]
           .flatMap((record) => record.libraries ?? []).map((lib) => lib.serverUrl);
       },
+      person: () => {
+        const row = indexRef.current.find((other) => other.id === activeIdRef.current);
+        return row ? personOf(row) : null;
+      },
+      answersAs: () => indexRef.current.find((other) => other.id === activeIdRef.current)?.subject ?? null,
     };
   }
 
@@ -1060,7 +1071,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    *  can't be sent stays the difference, for the next time. Resolves to undefined when
    *  `current` says that nobody waits for the answer any more. Throws `AccountError(401)` on
    *  a rejected token. `seed` is for a first account: a server without settings gets these. */
-  const sync = useCallback((
+  const syncList = useCallback((
     id: string,
     tok: string,
     current: () => boolean,
@@ -1084,7 +1095,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // Dual-read the library list: prefer the new `libraries` key, fall back to the legacy
       // `workspaces` key (LIB-6).
       const listed = updatedAt === null ? null : readIncomingLibraries(settings)?.filter(isLibrary) ?? null;
-      const record = hear(recordOf(id), listed, updatedAt, Date.now(), settings.librariesHeard !== true);
+      const heardNow = hear(recordOf(id), listed, updatedAt, Date.now(), settings.librariesHeard !== true);
+      const record = __OB_SAFE_EXPORT_VIEWER__ ? heardNow : withOwnSites(heardNow, ownSites.current.get(id) ?? []);
       const isEmpty = updatedAt === null || (!theirs && !settings.workspaces && !settings.libraries);
       const isNew = hasUnsent(record) || changedHere || (seed && isEmpty);
       const sending: SentList = {key: rand(), at: Date.now(), libraries: forServer(record)};
@@ -1116,6 +1128,26 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       if (!more || round >= 3) return {updatedAt: answer}; // else more was done meanwhile
     }
   }), [client, patchRow, putRecord, recordOf, replaceLibraries, updatePreferences]);
+
+  /** {@link syncList}, and once more if the person has libraries with a web address that are new
+   *  to the list. That one is there first. Without an answer the next time asks again. */
+  const sync = useCallback((id: string, tok: string, current: () => boolean, also?: Parameters<typeof syncList>[3]): ReturnType<typeof syncList> => {
+    const run = syncList(id, tok, current, also);
+    if (__OB_SAFE_EXPORT_VIEWER__ || !mounted.current || ownSites.current.has(id) || askingSites.current.has(id)) return run;
+    const asking = answerWithin(OWN_SITES_LIMIT_MS, (signal) => client.getOwnSites(tok, signal));
+    askingSites.current.set(id, asking);
+    const isLatest = (): boolean => askingSites.current.get(id) === asking;
+    asking.then((sites) => { if (isLatest()) ownSites.current.set(id, sites); }, () => undefined)
+      .then(() => run)
+      .then(async () => {
+        if (!isLatest()) return;
+        askingSites.current.delete(id);
+        const record = recordOf(id);
+        if (current() && withOwnSites(record, ownSites.current.get(id) ?? []) !== record) await syncList(id, tok, current);
+      })
+      .catch(() => { if (isLatest()) askingSites.current.delete(id); });
+    return run;
+  }, [client, recordOf, syncList]);
 
   // Opening another library on the desktop ends this provider, and the next one goes on as
   // the account in use on this device. This one's then has to get its changes now.
@@ -2132,6 +2164,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const syncNow = useCallback(() => {
     const id = activeIdRef.current;
     if (!id) return;
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      ownSites.current.delete(id);
+      askingSites.current.delete(id);
+    }
     if (token) {
       void activateRef.current(id, token);
       return;

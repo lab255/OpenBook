@@ -78,6 +78,12 @@ export type IdentityTokenResult =
  * `/api/settings` (bearer-authed settings sync). Stateless: the caller holds the
  * device token and passes it per request.
  */
+/** A web address of a library: `host`, and the `prefix` that its book.cloud name starts with. */
+export interface OwnSite {
+  prefix: string;
+  host: string;
+}
+
 export class AccountClient {
   private readonly baseUrl: string;
 
@@ -113,6 +119,19 @@ export class AccountClient {
     if (!res.ok) throw new AccountError(res.status, `account settings GET failed (${res.status})`);
     const body = (await res.json()) as Partial<AccountSettings>;
     return {settings: body.settings ?? {}, updatedAt: body.updatedAt ?? null};
+  }
+
+  /** The web addresses of the person's own libraries, without those that are turned off. */
+  async getOwnSites(token: string, signal?: AbortSignal): Promise<OwnSite[]> {
+    const res = await fetch(new URL('/api/sites', this.baseUrl + '/'), {
+      headers: {authorization: `Bearer ${token}`},
+      cache: 'no-store',
+      signal,
+    });
+    if (!res.ok) throw new AccountError(res.status, `account sites GET failed (${res.status})`);
+    const {sites} = (await res.json()) as {sites?: unknown};
+    return (Array.isArray(sites) ? sites as Array<Partial<OwnSite> & {disabled?: boolean} | null> : []).flatMap((site) =>
+      (typeof site?.prefix === 'string' && typeof site.host === 'string' && site.disabled !== true ? [{prefix: site.prefix, host: site.host}] : []));
   }
 
   /** Push the settings blob; returns the new server timestamp for reconciliation. */
