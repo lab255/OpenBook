@@ -32,7 +32,8 @@ const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 let kept: ReturnType<typeof keepDevicesOwner>;
 let inUse: string | null;
-const start = () => { kept = keepDevicesOwner(async () => inUse && signIn(inUse)); };
+const both = [who('ada'), who('ben')];
+const start = (here: Array<string | null> = both) => { kept = keepDevicesOwner(async () => inUse && signIn(inUse), here); };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -150,7 +151,7 @@ it('tells a library again that had no door when its owner signed in', async () =
 it('says at once that they signed out, also while the account service gives no answer', async () => {
   kept.inUse(true);
   await settle();
-  const hangs = keepDevicesOwner(() => new Promise(() => undefined));
+  const hangs = keepDevicesOwner(() => new Promise(() => undefined), both);
   hangs.inUse(true);
   await settle(1_000);
   hangs.left(who('ada'));
@@ -161,7 +162,7 @@ it('says at once that they signed out, also while the account service gives no a
 
 it('asks the account service again when it gives no answer', async () => {
   const ask = vi.fn(() => new Promise<string | null>(() => undefined));
-  const hangs = keepDevicesOwner(ask);
+  const hangs = keepDevicesOwner(ask, both);
   hangs.inUse(true);
   await settle(80_000);
   expect(ask).toHaveBeenCalledTimes(2);
@@ -171,7 +172,7 @@ it('asks the account service again when it gives no answer', async () => {
 const WAITS = 'direct_sign_out_waits true';
 const NONE_WAITS = 'direct_sign_out_waits false';
 
-it('lets the door open after a start, also without an account or a library', async () => {
+it('lets the door open after a start, also without a library or a sign-in that works', async () => {
   h.answer = () => { throw new Error('not there'); };
   kept.inUse(false);
   await settle();
@@ -212,4 +213,42 @@ it('keeps the door closed after a start while a sign-out waits', async () => {
   await settle(20_000);
   expect(h.order[0]).toBe(WAITS);
   expect(h.order).not.toContain(NONE_WAITS);
+});
+
+it('notices at the start that the account it told of isn’t here any more', async () => {
+  kept.inUse(true);
+  await settle();
+  for (const here of [[who('ben')], [null]]) {
+    localStorage.setItem('openbook.devicesOwner', who('ada'));
+    kept.stop();
+    h.order = [];
+    start(here);
+    kept.inUse(false);
+    await settle(60_000);
+    expect(h.order).toEqual([WAITS, 'library null', NONE_WAITS]);
+  }
+  kept.stop();
+  localStorage.setItem('openbook.devicesOwner', who('ada'));
+  h.order = [];
+  start([who('ben'), who('ada')]);
+  kept.inUse(false); // such as when their sign-in has expired
+  await settle(60_000);
+  expect(h.order).toEqual([NONE_WAITS]);
+});
+
+it('tells the library that nobody is signed in when there is no account at all', async () => {
+  kept.stop();
+  h.answer = () => { throw new Error('not there'); };
+  start([]);
+  kept.inUse(false);
+  await settle(20_000);
+  expect(h.order).not.toContain(NONE_WAITS);
+  h.answer = () => 200;
+  await settle(5_000);
+  expect(h.said.at(-1)).toBeNull();
+  expect(h.order.at(-1)).toBe(NONE_WAITS);
+  inUse = 'ada'; // and then somebody signs in
+  kept.inUse(true);
+  await settle();
+  expect(h.said.at(-1)).toBe(who('ada'));
 });

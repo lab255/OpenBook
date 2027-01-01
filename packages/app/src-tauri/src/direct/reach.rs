@@ -5,6 +5,7 @@
 //! Nothing is sent before the other side has proven the expected key, and a sign-in or an
 //! access key never is.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -28,13 +29,21 @@ use super::{passing, tls, Fault, HERE};
 /// "Can't reach it" comes after a second, and the open library stays open.
 const CONNECT_TIME: Duration = Duration::from_secs(1);
 const HANDSHAKE_TIME: Duration = Duration::from_secs(5);
-/// Fewer than the door allows one computer. The rest wait their turn.
+/// To each library, and fewer than its door allows one computer. The rest wait their turn.
 const AT_ONCE: usize = 24;
+/// How long a library can take until its answer begins. The answer itself can go on for ever,
+/// as a live one does.
+const ANSWER_TIME: Duration = Duration::from_secs(60);
+/// Sending a large request takes longer: at least this many bytes each second.
+const SLOWEST: u64 = 128 * 1024;
 
 pub struct Reach {
     identity: Identity,
     libraries: Shelf<Vec<Connection>>,
-    at_once: Arc<Semaphore>,
+    /// The places for each library, by the connection's id. One that stands still holds up none
+    /// of the others.
+    at_once: Mutex<HashMap<String, Arc<Semaphore>>>,
+    pub answer_time: Duration,
     asking: Mutex<Option<Asking>>,
 }
 
@@ -79,7 +88,7 @@ pub struct Answered {
 
 impl Reach {
     pub fn new(identity: Identity, store: Arc<dyn KeyStore>) -> Arc<Self> {
-        Arc::new(Self { identity, libraries: Shelf::new(store, LIBRARIES), at_once: Arc::new(Semaphore::new(AT_ONCE)), asking: Mutex::default() })
+        Arc::new(Self { identity, libraries: Shelf::new(store, LIBRARIES), at_once: Mutex::default(), answer_time: ANSWER_TIME, asking: Mutex::default() })
     }
 
     async fn open(&self, port: u16, expected: Option<Fingerprint>, purpose: &[u8]) -> Result<TlsStream<TcpStream>, Fault> {
@@ -105,7 +114,13 @@ impl Reach {
 
     /// Forgets a library. Whether its computer still lets this one in is up to that one.
     pub async fn forget(&self, id: &str) -> Result<(), Fault> {
+        self.at_once.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(id);
         self.libraries.change(|list| list.retain(|one| one.id != id)).await
+    }
+
+    fn places(&self, id: &str) -> Arc<Semaphore> {
+        let mut all = self.at_once.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        all.entry(id.to_string()).or_insert_with(|| Arc::new(Semaphore::new(AT_ONCE))).clone()
     }
 
     /// Asks a connected library for something.
@@ -117,6 +132,7 @@ impl Reach {
         for (name, value) in headers {
             all.append(HeaderName::from_bytes(name.as_bytes()).map_err(|_| Fault::NotHere)?, HeaderValue::from_str(value).map_err(|_| Fault::NotHere)?);
         }
+        let limit = self.answer_time + Duration::from_secs(body.len() as u64 / SLOWEST);
         let mut request: Request<Body> = Request::new(full(body));
         *request.method_mut() = method;
         *request.uri_mut() = target.parse().map_err(|_| Fault::NotHere)?;
@@ -124,11 +140,15 @@ impl Reach {
         request.headers_mut().insert("host", HeaderValue::from_static("localhost"));
         request.headers_mut().insert("connection", HeaderValue::from_static("close"));
 
-        let place = self.at_once.clone().acquire_owned().await.map_err(|_| Fault::Unreachable)?;
+        let place = self.places(id).acquire_owned().await.map_err(|_| Fault::Unreachable)?;
         let stream = self.open(to.port, Some(to.fingerprint), tls::LIBRARY).await?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.map_err(|_| Fault::Unreachable)?;
-        tokio::spawn(connection);
-        let (head, body) = sender.send_request(request).await.map_err(|_| Fault::Unreachable)?.into_parts();
+        let answer = async {
+            let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+            tokio::spawn(connection);
+            sender.send_request(request).await
+        };
+        let answer = tokio::time::timeout(limit, answer).await.map_err(|_| Fault::Unreachable)?;
+        let (head, body) = answer.map_err(|_| Fault::Unreachable)?.into_parts();
         if head.status.is_redirection() && head.status != StatusCode::NOT_MODIFIED {
             return Err(Fault::NotHere);
         }

@@ -25,7 +25,9 @@ use super::{tls, Fault, HERE};
 
 fn run<T>(test: impl Future<Output = T>) -> T {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    runtime.block_on(async { tokio::time::timeout(Duration::from_secs(30), test).await.expect("the test took too long") })
+    let result = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(30), test).await.expect("the test took too long") });
+    runtime.shutdown_background(); // without waiting for a slow key store
+    result
 }
 
 /// Waits for something that happens in another task.
@@ -49,6 +51,8 @@ struct Say {
     instead: Option<(u16, String)>,
     /// How long the next answer about the door takes, after the library has made it up.
     late: Option<Duration>,
+    /// How long the library takes before it looks up the next computer.
+    looks_up_late: Option<Duration>,
     /// How often it says nothing when it is asked about the door.
     silent: u32,
     /// What it answers instead.
@@ -71,7 +75,7 @@ impl FakeLibrary {
         let path = std::env::temp_dir().join(name);
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
-        let say = Say { open: false, code: Some("device-none"), list: "one".into(), devices: HashMap::new(), started: false, instead: None, late: None, silent: 0, refuses: None };
+        let say = Say { open: false, code: Some("device-none"), list: "one".into(), devices: HashMap::new(), started: false, instead: None, late: None, looks_up_late: None, silent: 0, refuses: None };
         let library = Arc::new(Self { path, say: Mutex::new(say), heard: Mutex::default() });
         let serve = library.clone();
         tokio::spawn(async move {
@@ -116,6 +120,10 @@ impl FakeLibrary {
         let (status, answer) = if let Some(mark) = header("x-openbook-door") {
             let now = mark.split('.').nth(1).unwrap().parse().unwrap();
             assert_eq!(mark, test_key().door_mark(now, method, target, &body), "the door's proof");
+            let first = target.starts_with("/api/door/devices/").then(|| self.say.lock().unwrap().looks_up_late.take()).flatten();
+            if let Some(first) = first {
+                tokio::time::sleep(first).await;
+            }
             let (answer, late) = {
                 let mut say = self.say.lock().unwrap();
                 if target == "/api/door/start" {
@@ -1038,5 +1046,188 @@ fn one_that_says_nothing_keeps_nobody_from_asking() {
         assert!(pairing::receive_soon(&mut held[1]).await.is_err());
         assert!(ada.allow().await);
         assert_eq!(ben.said().await, Ok(Said::Connected));
+    });
+}
+
+#[test]
+fn nobody_gets_in_before_their_persons_yes_also_while_allow_is_pressed() {
+    run(async {
+        let ada = Ada::start();
+        ada.library.allow(&self::ben().2.fingerprint); // the door is open for another computer
+        let (ben, _, identity) = ben();
+        let port = ada.let_in().await;
+        let shown = ben.ask(port).await.unwrap();
+        ada.asked().await;
+        ada.door.desk.check(&shown.number);
+        ada.library.say.lock().unwrap().looks_up_late = Some(Duration::from_millis(600));
+        let early = identity.clone();
+        let early = tokio::spawn(async move { raw(port, &early, "GET /api/pages HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await });
+        until(|| ada.library.say.lock().unwrap().looks_up_late.is_none()).await;
+        assert!(ada.allow().await);
+        assert_eq!(early.await.unwrap(), "");
+        assert!(ada.library.of_devices().is_empty());
+        assert_eq!(ben.said().await, Ok(Said::Connected));
+        let one = ben.confirm(true).await.unwrap();
+        assert!(ben.request(&one.id, "GET", "/api/pages", &[], String::new()).await.is_ok());
+    });
+}
+
+/// Ben's person says yes, and something happens while the key store is being written.
+async fn goes_wrong_at_the_yes(takes: u64, what: impl FnOnce(&mut Ada)) {
+    let (mut ada, ben, _) = allowed().await;
+    ada.store.slow.store(takes, Ordering::SeqCst);
+    let says = ben.clone();
+    let yes = tokio::spawn(async move { says.confirm(true).await });
+    until(|| ada.store.slow.load(Ordering::SeqCst) == 0).await;
+    what(&mut ada);
+    assert!(yes.await.unwrap().is_err());
+    until(|| *ada.removed.lock().unwrap() == ["device-1"]).await;
+    until(|| ada.store.get("unconfirmed").unwrap().as_deref() == Some("[]")).await;
+    assert!(!connected_event(&ada) && ben.connections().await.unwrap().is_empty());
+}
+
+#[test]
+fn a_slow_key_store_at_the_yes_leaves_nobody_behind() {
+    run(goes_wrong_at_the_yes(5_500, |_| ()));
+}
+
+#[test]
+fn a_sign_out_or_a_restart_at_the_yes_leaves_nobody_behind() {
+    run(async {
+        goes_wrong_at_the_yes(500, |ada| {
+            ada.may_open.send_replace(false);
+        })
+        .await;
+        goes_wrong_at_the_yes(500, |ada| {
+            ada.relay.gone();
+            ada.library.say.lock().unwrap().started = false;
+            ada.relay.handed_over(test_key());
+            ada.relay.ready();
+        })
+        .await;
+    });
+}
+
+#[test]
+fn one_that_asks_again_isnt_taken_for_the_one_from_before() {
+    run(async {
+        let (ada, ben, _) = allowed().await;
+        ada.cut.store(true, Ordering::SeqCst);
+        ben.stop_asking(); // it has to be taken out again, and can't be yet
+        until(|| ada.door.desk.free().is_some()).await;
+        ada.library.say.lock().unwrap().looks_up_late = Some(Duration::from_millis(1_500));
+        ada.cut.store(false, Ordering::SeqCst);
+        ada.door.look();
+        until(|| ada.library.say.lock().unwrap().looks_up_late.is_none()).await;
+        let after = tokio::time::Instant::now() + Duration::from_millis(1_800);
+        let shown = ben.ask(ada.door.port().unwrap()).await.unwrap();
+        ada.asked().await;
+        ada.door.desk.check(&shown.number);
+        assert!(ada.allow().await);
+        assert_eq!(ben.said().await, Ok(Said::Connected));
+        tokio::time::sleep_until(after).await;
+        assert!(ada.removed.lock().unwrap().is_empty());
+        assert!(ada.store.get("unconfirmed").unwrap().unwrap().contains("fingerprint"), "it is still not confirmed");
+        let one = ben.confirm(true).await.unwrap();
+        assert!(ben.request(&one.id, "GET", "/api/pages", &[], String::new()).await.is_ok());
+        assert!(ada.removed.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_hanging_key_store_doesnt_keep_the_door_from_heeding_the_library() {
+    run(async {
+        let ada = Ada::start();
+        ada.library.allow(&self::ben().2.fingerprint); // the door is open for another computer
+        let (ben, ..) = ben();
+        let shown = ben.ask(ada.let_in().await).await.unwrap();
+        ada.asked().await;
+        ada.door.desk.check(&shown.number);
+        ada.store.slow.store(25_000, Ordering::SeqCst);
+        let (door, library) = (ada.door.clone(), ada.library.clone());
+        tokio::spawn(async move {
+            let add = |_, device: Fingerprint, _| async move {
+                library.allow(&device);
+                true
+            };
+            door.allow(add).await
+        });
+        until(|| ada.store.slow.load(Ordering::SeqCst) == 0).await;
+        ada.door.look();
+        tokio::time::sleep(Duration::from_millis(200)).await; // now it waits for the key store
+        ada.library.say.lock().unwrap().refuses = Some(403);
+        ada.door.look();
+        let closed = async {
+            while ada.door.port().is_some() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(8), closed).await.expect("it goes on without the key store");
+    });
+}
+
+// ── Several libraries ────────────────────────────────────────────────────────
+
+/// A computer that lets others connect and then says nothing. Counts who is connected.
+async fn stands_still() -> (Connection, Arc<AtomicU32>) {
+    let (_, _, identity) = ben();
+    let listener = TcpListener::bind((HERE, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = tls::server(&identity).unwrap();
+    let here = Arc::new(AtomicU32::new(0));
+    let count = here.clone();
+    tokio::spawn(async move {
+        while let Ok((wire, _)) = listener.accept().await {
+            let (acceptor, count) = (tokio_rustls::TlsAcceptor::from(config.clone()), count.clone());
+            tokio::spawn(async move {
+                let mut stream = acceptor.accept(wire).await.unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.read_to_end(&mut Vec::new()).await;
+                count.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    });
+    (Connection { id: "still".into(), fingerprint: identity.fingerprint, computer: "Cleo's".into(), library: "Work".into(), port }, here)
+}
+
+/// Ben is connected to Ada's library and to the one that stands still.
+async fn two_libraries() -> (Ada, Arc<Reach>, Arc<AtomicU32>) {
+    let ada = Ada::start();
+    let (ben, store, identity) = ben();
+    ada.library.allow(&identity.fingerprint);
+    let (still, here) = stands_still().await;
+    let first = Connection { id: "ada".into(), fingerprint: ada.identity.fingerprint.clone(), computer: "Ada's".into(), library: "Recipes".into(), port: ada.port().await };
+    store.set(LIBRARIES, &json!([first, still]).to_string()).unwrap();
+    (ada, ben, here)
+}
+
+#[test]
+fn a_library_that_stands_still_holds_up_none_of_the_others() {
+    run(async {
+        let (_ada, ben, here) = two_libraries().await;
+        for _ in 0..40 {
+            let ben = ben.clone();
+            tokio::spawn(async move { ben.request("still", "GET", "/api/pages", &[], String::new()).await.map(|_| ()) });
+        }
+        until(|| here.load(Ordering::SeqCst) == 24).await;
+        let answer = tokio::time::timeout(Duration::from_secs(3), get(&ben, "/api/pages")).await.expect("it has places of its own");
+        assert!(answer.is_ok());
+        assert_eq!(here.load(Ordering::SeqCst), 24, "no more than that at once");
+    });
+}
+
+#[test]
+fn an_answer_has_to_begin_in_time_and_can_then_go_on() {
+    run(async {
+        let (_ada, mut ben, here) = two_libraries().await;
+        Arc::get_mut(&mut ben).unwrap().answer_time = Duration::from_millis(500);
+        let mut live = live(&ben).await;
+        let asked = ben.request("still", "GET", "/api/pages", &[], String::new());
+        let answer = tokio::time::timeout(Duration::from_secs(3), asked).await.expect("it is given up");
+        assert_eq!(answer.err(), Some(Fault::Unreachable));
+        until(|| here.load(Ordering::SeqCst) == 0).await; // and not kept open
+        for _ in 0..2 {
+            assert!(goes_on(&mut live).await);
+        }
     });
 }

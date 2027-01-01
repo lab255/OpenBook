@@ -216,7 +216,7 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned + Send + 'sta
 pub struct MemoryStore {
     pub values: std::sync::Mutex<std::collections::HashMap<String, String>>,
     pub broken: std::sync::atomic::AtomicBool,
-    /// How long writing takes, in milliseconds.
+    /// How long the next writing takes, in milliseconds. Zero once it has begun.
     pub slow: std::sync::atomic::AtomicU64,
 }
 
@@ -233,7 +233,7 @@ impl KeyStore for MemoryStore {
         if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("locked".into());
         }
-        std::thread::sleep(std::time::Duration::from_millis(self.slow.load(std::sync::atomic::Ordering::SeqCst)));
+        std::thread::sleep(std::time::Duration::from_millis(self.slow.swap(0, std::sync::atomic::Ordering::SeqCst)));
         self.values.lock().unwrap().insert(name.into(), value.into());
         Ok(())
     }

@@ -25,8 +25,7 @@ async function say(devicesOwner: string | null, identity?: string): Promise<'hea
 }
 
 /** Tells the door whether a sign-out still waits for the library. It is closed while one does, and
- *  after each start of the app until it has heard that none does. That needs no library and no
- *  network. Another window may sign out meanwhile, so this looks again. */
+ *  after each start of the app until it has heard that none does. That needs no network. Another window may sign out meanwhile, so this looks again. */
 async function tellDoor(): Promise<void> {
   let waits: boolean;
   const look = (): boolean => localStorage.getItem(LEFT_KEY) !== null;
@@ -40,8 +39,14 @@ async function tellDoor(): Promise<void> {
  * The library answers other computers only while its owner is signed in here, and only the app
  * knows that. One thing is said after the other, and signing out goes first: it is kept until
  * the library has heard it, also over a restart of the app.
+ *
+ * `here` are the accounts on this device at the start. An account whose sign-in has expired is
+ * still one of them.
  */
-export function keepDevicesOwner(identity: () => Promise<string | null>) {
+export function keepDevicesOwner(identity: () => Promise<string | null>, here: Array<string | null>) {
+  // They may have signed out while nobody noticed: then nothing was written down.
+  const toldOf = localStorage.getItem(TOLD_KEY);
+  if (!here.length || (toldOf && !here.includes(toldOf))) localStorage.setItem(LEFT_KEY, '1');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last = Promise.resolve();
   let stopped = false;
@@ -127,7 +132,7 @@ export function DevicesOwner() {
   now.current = {accounts, identityHere};
   const keeper = useRef<ReturnType<typeof keepDevicesOwner> | null>(null);
   useEffect(() => {
-    const mine = keepDevicesOwner(() => now.current.identityHere.ask());
+    const mine = keepDevicesOwner(() => now.current.identityHere.ask(), now.current.accounts.map((one) => one.subject));
     keeper.current = mine;
     return () => mine.stop();
   }, []);

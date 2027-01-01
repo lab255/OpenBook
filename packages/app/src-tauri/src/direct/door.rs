@@ -22,6 +22,7 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Handle;
 use tokio::sync::{watch, Notify, Semaphore};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio_rustls::server::TlsStream;
@@ -60,7 +61,7 @@ pub struct Door {
     changes: Arc<AtomicU64>,
     unconfirmed: Shelf<Vec<Unconfirmed>>,
     /// The computers that are being let in now.
-    coming: Mutex<Vec<Fingerprint>>,
+    coming: Arc<Mutex<Vec<Fingerprint>>>,
     library: Library,
     /// See [`super::Direct::may_open`].
     may_open: watch::Receiver<bool>,
@@ -101,7 +102,7 @@ impl Door {
             list: Shelf::new(store.clone(), LIST),
             changes: Arc::default(),
             unconfirmed: Shelf::new(store, UNCONFIRMED),
-            coming: Mutex::default(),
+            coming: Arc::default(),
             library: Library::new(way, key),
             may_open,
             desk,
@@ -188,19 +189,34 @@ impl Door {
 
     async fn expect(&self, key: &Arc<DoorKey>, device: &Fingerprint) -> Result<(), BoxError> {
         let (_, before) = self.library.standing(key, device).await?;
-        let one = Unconfirmed { fingerprint: device.clone(), before };
-        let change = self.unconfirmed.change(move |all| {
+        Ok(tokio::time::timeout(KEEP_TIME, self.write_down(Unconfirmed { fingerprint: device.clone(), before })).await?.map_err(Fault::text)?)
+    }
+
+    async fn write_down(&self, one: Unconfirmed) -> Result<(), Fault> {
+        let add = |all: &mut Vec<Unconfirmed>| {
             if !all.iter().any(|other| other.fingerprint == one.fingerprint) {
                 all.push(one);
+            }
+        };
+        self.unconfirmed.change(add).await
+    }
+
+    /// Unless `unless` says otherwise at the very moment of the change.
+    async fn forget(&self, device: &Fingerprint, unless: impl FnOnce() -> bool) -> Result<(), BoxError> {
+        let change = self.unconfirmed.change(|all| {
+            if !unless() {
+                all.retain(|one| one.fingerprint != *device);
             }
         });
         Ok(tokio::time::timeout(KEEP_TIME, change).await?.map_err(Fault::text)?)
     }
 
-    async fn forget(&self, device: &Fingerprint) -> Result<Option<Unconfirmed>, BoxError> {
-        let device = device.clone();
-        let change = self.unconfirmed.change(move |all| all.iter().position(|one| one.fingerprint == device).map(|at| all.remove(at)));
-        Ok(tokio::time::timeout(KEEP_TIME, change).await?.map_err(Fault::text)?)
+    async fn all_unconfirmed(&self) -> Result<Vec<Unconfirmed>, BoxError> {
+        Ok(tokio::time::timeout(KEEP_TIME, self.unconfirmed.read()).await?.map_err(Fault::text)?)
+    }
+
+    fn is_coming(&self, device: &Fingerprint) -> bool {
+        self.coming.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(device)
     }
 
     fn coming(self: &Arc<Self>, device: &Fingerprint) -> Coming {
@@ -212,18 +228,22 @@ impl Door {
     /// done now is done at the next turn, or after the next start. Says whether there was one.
     async fn settle(&self, key: &Arc<DoorKey>) -> Result<bool, BoxError> {
         let mut took_out = false;
-        for Unconfirmed { fingerprint, before } in self.unconfirmed.read().await.map_err(Fault::text)? {
-            if self.coming.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&fingerprint) {
+        for Unconfirmed { fingerprint, before } in self.all_unconfirmed().await? {
+            if self.is_coming(&fingerprint) {
                 continue;
             }
             let (standing, id) = self.library.standing(key, &fingerprint).await?;
+            // It may have begun to ask again in the meantime.
+            if self.is_coming(&fingerprint) {
+                continue;
+            }
             if let Some(id) = id.filter(|_| standing == Standing::Allowed).filter(|id| Some(id) != before.as_ref()) {
                 if !tokio::time::timeout(KEEP_TIME, (self.remove)(id)).await? {
-                    return Err("a computer that wasn't confirmed is still in its list".into());
+                    return Err("the library still has it".into());
                 }
                 took_out = true;
             }
-            self.forget(&fingerprint).await?;
+            self.forget(&fingerprint, || self.is_coming(&fingerprint)).await?;
         }
         Ok(took_out)
     }
@@ -262,7 +282,7 @@ impl Door {
     async fn serve(self: Arc<Self>, key: Arc<DoorKey>) {
         let mut state = loop {
             match self.start(&key).await {
-                Ok(()) => match self.settle_and_ask(&key).await {
+                Ok(()) => match self.state(&key).await {
                     Ok(state) => break state,
                     Err(error) => eprintln!("[door] the library didn't say whether the door may be open: {error}"),
                 },
@@ -286,13 +306,20 @@ impl Door {
                 listening = None;
             }
             *self.port.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = listening.as_ref().map(|listening| listening.port);
+            // After the door did as the library said, because this can take a while. Those that are
+            // still there can't connect in the meantime: see `admit`.
+            match if missed { Ok(false) } else { self.settle(&key).await } {
+                Ok(false) => {}
+                Ok(true) => self.look(), // the library's list is another one now
+                Err(error) => eprintln!("[door] a computer that wasn't confirmed: {error}"),
+            }
             if missed {
                 tokio::time::sleep(RETRY).await;
             } else {
                 select(Box::pin(self.look.notified()), Box::pin(tokio::time::sleep(ASK_EVERY))).await;
             }
             self.desk.is_open(); // closes it when its time is over or the computer slept
-            let asked = self.settle_and_ask(&key).await;
+            let asked = self.state(&key).await;
             // One slow answer doesn't cut everybody off. Meanwhile the library still decides
             // about each request, and nobody new gets in without its answer.
             if !missed && asked.as_ref().is_err_and(|error| error.is::<NoAnswer>()) {
@@ -301,19 +328,6 @@ impl Door {
             }
             missed = false;
             state = asked.unwrap_or(State { open: false, code: None, list: None });
-        }
-    }
-
-    async fn settle_and_ask(&self, key: &Arc<DoorKey>) -> Result<State, BoxError> {
-        let state = self.state(key).await?;
-        match self.settle(key).await {
-            Ok(false) => Ok(state),
-            Ok(true) => self.state(key).await, // its list is another one now
-            // Those that are still there can't connect in the meantime: see `admit`.
-            Err(error) => {
-                eprintln!("[door] the library: {error}");
-                Ok(state)
-            }
         }
     }
 
@@ -380,16 +394,17 @@ impl Door {
             Ok(state) if state.may_pair() => state.open,
             _ => return self.look(),
         };
-        // Nor does one that isn't confirmed yet, or that the door can't tell apart from those.
-        if self.unconfirmed.read().await.map_or(true, |all| all.iter().any(|one| one.fingerprint == device)) {
-            return;
-        }
         let allowed = match self.library.standing(&key, &device).await {
             Ok((Standing::Allowed, _)) if open => true,
             Ok((Standing::Removed, _)) => false,
             // A stranger learns nothing.
             _ => return,
         };
+        // Nor does one that isn't confirmed yet, or that the door can't tell apart from those.
+        // This comes after the library's answer: it is written down before the library adds it.
+        if self.all_unconfirmed().await.map_or(true, |all| all.iter().any(|one| one.fingerprint == device)) {
+            return;
+        }
         let service = hyper::service::service_fn(|request| {
             let (door, key, device) = (&self, &key, &device);
             async move { if allowed { door.pass(key, device, request).await.map_err(std::io::Error::other) } else { Ok(removed()) } }
@@ -478,7 +493,7 @@ impl Door {
         let Some(mut place) = self.desk.place(window) else { return Ok(()) };
         drop(asking);
         // However this ends: if the library has added it and nobody confirmed, it goes again.
-        let _coming = self.coming(&device);
+        let coming = self.coming(&device);
         let number = pairing::number(&Exchange {
             asks: &device,
             allows: &self.identity.fingerprint,
@@ -516,11 +531,11 @@ impl Door {
             return Ok(());
         }
         // Before the other side hears it, because it connects right then.
-        let one = self.forget(&device).await?;
-        if let Err(error) = pairing::send_last(&mut stream, &Message::Done).await {
-            let _ = self.unconfirmed.change(|all| all.extend(one)).await;
-            return Err(error.into());
-        }
+        let one = self.all_unconfirmed().await?.into_iter().find(|one| one.fingerprint == device).ok_or("it wasn't written down")?;
+        let mut untold = Untold { one: Some((coming, one)), runtime: Handle::current() };
+        self.forget(&device, || false).await?;
+        pairing::send_last(&mut stream, &Message::Done).await?;
+        untold.one = None;
         place.connected(shown);
         Ok(())
     }
@@ -541,6 +556,26 @@ impl Drop for Coming {
         }
         drop(coming);
         self.door.look();
+    }
+}
+
+/// A computer whose person agreed, but that hasn't heard `Done` yet. If this ends before it
+/// has, it is written down again as not confirmed. It can end at any moment: when the owner
+/// signs out, the library goes, or the key store takes too long.
+struct Untold {
+    one: Option<(Coming, Unconfirmed)>,
+    runtime: Handle,
+}
+
+impl Drop for Untold {
+    fn drop(&mut self) {
+        if let Some((coming, one)) = self.one.take() {
+            self.runtime.spawn(async move {
+                // After the change that is still being made, if there is one.
+                let _ = coming.door.write_down(one).await;
+                drop(coming); // now the door settles it
+            });
+        }
     }
 }
 
