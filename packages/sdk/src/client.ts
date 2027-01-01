@@ -722,9 +722,10 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
  */
 export const globalFetch: FetchLike = (input, init) => fetch(input, init);
 
-/** Says so when a request failed because it may not follow a redirect. A browser doesn't tell. */
+/** Says so when a request failed because it may not follow a redirect. A browser doesn't tell.
+ *  Only for `fetch`'s own error: a `fetchImpl` that explains its failures is left alone. */
 function sayRedirect(error: unknown): never {
-  const causes = [error, (error as {cause?: unknown} | null)?.cause];
+  const causes: unknown[] = error instanceof TypeError ? [error, (error as {cause?: unknown}).cause] : [];
   if (causes.some((one) => one instanceof Error && /redirect/i.test(one.message))) {
     throw Object.assign(new TypeError('This server redirects; use its final address.'), {cause: error});
   }
