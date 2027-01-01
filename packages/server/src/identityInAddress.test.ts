@@ -175,7 +175,8 @@ describe('an identity in the address', () => {
       expect((await relax(`${API.instance}?${query}`)).status).toBe(403);
       expect((await relax(`${API.instance}?${query}`, FORWARDED)).status).toBe(403);
     }
-    for (const mark of [{}, {[FORWARDED_HEADER]: '1'}, {[FORWARDED_HEADER]: ''}]) {
+    const marks: Array<Record<string, string>> = [{}, {[FORWARDED_HEADER]: '1'}, {[FORWARDED_HEADER]: ''}];
+    for (const mark of marks) {
       expect((await relax(API.instance, {[IDENTITY_HEADER]: elsewhere, ...mark})).status).toBe(401);
     }
     expect((await store.getInstanceConfig()).requireAudience).toBe(true);
