@@ -13,11 +13,17 @@ import {
   onLibraryOpen,
   resolveAccountUrl,
   setIdentityToken,
+  type AccountSettings,
 } from '@book.dev/sdk';
 import {audienceOf, keepsThisLibrary, servesThisPage, takesIdentity} from './identityTarget';
 import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabilitiesProvider';
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
-import {storedAddresses, useLibrary, type Library} from './LibraryProvider';
+import {isLibrary, readList, storedAddresses, useLibrary, writeLibraries, type Library} from './LibraryProvider';
+import {
+  NOTHING_HERE, answered, editOnDevice, forServer, fromEarlier, hasUnsent, hear, isOlder, mayDiffer, onDevice, oneAtATime, readDevice,
+  foundIn, inRow, joined, librariesIn, ofUnknown, recordIn, sinceEarlier, startAccount, storedRecord, unsentIn, writeDevice,
+  type EarlierNotes, type LibraryRecord, type SentList,
+} from './accountLibraries';
 import {useOptionalData} from '@/data/DataProvider';
 import {t} from '@/i18n';
 import {answerWithin} from '@/lib/answerWithin';
@@ -179,9 +185,9 @@ interface AccountContextValue {
   // ── Signed-in library discovery (LM-4) ──────────────────────────────────────
   /** The active account's synced library list — the libraries the user has
    *  configured across their devices, as last pulled from / pushed to the account
-   *  service. Empty when signed out. MVP: read straight off the synced settings
-   *  blob (no dedicated account directory API). The switcher uses it to show a
-   *  "From your account" group and to connect a library that isn't local yet. */
+   *  service, without those removed here since. Empty when signed out. MVP: read
+   *  straight off the synced settings blob (no dedicated account directory API).
+   *  The switcher uses it to show a "From your account" group. */
   syncedLibraries: Library[];
   /** The last sign-in that came back to this window, for {@link SignedInNotice}. */
   signedIn: {name: string | null} | null;
@@ -282,7 +288,7 @@ function answerSignInWindow(message: SignInResultMessage): void {
 }
 
 /** One persisted account row (metadata only — token lives in the secret store). */
-interface StoredIndexRow {
+interface StoredIndexRow extends LibraryRecord, EarlierNotes {
   id: string;
   name: string;
   email: string | null;
@@ -300,12 +306,11 @@ interface StoredIndexRow {
   identityOnly?: boolean;
   /** See {@link ConnectedAccount.needsSignIn}. Kept so a restart still shows it. */
   needsSignIn?: boolean;
-  /** Which libraries the account's list on the server had when the account was
-   *  refused while in use. Whatever is here beside them was added since. */
-  sentLibraryIds?: string[];
-  /** Libraries added while the account was refused, kept from the moment another
-   *  account's list took their place here. */
-  unsentLibraries?: Library[];
+  /** The settings on this device are still those of the account before, as this one's
+   *  couldn't be read yet. */
+  awaitsSettings?: boolean;
+  /** While it leaves: the person removed it, rather than signing it out. */
+  removed?: boolean;
 }
 
 /** Identity facts decoded from a freshly minted JWS (for labelling/dedup). */
@@ -481,7 +486,12 @@ function readStoredIndex(): StoredIndexRow[] | null {
   try {
     const v = JSON.parse(localStorage.getItem(INDEX_KEY) ?? '[]') as unknown;
     if (!Array.isArray(v)) return null;
-    return v.filter((r): r is StoredIndexRow => !!r && typeof (r as StoredIndexRow).id === 'string');
+    return v.filter((r): r is StoredIndexRow => !!r && typeof (r as StoredIndexRow).id === 'string').map((r) => ({
+      ...r,
+      ...storedRecord(r),
+      unsentLibraries: librariesIn(r.unsentLibraries),
+      sentLibraryIds: Array.isArray(r.sentLibraryIds) ? r.sentLibraryIds : undefined,
+    }));
   } catch {
     return null;
   }
@@ -645,6 +655,9 @@ interface SyncBlob {
    * `workspaces`-only. Use {@link SyncBlob.libraries}.
    */
   workspaces: Library[];
+  /** Says that a version saved this which hears the server's list before it sends its own.
+   *  Earlier ones leave it out, and may have sent a list from long before. */
+  librariesHeard: true;
 }
 
 /** The library list carried by an incoming (possibly old- or new-keyed) blob:
@@ -668,20 +681,66 @@ function readIncomingLibraries(settings: Record<string, unknown>): Library[] | n
   return null;
 }
 
-/** Build the outgoing blob, dual-writing the library list under both wire keys. */
-function makeSyncBlob(preferences: Preferences, libraries: Library[]): SyncBlob {
-  return {preferences, libraries, workspaces: libraries};
+/** The library list under both wire keys (dual-write, LIB-6). */
+const libraryKeys = (libraries: Library[]): Omit<SyncBlob, 'preferences'> => ({libraries, workspaces: libraries, librariesHeard: true});
+
+/** After a save that failed, the next one that nobody asked for waits this long, and twice as
+ *  long after each further one. Whatever sets it off, a failing service gets few. */
+const SAVE_PAUSE_MS = 5_000;
+const LONGEST_SAVE_PAUSE_MS = 5 * 60_000;
+
+/** Whom a list on this device belongs to, also after that account was signed out. Two windows
+ *  can each have signed the same person in, which makes two rows with one list. An account
+ *  without a list on a server keeps one of its own. */
+const personOf = (row: StoredIndexRow): string => `${row.identityOnly ? 'here:' : ''}${row.subject ?? row.id}`;
+
+/** Whether this window's account is the one in use on this device. Another window can have
+ *  gone on to another one, or signed out. */
+const isInUseHere = (id: string | null): boolean => readActiveId() === id;
+
+/** The copy of the list in use that earlier versions read. This one works without it. */
+function copyForEarlier(list: Library[]): void {
+  try {
+    writeLibraries(list);
+  } catch {
+    /* ignore */
+  }
 }
 
-/** The ids of the libraries in a serialized {@link SyncBlob}. */
-function sentIds(blob: string | null): string[] | null {
-  return blob === null ? null : (JSON.parse(blob) as SyncBlob).libraries.map((lib) => lib.id);
+/** Before anything reads a list: earlier versions stored one for the whole device. It goes to
+ *  the account in use. If nobody can tell whose it is, it stays with nobody's. */
+function giveListToItsAccount(): void {
+  if (typeof localStorage === 'undefined') return;
+  const rows = readIndexAtStart();
+  const list = readList();
+  const active = rows.find((row) => row.id === readActiveId());
+  const device = readDevice();
+  if (device) {
+    // This version ran here before, but an earlier one may have since.
+    const seen = onDevice(device).map((lib) => lib.serverUrl);
+    const unknown = rows.length === 0 ? list.filter((lib) => !seen.includes(lib.serverUrl)) : [];
+    if (unknown.length > 0) writeDevice(ofUnknown(device, unknown));
+    const now = readIndex().map((row) => ({...row, ...inRow(sinceEarlier(recordIn(row), row, row.id === active?.id ? list : []))}));
+    if (JSON.stringify(now) !== JSON.stringify(readIndex())) writeIndex(now);
+    return;
+  }
+  // Where nobody ever signed in, it is the device's own.
+  const isOwn = localStorage.getItem(INDEX_KEY) === null;
+  writeDevice(isOwn ? {own: list, former: {}} : ofUnknown(NOTHING_HERE, active ? [] : list));
+  if (rows.length > 0) {
+    const isActive = (row: StoredIndexRow): boolean => !!active && personOf(row) === personOf(active);
+    const unsentLibraries = rows.filter(isActive).flatMap((row) => row.unsentLibraries ?? []);
+    writeIndex(readIndex().map((row) => {
+      if (isActive(row)) return {...row, ...inRow(fromEarlier(list, {...active, unsentLibraries}, getServerUrlOverride()))};
+      return row.unsentLibraries?.length ? {...row, ...inRow({libraries: row.unsentLibraries})} : row;
+    }));
+  }
 }
 
 export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}) => {
   const {account: platform, forwarding, forwardedHost} = usePlatformCapabilities();
   const {preferences, update: updatePreferences} = usePreferences();
-  const {libraries, replaceLibraries} = useLibrary();
+  const {libraries, replaceLibraries, keeper} = useLibrary();
 
   const [status, setStatus] = useState<AccountStatus>('disconnected');
   const [token, setToken] = useState<string | null>(null);
@@ -698,9 +757,14 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [signInPending, setSignInPending] = useState(false);
   // The active account's synced library list (LM-4). Tracked separately from the
   // live LibraryProvider list so the switcher can label which libraries are
-  // account-backed and offer to connect ones from another device. Reset on
-  // sign-out; refreshed on every reconcile/push of the active account.
-  const [syncedLibraries, setSyncedLibraries] = useState<Library[]>([]);
+  // account-backed. Reset on sign-out; refreshed on every reconcile/push of the
+  // active account.
+  const [heardLibraries, setHeardLibraries] = useState<Library[]>([]);
+  // One that was removed here is gone at once, whenever the server hears of it.
+  const syncedLibraries = useMemo(
+    () => heardLibraries.filter((heard) => libraries.some((lib) => !lib.onlyOpen && lib.serverUrl === heard.serverUrl)),
+    [heardLibraries, libraries],
+  );
 
   const client = useMemo(() => new AccountClient(), []);
   const accountUrlDefault = useMemo(() => resolveAccountUrl(), []);
@@ -713,12 +777,16 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const secretStoreRef = useRef(secretStore);
   secretStoreRef.current = secretStore;
 
-  // The pending sign-in's CSRF state, and the JSON of the last blob we know the
-  // server has (so adopting a pull doesn't immediately echo a push back).
+  // The pending sign-in's CSRF state.
   const pendingState = useRef<PendingSignIn | null>(null);
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const signInWindow = useRef<Window | null>(null);
-  const lastSyncedBlob = useRef<string | null>(null);
+  // The preferences this window last read from or sent to its account, so that only a change
+  // made here is sent. And the account they are of: until that one's are here, none are sent.
+  const syncedPreferences = useRef<string | null>(null);
+  const preferencesOf = useRef<string | null | undefined>(undefined);
+  /** The accounts whose last save failed: how many in a row, and how long to pause. */
+  const failedSaves = useRef(new Map<string, {times: number; until: number}>());
   // In-memory token cache for this session, so switching accounts is instant and
   // the sync effect can read the active token without an async round-trip.
   const tokensRef = useRef<Map<string, string>>(new Map());
@@ -726,28 +794,36 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    *  any more, and signing in to one of them again waits, so that the new key stays. */
   const leavingRef = useRef(new Map<string, Promise<void>>());
   // >0 while an account is being activated (settings reconcile + identity mint in
-  // flight). During that window `token` has already flipped to the new account but
-  // the live blob may still be the previous account's, so the debounced push must
-  // hold off — else it uploads A's blob under B's token (OB-194 switch-race). A
-  // depth counter (not a boolean) stays correct across the activate ⇄ forget
-  // recursion. A ref (not state) so toggling it triggers no extra render.
+  // flight). That syncs anyway, so the push of changes holds off meanwhile. A depth
+  // counter (not a boolean) stays correct across the activate ⇄ forget recursion. A
+  // ref (not state) so toggling it triggers no extra render.
   const activatingDepth = useRef(0);
   useState(() => { // once, before anything below asks the library what this person may do
     if (__OB_SAFE_EXPORT_VIEWER__) return;
     if (readIndex().length > 0 || readLegacy()) opensSignedIn();
     trustSavedLibraries(readIndexAtStart().map((row) => row.subject), storedAddresses());
+    giveListToItsAccount();
   });
+  // Counts them, so that a change made during one is sent after it.
+  const [activations, setActivations] = useState(0);
   const beginActivating = useCallback((): (() => void) => {
     activatingDepth.current += 1;
     const ready = __OB_SAFE_EXPORT_VIEWER__ ? undefined : signInStarts();
     return () => {
       activatingDepth.current = Math.max(0, activatingDepth.current - 1);
+      setActivations((count) => count + 1);
       ready?.();
     };
   }, []);
   // The key of a new sign-in whose settings are here already, until its account is
   // stored and in use. Meanwhile an answer to the account before it is late.
   const arriving = useRef<string | null>(null);
+  // On the desktop, opening another library ends this provider and starts a new one, which has the say.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
   // An account the person chose whose key is still being read from the store.
   const chosen = useRef<string | null>(null);
 
@@ -782,10 +858,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     void probeAbleMode();
   }, [probeAbleMode]);
 
-  // Latest preferences/libraries, read inside async callbacks without re-binding.
-  const blobRef = useRef<SyncBlob>(makeSyncBlob(preferences, libraries));
-  blobRef.current = makeSyncBlob(preferences, libraries);
-  const currentBlob = useCallback((): SyncBlob => makeSyncBlob(blobRef.current.preferences, blobRef.current.libraries), []);
+  // Latest preferences, read inside async callbacks without re-binding.
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
 
   // ── The account index (metadata) + active id, mirrored to localStorage. ──────
   const indexRef = useRef<StoredIndexRow[]>(accounts);
@@ -805,8 +880,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setAccounts(rows);
     indexStored.current = writeIndex(rows.filter((row) => row.id === added || !removed.some((other) => other.id === row.id)));
   }, []);
+  /** Adds or replaces an account. Another entry of the same person gets its list, too. */
   const upsertRow = useCallback(
-    (row: StoredIndexRow) => changeIndex((rows) => [...rows.filter((r) => r.id !== row.id), row], row.id),
+    (row: StoredIndexRow) => changeIndex((rows) => [
+      ...rows.filter((r) => r.id !== row.id).map((r) => (personOf(r) === personOf(row) ? {...r, ...inRow(recordIn(row))} : r)),
+      row,
+    ], row.id),
     [changeIndex],
   );
   const patchRow = useCallback(
@@ -844,103 +923,210 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   }, []);
   useEffect(() => () => void (pendingTimer.current && clearTimeout(pendingTimer.current)), []);
 
-  /** Adopt a pulled blob into the live providers. */
-  const adopt = useCallback(
-    (settings: Record<string, unknown>): SyncBlob => {
-      // Apply the server settings AND return the exact local {preferences, libraries}
-      // shape they normalize to, so the caller can record it as the sync baseline
-      // (ER-9). The debounced push compares JSON.stringify of the LOCAL state, which
-      // adopt re-keys through updatePreferences (always {profile,general,features}
-      // merged over current) + replaceLibraries (filters, guarantees a local
-      // library, may synth one with a RANDOM id) — so the raw server blob rarely
-      // byte-matches it. blobRef still holds the pre-adopt values here (the setStates
-      // below land on the next render), so derive the post-adopt blob from the same
-      // merge helper, and capture replaceLibraries' exact (non-deterministic) output
-      // from its return value rather than recomputing it.
-      let preferences = blobRef.current.preferences;
-      if (settings.preferences && typeof settings.preferences === 'object') {
-        const patch = settings.preferences as DeepPartial<Preferences>;
-        preferences = mergePreferences(preferences, patch);
-        updatePreferences(patch);
-      }
-      // Dual-read the library list: prefer the new `libraries` key, fall back to
-      // the legacy `workspaces` key (LIB-6). Either resolves through the same
-      // replaceLibraries normalization so the baseline matches a later push.
-      let libraries = blobRef.current.libraries;
-      const incoming = readIncomingLibraries(settings);
-      if (incoming) {
-        libraries = replaceLibraries(incoming);
-        const who = !__OB_SAFE_EXPORT_VIEWER__ && !arriving.current && indexRef.current.find((row) => row.id === activeIdRef.current)?.subject;
-        if (who) keepAnswersFor(who, libraries.map((lib) => lib.serverUrl));
-      }
-      return makeSyncBlob(preferences, libraries);
-    },
-    [updatePreferences, replaceLibraries],
-  );
+  // ── The library list of each account (see accountLibraries.ts) ───────────────
+  /** Account `id`'s row as it is stored now, or another one of the same person. */
+  const storedRow = useCallback((id: string): StoredIndexRow | undefined => {
+    const stored = indexStored.current ? readStoredIndex() : null;
+    const mine = indexRef.current.find((row) => row.id === id);
+    return stored?.find((row) => row.id === id) ?? (mine && stored?.find((row) => personOf(row) === personOf(mine)));
+  }, []);
+  /** Its list. Another window can have signed it out while it goes on here: then the list is
+   *  among those that stay on the device, or only known to this window. */
+  const recordOf = useCallback((id: string): LibraryRecord => {
+    const mine = indexRef.current.find((row) => row.id === id);
+    return storedRow(id) ?? (mine && readDevice()?.former[personOf(mine)]) ?? mine ?? {};
+  }, [storedRow]);
+  /** What it leaves here when it is signed out. Nothing if another window has done that and
+   *  kept nothing: all of it had been sent, and this window can know an older list. */
+  const leftBy = useCallback((id: string): LibraryRecord => {
+    const mine = indexRef.current.find((row) => row.id === id);
+    return indexStored.current && mine && !storedRow(id) && !readDevice()?.former[personOf(mine)] ? {} : recordOf(id);
+  }, [recordOf, storedRow]);
+  const putRecord = useCallback((id: string, next: LibraryRecord): void => {
+    const record = recordIn(next);
+    const mine = indexRef.current.find((row) => row.id === id);
+    const row = storedRow(id);
+    const device = readDevice();
+    // Signed out in another window: it stays where the account finds it when it comes back.
+    if (!row && mine && device) writeDevice({...device, former: {...device.former, [personOf(mine)]: {...(device.former[personOf(mine)] ?? {shown: []}), ...record}}});
+    const who = row ?? mine;
+    if (!who) return; // signed out here and everywhere else: it's among those kept on the device
+    const theirs = (other: StoredIndexRow): boolean => personOf(other) === personOf(who);
+    const here = readDevice();
+    const known = here && foundIn(here, forServer(record));
+    if (known && known !== here) writeDevice(known);
+    changeIndex((rows) => rows.map((other) => (theirs(other) ? {...other, ...inRow(record)} : other)));
+    const inUseHere = indexRef.current.find((other) => isInUseHere(other.id));
+    if (inUseHere && theirs(inUseHere) && record.libraries) copyForEarlier(record.libraries);
+  }, [changeIndex, storedRow]);
+  /** The list this window shows: its account's, or the device's. */
+  const listHere = useCallback((): Library[] | null => {
+    const id = activeIdRef.current;
+    return id ? recordOf(id).libraries ?? null : onDevice(readDevice() ?? NOTHING_HERE);
+  }, [recordOf]);
+  if (keeper) {
+    keeper.current = {
+      read: listHere,
+      write: (list) => {
+        const id = activeIdRef.current;
+        const cantKeep = (): never => {
+          if (!__OB_SAFE_EXPORT_VIEWER__) void import('@/components/ui/toast').then(({showToast}) => showToast({message: t('library.notStored')}));
+          throw new Error('the library list could not be stored');
+        };
+        if (!id) {
+          const before = readDevice() ?? NOTHING_HERE;
+          const device = editOnDevice(before, list);
+          if (!writeDevice(device)) {
+            writeDevice(before);
+            cantKeep();
+          }
+          if (readActiveId() === null) copyForEarlier(onDevice(device));
+          return;
+        }
+        const before = recordOf(id);
+        putRecord(id, {...before, libraries: list});
+        // What can't be stored is still sent, but this one has no list on a server.
+        if (indexStored.current || !indexRef.current.find((row) => row.id === id)?.identityOnly) return;
+        putRecord(id, before);
+        cantKeep();
+      },
+      addresses: () => {
+        const device = readDevice();
+        return [...(readStoredIndex() ?? indexRef.current), ...Object.values(device?.former ?? {}), {libraries: device ? onDevice(device) : []}]
+          .flatMap((record) => record.libraries ?? []).map((lib) => lib.serverUrl);
+      },
+    };
+  }
 
-  /** Pull-then-reconcile. With `seedFromLocal` (the genuine FIRST account only) an
-   *  empty remote is seeded from the local providers; otherwise an empty remote is
-   *  treated as empty and the local blob is never pushed. Returns the server
-   *  timestamp, or undefined when `current` says that the answer came too late to
-   *  count. Throws `AccountError(401)` on a rejected token. */
-  const reconcileSettings = useCallback(
-    async (tok: string, seedFromLocal: boolean, unsent: Library[], current: () => boolean): Promise<string | null | undefined> => {
-      const {settings, updatedAt} = await client.getSettings(tok); // 401 ⇒ AccountError
+  /** This window goes on as account `id`, or signed out, and shows that list. */
+  const goOnAs = useCallback((id: string | null): void => {
+    const moves = activeIdRef.current !== id;
+    if (moves) preferencesOf.current = null;
+    else if (preferencesOf.current === undefined) preferencesOf.current = id && storedRow(id)?.awaitsSettings ? null : id;
+    if (moves) syncedPreferences.current = null;
+    // Only this window, if another one has gone on to another account or signed this one out.
+    if (id ? !indexStored.current || readIndex().some((row) => row.id === id) : isInUseHere(activeIdRef.current)) commitActiveId(id);
+    else setActiveAccountId(activeIdRef.current = id);
+    if (id && moves) patchRow(id, {awaitsSettings: true});
+    const list = listHere();
+    if (isInUseHere(id) && list) copyForEarlier(list);
+    replaceLibraries(list ?? []);
+    const heard = id ? recordOf(id).heardLibraries : undefined;
+    setHeardLibraries((heard ?? []).filter(isLibrary));
+  }, [commitActiveId, listHere, patchRow, recordOf, replaceLibraries, storedRow]);
+
+  /** The list of an account that was signed out stays on the device, kept for that account.
+   *  It is `shown` when nobody is signed in any more. */
+  const keepFormer = useCallback((row: StoredIndexRow, record: LibraryRecord, shown: boolean): void => {
+    const device = readDevice() ?? NOTHING_HERE;
+    const before = device.former[personOf(row)]?.shown ?? [];
+    writeDevice({...device, former: {...device.former, [personOf(row)]: {...recordIn(record), shown: (shown && record.libraries) || before}}});
+  }, []);
+  /** Whether a list has to be kept while others are signed in: what it hasn't sent yet waits
+   *  for the account to come back, or all of it if it has no list on a server. */
+  const mustKeep = useCallback((row: StoredIndexRow, record: LibraryRecord): boolean =>
+    !!record.libraries && (row.identityOnly || mayDiffer(record) || !!readDevice()?.former[personOf(row)]), []);
+  /** The list an account starts with here when it signs in: one it has here already, and the
+   *  device's own libraries if nobody was signed in where it does (`fromDevice`). */
+  const listFor = useCallback((row: StoredIndexRow, fromDevice: boolean): LibraryRecord => {
+    const stored = (indexStored.current ? readStoredIndex() : null) ?? indexRef.current;
+    const existing = stored.find((other) => other.libraries && (other.id === row.id || personOf(other) === personOf(row)));
+    const here = readDevice() ?? NOTHING_HERE;
+    const former = existing ? {...here.former, [personOf(row)]: {...recordIn(existing), shown: []}} : here.former;
+    // An account without a list on a server starts with the device's own, and only once.
+    const {record, device} = startAccount({...here, former}, personOf(row), row.identityOnly ? !former[personOf(row)] : fromDevice);
+    writeDevice(row.identityOnly ? {...device, own: here.own} : device);
+    return record;
+  }, []);
+
+  /** It is known now who account `id` is. What was kept for that person here joins its list. */
+  const nameRow = useCallback((id: string, persona: Persona): void => {
+    const row = indexRef.current.find((candidate) => candidate.id === id);
+    if (!row) return;
+    const named = {...row, email: persona.email, personName: givenName(persona), subject: persona.subject, name: persona.email ?? persona.name ?? row.name};
+    const record = recordOf(id);
+    const {[personOf(named)]: former, ...others} = readDevice()?.former ?? {};
+    const kept = row.subject ? undefined : (readStoredIndex() ?? []).find((other) => other.id !== id && personOf(other) === personOf(named)) ?? former;
+    patchRow(id, {email: named.email, personName: named.personName, subject: named.subject, name: named.name});
+    if (!kept?.libraries) return;
+    if (former) writeDevice({...(readDevice() ?? NOTHING_HERE), former: others});
+    const next = joined(record, kept);
+    putRecord(id, next);
+    if (mounted.current && activeIdRef.current === id) replaceLibraries(next.libraries ?? []);
+  }, [patchRow, putRecord, recordOf, replaceLibraries]);
+
+  /** The only way settings and libraries go between here and account `id`: ask what the
+   *  server has, put on top what was done here, and send that if it is something new. What
+   *  can't be sent stays the difference, for the next time. Resolves to undefined when
+   *  `current` says that nobody waits for the answer any more. Throws `AccountError(401)` on
+   *  a rejected token. `seed` is for a first account: a server without settings gets these. */
+  const sync = useCallback((
+    id: string,
+    tok: string,
+    current: () => boolean,
+    {seed = false, heard}: {seed?: boolean; heard?: AccountSettings} = {},
+  ): Promise<{updatedAt: string | null; failed?: unknown} | undefined> => oneAtATime(`openbook.account.${personOf(indexRef.current.find((row) => row.id === id) ?? {id} as StoredIndexRow)}`, async () => {
+    for (let round = 0; ; round++) {
+      const {settings, updatedAt} = (round === 0 && heard) || await client.getSettings(tok); // 401 ⇒ AccountError
       if (!current()) return undefined;
-      // Remote is "empty" only when it carries neither preferences nor a library
-      // list under EITHER wire key (`libraries` new / `workspaces` legacy, LIB-6).
-      const remoteEmpty =
-        updatedAt === null || (!settings.preferences && !settings.workspaces && !settings.libraries);
-      if (remoteEmpty) {
-        // Seed the server blob from the local providers ONLY for the genuine first
-        // account ever connected — the "upload my pre-sign-in local state" path.
-        // For any later account the live blob belongs to the *previously active*
-        // account; pushing it here would bleed account A's libraries/preferences
-        // into account B (OB-194 review). Treat an empty remote as empty instead:
-        // never push, and record the live blob as the synced baseline so the
-        // debounced push stays a no-op (no later upload of A's blob to B either).
-        if (seedFromLocal) {
-          const blob = currentBlob();
-          const res = await client.putSettings(tok, blob as unknown as Record<string, unknown>);
-          if (!current()) return undefined;
-          lastSyncedBlob.current = JSON.stringify(blob);
-          // The account now holds our local list — it IS the synced set (LM-4).
-          setSyncedLibraries(blob.libraries);
-          return res.updatedAt;
-        }
-        lastSyncedBlob.current = JSON.stringify(currentBlob());
-        // A truly empty remote carries no libraries to surface (LM-4).
-        setSyncedLibraries([]);
-        return updatedAt;
+      // Another window heard something newer meanwhile. Only a server that was set back says that twice.
+      if (round === 0 && isOlder(updatedAt, recordOf(id))) continue;
+      const theirs = settings.preferences && typeof settings.preferences === 'object' ? settings.preferences as DeepPartial<Preferences> : undefined;
+      let mine = preferencesRef.current;
+      const changedHere = preferencesOf.current === id && syncedPreferences.current !== null && JSON.stringify(mine) !== syncedPreferences.current;
+      if (theirs && !changedHere) mine = mergePreferences(mine, theirs);
+      if (mounted.current && !changedHere) {
+        if (theirs && JSON.stringify(mine) !== JSON.stringify(preferencesRef.current)) updatePreferences(theirs);
+        preferencesRef.current = mine; // drawn a moment later
+        syncedPreferences.current = JSON.stringify(mine);
+        preferencesOf.current = id;
       }
-      // Baseline against the LOCAL shape adopt just applied (its return value), not
-      // the raw server blob: adopt normalizes both sections, so the server JSON rarely
-      // byte-matches the push's local serialization — a stale baseline fired one
-      // redundant putSettings per activation (ER-9).
-      const listed = readIncomingLibraries(settings) ?? [];
-      const missing = unsent.filter((lib, i) =>
-        ![...listed, ...unsent.slice(0, i)].some((other) => other.serverUrl === lib.serverUrl));
-      const adopted = adopt(missing.length > 0 ? {...settings, libraries: [...listed, ...missing]} : settings);
-      lastSyncedBlob.current = JSON.stringify(adopted);
-      if (missing.length > 0) {
-        // The server's list wins, but it never had these: they were added here while
-        // it refused this account. Not sent now ⇒ sent with the next change.
-        try {
-          const sent = await client.putSettings(tok, adopted as unknown as Record<string, unknown>);
-          if (!current()) return undefined;
-          setSyncedLibraries(adopted.libraries);
-          return sent.updatedAt;
-        } catch {
-          if (!current()) return undefined;
-          lastSyncedBlob.current = null;
-        }
+      // Dual-read the library list: prefer the new `libraries` key, fall back to the legacy
+      // `workspaces` key (LIB-6).
+      const listed = updatedAt === null ? null : readIncomingLibraries(settings)?.filter(isLibrary) ?? null;
+      const record = hear(recordOf(id), listed, updatedAt, Date.now(), settings.librariesHeard !== true);
+      const isEmpty = updatedAt === null || (!theirs && !settings.workspaces && !settings.libraries);
+      const isNew = hasUnsent(record) || changedHere || (seed && isEmpty);
+      const sending: SentList = {key: rand(), at: Date.now(), libraries: forServer(record)};
+      putRecord(id, isNew ? {...record, sendingLibraries: [...(record.sendingLibraries ?? []), sending]} : record);
+      patchRow(id, {lastServerUpdatedAt: updatedAt, awaitsSettings: undefined});
+      if (mounted.current && activeIdRef.current === id) {
+        const shown = replaceLibraries(record.libraries ?? []);
+        const who = !__OB_SAFE_EXPORT_VIEWER__ && indexRef.current.find((row) => row.id === id)?.subject;
+        if (who && listed) keepAnswersFor(who, shown.map((lib) => lib.serverUrl));
+        setHeardLibraries(isNew ? sending.libraries : listed ?? []);
       }
-      // Surface the account's library list for signed-in discovery (LM-4).
-      setSyncedLibraries(adopted.libraries);
-      return updatedAt;
-    },
-    [client, currentBlob, adopt],
-  );
+      if (!isNew) return {updatedAt};
+      // An account that has no preferences doesn't get those of the one before.
+      const sent = changedHere || seed || theirs ? mine : undefined;
+      let answer: string;
+      try {
+        answer = (await client.putSettings(tok, {...(sent ? {preferences: sent} : {}), ...libraryKeys(sending.libraries)})).updatedAt;
+      } catch (failed) {
+        const times = (failedSaves.current.get(id)?.times ?? 0) + 1;
+        failedSaves.current.set(id, {times, until: Date.now() + Math.min(SAVE_PAUSE_MS * 2 ** (times - 1), LONGEST_SAVE_PAUSE_MS)});
+        return current() ? {updatedAt, failed} : undefined;
+      }
+      failedSaves.current.delete(id);
+      putRecord(id, answered(recordOf(id), sending, answer));
+      patchRow(id, {lastServerUpdatedAt: answer});
+      if (changedHere && mounted.current && preferencesOf.current === id) syncedPreferences.current = JSON.stringify(mine);
+      if (!current()) return undefined;
+      const more = hasUnsent(recordOf(id)) || (mounted.current && preferencesOf.current === id && JSON.stringify(preferencesRef.current) !== syncedPreferences.current);
+      if (!more || round >= 3) return {updatedAt: answer}; // else more was done meanwhile
+    }
+  }), [client, patchRow, putRecord, recordOf, replaceLibraries, updatePreferences]);
+
+  // Opening another library on the desktop ends this provider, and the next one goes on as
+  // the account in use on this device. This one's then has to get its changes now.
+  useEffect(() => () => {
+    const id = activeIdRef.current;
+    const tok = id && tokensRef.current.get(id);
+    // An account without a list on a server has its sign-in from another service.
+    const hasServer = !indexRef.current.find((row) => row.id === id)?.identityOnly;
+    if (!id || !tok || !hasServer || arriving.current || isInUseHere(id) || !mayDiffer(recordOf(id))) return;
+    void sync(id, tok, () => true).catch(() => undefined); // it stays the difference
+  }, [recordOf, sync]);
 
   // ── Verified identity for the data server (OB-165/OB-177/OB-194) ─────────────
   // The ACTIVE account mints an audience-scoped identity JWS from
@@ -1057,7 +1243,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         if (!__OB_SAFE_EXPORT_VIEWER__ && persona) {
           // Signed in while nobody could say who this is: the same key says it now.
           const row = indexRef.current.find((candidate) => !candidate.subject && tokensRef.current.get(candidate.id) === tok);
-          if (row) patchRow(row.id, {email: persona.email, personName: givenName(persona), subject: persona.subject, name: persona.email ?? persona.name ?? row.name});
+          if (row) nameRow(row.id, persona);
         }
         return persona;
       } catch (err) {
@@ -1097,7 +1283,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return null;
       }
     },
-    [client, inUse, patchRow, forwardedHost, visits],
+    [client, inUse, nameRow, forwardedHost, visits],
   );
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;
@@ -1156,12 +1342,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const refuse = useCallback((id: string): void => {
     const row = indexRef.current.find((candidate) => candidate.id === id);
     const here = activeIdRef.current === id && !arriving.current;
-    patchRow(id, {
-      needsSignIn: true,
-      ...(here && !row?.identityOnly && !row?.sentLibraryIds
-        ? {sentLibraryIds: sentIds(lastSyncedBlob.current) ?? blobRef.current.libraries.map((lib) => lib.id)}
-        : {}),
-    });
+    patchRow(id, {needsSignIn: true});
     if (!here) return;
     if (identityTimer.current) clearTimeout(identityTimer.current);
     identityTimer.current = null;
@@ -1171,10 +1352,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     identityExpiryRef.current = null;
     setIdentityExpired(true);
     setIdentityIssuance('unknown');
-    lastSyncedBlob.current = null;
+    syncedPreferences.current = null;
     setToken(null);
     setIdentityOnly(row?.identityOnly === true);
-    setSyncedLibraries([]);
+    setHeardLibraries([]);
     setStatus('error');
     setError(t('account.error.rejectedReauth'));
   }, [patchRow]);
@@ -1327,25 +1508,6 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // after teardown would call a stale refresh (and, in tests, a torn-down fetch).
   useEffect(() => () => void (identityTimer.current && clearTimeout(identityTimer.current)), []);
 
-  /** Libraries added here that the list of account `id` on the server doesn't have. */
-  const unsentLibraries = useCallback((id: string): Library[] => {
-    const row = indexRef.current.find((candidate) => candidate.id === id);
-    const kept = row?.unsentLibraries ?? [];
-    if (activeIdRef.current !== id) return kept;
-    const sent = row?.sentLibraryIds ?? sentIds(lastSyncedBlob.current);
-    return sent ? [...kept, ...blobRef.current.libraries.filter((lib) => lib.serverUrl !== null && !sent.includes(lib.id))] : kept;
-  }, []);
-
-  /** Another account's list is about to take the place of this one's. */
-  const leaveActive = useCallback((): void => {
-    const row = indexRef.current.find((candidate) => candidate.id === activeIdRef.current);
-    if (row?.needsSignIn && !row.identityOnly) {
-      patchRow(row.id, {unsentLibraries: unsentLibraries(row.id), sentLibraryIds: undefined});
-    }
-    // What is here now belongs to the account being left, so it counts as sent.
-    lastSyncedBlob.current = JSON.stringify(currentBlob());
-  }, [currentBlob, patchRow, unsentLibraries]);
-
   // Mutually-recursive async actions (activate ⇄ forget) bound through refs so
   // each can call the latest of the other without a declaration-order cycle.
   const activateRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
@@ -1417,6 +1579,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const forgetAccount = useCallback(
     async (id: string, removed = false): Promise<void> => {
       const leaver = indexRef.current.find((candidate) => candidate.id === id);
+      if (removed || leaver?.removed) patchRow(id, {removed}); // for a window that starts meanwhile
       noteUndeleted(id, leaver?.identityOnly === true); // from here on it is gone, even if the app quits
       if (!__OB_SAFE_EXPORT_VIEWER__ && leaver?.subject) forgetPersonsAnswers(leaver.subject);
       for (const listener of leaveListeners.current) listener(id, removed);
@@ -1437,6 +1600,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           identityExpiryRef.current = null;
         }
       };
+      let left: LibraryRecord = {};
       await whileLeaving(id, async () => {
         dropIdentity();
         const cached = tokensRef.current.get(id);
@@ -1445,8 +1609,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         tokensRef.current.delete(id);
         if (erased) {
           if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
+          left = leftBy(id);
           changeIndex((rows) => rows.filter((r) => r.id !== id));
         } else {
+          left = leftBy(id);
           // Another window may have signed in to it again, so it only leaves this one.
           indexRef.current = indexRef.current.filter((r) => r.id !== id);
           setAccounts(indexRef.current);
@@ -1454,6 +1620,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       });
       const back = (): boolean => indexRef.current.some((r) => r.id === id); // signed in anew
       if (back()) return;
+      // Signed out twice at once, the second time finds nothing, and the first has kept it.
+      if (leaver && !removed && mustKeep(leaver, left)) keepFormer(leaver, left, false);
       dropIdentity(); // it may have come into use, or been used, during the waits
       // It isn't the one in use, or another one is about to be: that one stays.
       const stays = (): boolean => activeIdRef.current !== id || !!arriving.current || back();
@@ -1474,15 +1642,15 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       }
       // Nothing left to fall back to.
       dropIdentity();
-      lastSyncedBlob.current = null;
       setToken(null);
       setIdentityOnly(false);
       setLastSyncedAt(null);
-      commitActiveId(null);
-      setSyncedLibraries([]); // signed out — nothing to discover (LM-4)
+      // Its libraries stay visible on the device, but go to no other account.
+      if (leaver && left.libraries) keepFormer(leaver, left, true);
+      goOnAs(null);
       setStatus('disconnected');
     },
-    [changeIndex, commitActiveId, clearIdentity, refuse, forwarding, whileLeaving, eraseKey],
+    [changeIndex, goOnAs, leftBy, mustKeep, keepFormer, patchRow, clearIdentity, refuse, forwarding, whileLeaving, eraseKey],
   );
   forgetRef.current = forgetAccount;
 
@@ -1496,9 +1664,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const activated = beginActivating();
       setStatus('syncing');
       setError(null);
-      const unsent = unsentLibraries(id);
-      if (activeIdRef.current !== id) leaveActive();
-      commitActiveId(id);
+      goOnAs(id);
       tokensRef.current.set(id, tok);
       try {
         const row = indexRef.current.find((candidate) => candidate.id === id);
@@ -1518,29 +1684,21 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         }
         setIdentityOnly(false);
         setToken(tok);
-        // An already-stored account is never the genuine first connect, so never
-        // seed its (possibly empty) remote from the current — previous account's —
-        // blob; an empty remote is treated as empty (OB-194).
-        const updatedAt = await reconcileSettings(tok, false, unsent, () => inUse(tok));
-        if (updatedAt === undefined) return;
-        patchRow(id, {lastServerUpdatedAt: updatedAt, needsSignIn: false, sentLibraryIds: undefined, unsentLibraries: undefined});
+        const synced = await sync(id, tok, () => mounted.current && inUse(tok));
+        if (!synced) return;
+        const {updatedAt} = synced;
+        patchRow(id, {needsSignIn: false});
         setLastSyncedAt(updatedAt);
         setStatus('connected');
         setIdentityExpired(false);
         const persona = await refreshRef.current(tok); // mint the active identity JWS
-        if (persona) {
-          const current = indexRef.current.find((r) => r.id === id);
-          patchRow(id, {
-            email: persona.email,
-            personName: givenName(persona),
-            subject: persona.subject,
-            name: persona.email ?? persona.name ?? current?.name ?? accountHostLabel(accountUrlDefault),
-          });
-        }
+        if (persona) nameRow(id, persona);
       } catch (err) {
         if (err instanceof AccountError && err.status === 401) {
           await rejectedRef.current(id, tok);
         } else if (inUse(tok)) {
+          // From here on, a change is one made with this account's own preferences.
+          syncedPreferences.current ??= JSON.stringify(preferencesRef.current);
           setStatus('error');
           setError(t('account.error.unreachable'));
         }
@@ -1548,7 +1706,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activated();
       }
     },
-    [commitActiveId, reconcileSettings, patchRow, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity, inUse],
+    [goOnAs, sync, patchRow, nameRow, presentBridgedIdentity, inUse],
   );
   activateRef.current = activate;
 
@@ -1561,10 +1719,6 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const addFromToken = useCallback(
     async (tok: string): Promise<{ok: boolean; name: string | null}> => {
       const activated = beginActivating();
-      // Seed the server blob from local state ONLY when this is the very first
-      // account ever connected (nothing in the index at connect time). A later
-      // sign-in must not push the current — previously active — account's blob.
-      const firstAccount = indexRef.current.length === 0;
       setStatus('syncing');
       setError(null);
       try {
@@ -1585,9 +1739,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           };
           await storeKey(id, tok);
           tokensRef.current.set(id, tok);
-          if (activeIdRef.current !== id) leaveActive();
-          upsertRow(row);
-          commitActiveId(id);
+          upsertRow({...row, ...inRow(listFor(row, true))});
+          goOnAs(id);
           setToken(null);
           setIdentityOnly(true);
           setLastSyncedAt(null);
@@ -1616,22 +1769,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           // unless libraries wait there: nobody knows whose they are, so they stay with
           // that entry. If the service names nobody any more, it is the one in use.
           ?? indexRef.current.find((r) => r.needsSignIn && !r.identityOnly && r.accountUrl === accountUrlDefault
-            && (person ? r.subject === null && unsentLibraries(r.id).length === 0 : r.id === activeIdRef.current));
+            && (person ? r.subject === null && unsentIn(recordOf(r.id)).added.length === 0 : r.id === activeIdRef.current));
         const slot = asked ? slotOf(who) : undefined;
-        const unsent = slot ? unsentLibraries(slot.id) : [];
-        const active = indexRef.current.find((r) => r.id === activeIdRef.current);
-        const left = active?.needsSignIn && !active.identityOnly && active.id !== slot?.id
-          ? {id: active.id, unsentLibraries: unsentLibraries(active.id)}
-          : null;
-        const updatedAt = await reconcileSettings(tok, firstAccount, unsent, () => { // validates (401 ⇒ AccountError)
-          arriving.current = tok;
-          return true;
-        }) ?? null;
+        const heard = await client.getSettings(tok); // validates (401 ⇒ AccountError)
+        // Until its key is stored, this window goes on with the list of the account before.
+        arriving.current = tok;
         const persona = (await refreshRef.current(tok)) ?? who; // mints + sets the live identity
         const existing = asked ? slot : slotOf(persona);
-        if (left && existing?.id !== left.id) {
-          patchRow(left.id, {unsentLibraries: left.unsentLibraries, sentLibraryIds: undefined});
-        }
         const id = existing?.id ?? idFor(persona, indexRef.current);
         const row: StoredIndexRow = {
           id,
@@ -1641,18 +1785,23 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           subject: persona?.subject ?? existing?.subject ?? null,
           accountUrl: accountUrlDefault,
           connectedAt: Date.now(),
-          lastServerUpdatedAt: updatedAt,
+          lastServerUpdatedAt: heard.updatedAt,
         };
         await storeKey(id, tok);
         tokensRef.current.set(id, tok);
-        upsertRow(row);
+        // Only an account that starts on this device gets the settings that are here.
+        const fromDevice = activeIdRef.current === null && arriving.current === tok;
+        const seed = fromDevice && !existing;
+        upsertRow({...row, ...inRow(listFor(row, fromDevice))});
         const result = {ok: true, name: persona?.name || persona?.email || null};
         if (arriving.current !== tok) return result; // the person chose another account meanwhile
-        commitActiveId(id);
         arriving.current = null;
+        goOnAs(id);
         setIdentityOnly(false);
         setToken(tok);
-        setLastSyncedAt(updatedAt);
+        const synced = await sync(id, tok, () => mounted.current && inUse(tok), {seed, heard});
+        if (!synced) return result;
+        setLastSyncedAt(synced.updatedAt);
         setStatus('connected');
         return result;
       } catch (err) {
@@ -1681,7 +1830,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activated();
       }
     },
-    [client, reconcileSettings, storeKey, upsertRow, patchRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity],
+    [client, sync, storeKey, upsertRow, listFor, recordOf, goOnAs, inUse, clearIdentity, restingStatus, accountUrlDefault, presentBridgedIdentity],
   );
 
   /**
@@ -1760,7 +1909,15 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     const ready = __OB_SAFE_EXPORT_VIEWER__ ? undefined : signInStarts();
     void (async () => {
       let rows = readIndexAtStart();
-      if (rows.length < readIndex().length) writeIndex(rows);
+      if (rows.length < readIndex().length) {
+        // Signed out, but the app quit too early, or another window is still at it. This drops
+        // the account, so it also keeps its list, as at the end of signing out.
+        for (const row of readIndex()) {
+          if (rows.some((other) => other.id === row.id)) continue;
+          if (rows.length === 0 ? row.libraries : !row.removed && mustKeep(row, row)) keepFormer(row, row, rows.length === 0);
+        }
+        writeIndex(rows);
+      }
       let activeId = readActiveId();
       // One-time migration of the pre-OB-194 single account into the namespaced store.
       if (rows.length === 0) {
@@ -1786,7 +1943,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
                slot and discarding the only copy of the token (OB-194 review). */
           }
           if (stored) {
-            rows = [row];
+            // The list on this device was that account's.
+            rows = [{...row, ...inRow(fromEarlier(readDevice()?.own ?? [], {}, getServerUrlOverride()))}];
+            writeDevice(NOTHING_HERE);
             activeId = id;
             writeIndex(rows);
             writeActiveId(activeId);
@@ -1799,7 +1958,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         }
       }
       // None chosen yet, or it was removed in another window.
-      if (!rows.some((row) => row.id === activeId)) activeId = accountAfter(rows, '')?.id ?? null;
+      if (rows.length > 0 && !rows.some((row) => row.id === activeId)) {
+        activeId = accountAfter(rows, '')?.id ?? null;
+      }
       for (const [id, able] of Object.entries(readUndeleted())) {
         if (rows.some((row) => row.id === id)) continue;
         if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
@@ -1811,10 +1972,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       }
       const target = activeId ? rows.find((r) => r.id === activeId) : undefined;
       if (!target) {
+        // The one noted as in use may have been signed out in another window.
         if (!activeIdRef.current) writeActiveId(null);
+        else if (!indexRef.current.some((row) => row.id === activeIdRef.current)) goOnAs(null);
         return;
       }
-      commitActiveId(target.id);
+      goOnAs(target.id);
       setLastSyncedAt(target.lastServerUpdatedAt);
       const tok = await secretStoreRef.current.get(target.id);
       if (activeIdRef.current !== target.id) return;
@@ -1827,32 +1990,23 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // ── Push the ACTIVE account's local changes (debounced, skipped when unchanged).
   useEffect(() => {
     if (!token) return;
-    // Hold off while an activation is in flight: `token` has switched to the new
-    // account but the live blob may still be the previous account's, so a push now
-    // would upload A's blob under B's token (OB-194 switch-race). The reconcile
-    // records the new account's synced baseline; the next real edit pushes cleanly.
+    // An activation syncs by itself. What changes during it is sent after it.
     if (activatingDepth.current > 0) return;
-    const blob = makeSyncBlob(preferences, libraries);
-    const json = JSON.stringify(blob);
-    if (json === lastSyncedBlob.current) return;
-    const id = setTimeout(() => {
-      // Re-check at fire time: a reconcile that landed during the debounce may have
-      // recorded this blob as the synced baseline, or another activation may have
-      // started — in either case the queued blob is no longer ours to push.
-      if (json === lastSyncedBlob.current || activatingDepth.current > 0) return;
+    const id = activeIdRef.current;
+    const changed = (): boolean => !!id
+      && (mayDiffer(recordOf(id)) || (syncedPreferences.current !== null && JSON.stringify(preferences) !== syncedPreferences.current));
+    if (!id || !changed()) return;
+    const timer = setTimeout(() => {
+      // Re-check at fire time: another sync may have sent it, or one is on its way.
+      if (activeIdRef.current !== id || !changed() || activatingDepth.current > 0) return;
       setStatus('syncing');
-      client
-        .putSettings(token, blob as unknown as Record<string, unknown>)
-        .then((res) => {
-          if (!inUse(token)) return;
-          lastSyncedBlob.current = json;
-          setLastSyncedAt(res.updatedAt);
+      sync(id, token, () => mounted.current && inUse(token))
+        .then((synced) => {
+          if (!synced) return;
+          if (synced.failed) throw synced.failed;
+          setLastSyncedAt(synced.updatedAt);
           setStatus('connected');
           setError(null);
-          // Keep the discovery list in step with what the account now holds (LM-4).
-          setSyncedLibraries(blob.libraries);
-          const aid = activeIdRef.current;
-          if (aid) patchRow(aid, {lastServerUpdatedAt: res.updatedAt});
         })
         .catch((err: unknown) => {
           if (!inUse(token)) return;
@@ -1864,9 +2018,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setStatus('error');
           setError(t('account.error.syncFailed'));
         });
-    }, 1200);
-    return () => clearTimeout(id);
-  }, [token, preferences, libraries, client, patchRow, inUse]);
+    }, Math.max(1200, Math.min((failedSaves.current.get(id)?.until ?? 0) - Date.now(), LONGEST_SAVE_PAUSE_MS)));
+    return () => clearTimeout(timer);
+  }, [token, preferences, libraries, activations, recordOf, sync, inUse]);
 
   const signIn = useCallback(() => {
     const state = rand();
@@ -1959,7 +2113,6 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       return;
     }
     endPending();
-    lastSyncedBlob.current = null;
     setError(null);
     const id = activeIdRef.current;
     if (id) {
@@ -2002,15 +2155,14 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         chosen.current = null;
         if (!indexRef.current.some((r) => r.id === id)) return; // removed meanwhile
         if (!tok) {
-          leaveActive();
-          commitActiveId(id);
+          goOnAs(id);
           refuse(id);
           return;
         }
         await activateRef.current(id, tok);
       })();
     },
-    [clearIdentity, commitActiveId, leaveActive, refuse],
+    [clearIdentity, goOnAs, refuse],
   );
 
   const keyOf = useCallback(async (id: string): Promise<string | null> => {

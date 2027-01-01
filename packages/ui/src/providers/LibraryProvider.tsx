@@ -5,6 +5,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {getServerUrlOverride, onServerOverrideChange, setServerUrlOverride} from '@book.dev/sdk';
@@ -22,6 +23,10 @@ export interface Library {
   icon: string;
   name: string;
   serverUrl: string | null;
+  /** Listed only because it is open: nobody added it, so it isn't stored. */
+  onlyOpen?: true;
+  /** From an earlier version, and not known to the account. It gets it once somebody edits it. */
+  onlyHere?: true;
 }
 
 export interface LibraryContext {
@@ -37,20 +42,32 @@ export interface LibraryContext {
   removeLibrary: (id: string) => void;
   /** Edit a library's name/icon/url in place. */
   updateLibrary: (id: string, patch: Partial<Omit<Library, 'id'>>) => void;
-  /** Replace the whole list (account sync adopting a synced list). Always keeps a
+  /** Show another list (another account's, or the one its server has now). Always keeps a
    *  local library + the active server present, and never switches servers. Returns
-   *  the normalized list it stored (it may filter/prepend/synthesize entries), so the
-   *  caller can record the exact result as a sync baseline (ER-9). */
+   *  the list it shows. Where accounts keep the lists, storing it is their part. */
   replaceLibraries: (list: Library[]) => Library[];
+  /** Filled in by the account provider: where the list of this window is stored. */
+  keeper?: {current: ListKeeper | null};
 }
 
-// Persisted storage key for the library/server list.
+/** The stored list of this window's account, or the device's own while nobody is signed in. */
+export interface ListKeeper {
+  /** Null while there is none yet. */
+  read: () => Library[] | null;
+  /** Throws if the list can't be kept. Then nothing has changed. */
+  write: (list: Library[]) => void;
+  /** The addresses on all lists that are stored on this device. */
+  addresses: () => Array<string | null>;
+}
+
+// Persisted storage key for the library/server list. With accounts, each has a list of its
+// own (see accountLibraries.ts), and this is a copy of the one in use, for earlier versions.
 export const LIBRARIES_KEY = 'openbook.libraries';
 // Pre-rename storage key. Read once on init for a one-time migration into
 // {@link LIBRARIES_KEY}, then removed. Used only by that migration.
 export const LEGACY_LIBRARIES_KEY = 'openbook.workspaces';
 
-const LOCAL_LIBRARY: Library = {
+export const LOCAL_LIBRARY: Library = {
   id: 'local',
   icon: '🏡',
   name: 'My Library',
@@ -74,7 +91,20 @@ export const libraryHostLabel = (serverUrl: string | null): string => {
   }
 };
 
-const readLibraries = (): Library[] => {
+/** `list` with the library that is open, so that the switcher always shows it. What is
+ *  known about it is taken `from` an earlier list. */
+const withOpen = (list: Library[], from: Library[]): Library[] => {
+  const open = getServerUrlOverride();
+  if (!open || list.some((l) => sameTarget(l.serverUrl, open))) return list;
+  const known = from.find((l) => sameTarget(l.serverUrl, open));
+  return [...list, {icon: known?.icon ?? '🌐', name: known?.name ?? libraryHostLabel(open), id: known?.onlyOpen ? known.id : makeId(), serverUrl: open, onlyOpen: true}];
+};
+
+/** The stored list, with this device's library and the open one. */
+const readLibraries = (): Library[] => withOpen(readList(), []);
+
+/** The stored list. An earlier version may have kept it under another key. */
+export const readList = (): Library[] => {
   if (typeof localStorage === 'undefined') return [LOCAL_LIBRARY];
   let list: Library[] = [LOCAL_LIBRARY];
   try {
@@ -91,34 +121,29 @@ const readLibraries = (): Library[] => {
         localStorage.removeItem(LEGACY_LIBRARIES_KEY);
       }
     }
-    const parsed = raw ? (JSON.parse(raw) as Library[]) : null;
-    if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    const libraries = Array.isArray(parsed) ? parsed.filter(isLibrary) : [];
+    if (libraries.length > 0) list = libraries;
   } catch {
     // Corrupt storage (incl. a malformed migrated value); fall back to the
     // default local library.
   }
   // Always keep a local library present so there's a way back to the default.
-  if (!list.some((l) => l.serverUrl === null)) list = [LOCAL_LIBRARY, ...list];
-  // Represent a connection made elsewhere (Server settings) as a library, so
-  // the switcher always reflects the server we're actually talking to.
-  const override = getServerUrlOverride();
-  if (override && !list.some((l) => sameTarget(l.serverUrl, override))) {
-    list = [...list, {id: makeId(), icon: '🌐', name: libraryHostLabel(override), serverUrl: override}];
-  }
-  return list;
+  return list.some((l) => l.serverUrl === null) ? list : [LOCAL_LIBRARY, ...list];
 };
 
 /** The addresses of the libraries that are stored on this device, and of the open one. */
 export const storedAddresses = (): Array<string | null> => readLibraries().map((l) => l.serverUrl);
 
-const writeLibraries = (list: Library[]): void => {
+export const writeLibraries = (list: Library[]): void => {
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(LIBRARIES_KEY, JSON.stringify(list));
 };
 
-/** Library `id` was removed or has another address now: its old server may be forgotten. */
-const forgetServerOf = (before: Library[], id: string, after: Library[]): void =>
-  forgetServer(before.find((l) => l.id === id)?.serverUrl ?? null, after.map((l) => l.serverUrl));
+/** Library `id` was removed or has another address now: its old server may be forgotten,
+ *  unless it is one of those that are `left`. */
+const forgetServerOf = (before: Library[], id: string, left: Array<string | null>): void =>
+  forgetServer(before.find((l) => l.id === id)?.serverUrl ?? null, left);
 
 const currentIdFor = (list: Library[]): string => {
   const override = getServerUrlOverride();
@@ -142,7 +167,7 @@ export const isSafeServerUrl = (u: unknown): boolean => {
 /** A library entry is well-formed enough to trust from a synced blob — and its
  *  `serverUrl` is a safe scheme (the blob is untrusted input; see the account
  *  service README). */
-const isLibrary = (l: unknown): l is Library =>
+export const isLibrary = (l: unknown): l is Library =>
   !!l &&
   typeof l === 'object' &&
   typeof (l as Library).id === 'string' &&
@@ -167,12 +192,42 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [libraries, setLibraries] = useState<Library[]>([LOCAL_LIBRARY]);
   const [currentId, setCurrentId] = useState<string>(LOCAL_LIBRARY.id);
 
-  useEffect(() => {
-    const list = readLibraries();
-    setLibraries(list);
-    setCurrentId(currentIdFor(list));
-    writeLibraries(list);
+  const listRef = useRef(libraries);
+  const currentIdRef = useRef(currentId);
+  currentIdRef.current = currentId;
+  const keeper = useRef<ListKeeper | null>(null);
+  /** The list as it is stored now, as another window may have changed it, with the open library. */
+  const latest = useCallback((): Library[] => {
+    if (!keeper.current) return withOpen(readList(), listRef.current);
+    const list = keeper.current.read() ?? [];
+    return withOpen(list.some((l) => l.serverUrl === null) ? list : [LOCAL_LIBRARY, ...list], listRef.current);
   }, []);
+  /** The same list again is no change: whoever sends changes would take it for one. */
+  const show = useCallback((list: Library[]): void => {
+    if (JSON.stringify(list) === JSON.stringify(listRef.current)) return;
+    listRef.current = list;
+    setLibraries(list);
+  }, []);
+  /** Makes a change and stores it at once: opening another library right after it can end
+   *  this provider. `gone` is the library that is removed by it, or gets another address. */
+  const change = useCallback((edit: (list: Library[]) => Library[], gone?: string): void => {
+    const before = latest();
+    const edited = edit(before);
+    // Its entry can be gone in another window. A new address alone doesn't open that one yet.
+    const next = edited.some((l) => l.id === currentIdRef.current) ? edited : withOpen(edited, listRef.current);
+    const store = keeper.current?.write ?? writeLibraries;
+    store(next.filter((l) => !l.onlyOpen));
+    show(next);
+    if (gone !== undefined) forgetServerOf(before, gone, [...next.map((l) => l.serverUrl), ...(keeper.current?.addresses() ?? [])]);
+    setCurrentId((id) => (next.some((l) => l.id === id) ? id : currentIdFor(next)));
+  }, [show, latest]);
+
+  useEffect(() => {
+    const list = latest();
+    setCurrentId(currentIdFor(list));
+    show(list);
+    if (!keeper.current) writeLibraries(list.filter((l) => !l.onlyOpen));
+  }, [show, latest]);
 
   // In the web app this provider stays while another library opens, also one that nobody
   // selected here: go along with it.
@@ -180,14 +235,11 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   useEffect(() => onServerOverrideChange(() => setOpened((count) => count + 1)), []);
   useEffect(() => {
     if (opened === 0) return;
+    const list = latest();
+    show(list);
     const isOpen = (l: Library) => sameTarget(l.serverUrl, getServerUrlOverride());
-    const list = libraries.some(isOpen) ? libraries : readLibraries();
-    if (list !== libraries) {
-      setLibraries(list);
-      writeLibraries(list);
-    }
     setCurrentId((id) => (list.some((l) => l.id === id && isOpen(l)) ? id : currentIdFor(list)));
-  }, [opened]);
+  }, [opened, latest, show]);
 
   const library = useMemo(
     () => libraries.find((l) => l.id === currentId) ?? libraries[0] ?? LOCAL_LIBRARY,
@@ -213,65 +265,51 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
 
   const addLibrary = useCallback(
     (input: {name: string; serverUrl: string | null; icon?: string}): Library => {
-      const trimmedUrl = input.serverUrl?.trim();
-      const lib: Library = {
-        id: makeId(),
-        icon: input.icon?.trim() || '📓',
-        name: input.name.trim() || libraryHostLabel(trimmedUrl || null),
-        serverUrl: trimmedUrl && trimmedUrl.length > 0 ? trimmedUrl : null,
-      };
-      setLibraries((prev) => {
-        const next = [...prev, lib];
-        writeLibraries(next);
-        return next;
+      const serverUrl = input.serverUrl?.trim() || null;
+      const name = input.name.trim();
+      const icon = input.icon?.trim();
+      const id = makeId();
+      let lib: Library = {id, icon: icon || '📓', name: name || libraryHostLabel(serverUrl), serverUrl};
+      change((list) => {
+        // An address is on the list once.
+        const known = serverUrl === null ? undefined : list.find((l) => l.serverUrl === serverUrl);
+        if (!known) return [...list, lib];
+        lib = {id: known.id, icon: icon || known.icon, name: name || known.name, serverUrl};
+        return list.map((l) => (l === known ? lib : l));
       });
       return lib;
     },
-    [],
+    [change],
   );
 
   const removeLibrary = useCallback(
     (id: string) => {
-      setLibraries((prev) => {
-        if (prev.length <= 1 || id === currentId) return prev;
-        const next = prev.filter((l) => l.id !== id);
-        writeLibraries(next);
-        forgetServerOf(prev, id, next);
-        return next;
-      });
+      if (id === currentId) return;
+      change((list) => (list.length <= 1 ? list : list.filter((l) => l.id !== id)), id);
     },
-    [currentId],
+    [change, currentId],
   );
 
   const updateLibrary = useCallback((id: string, patch: Partial<Omit<Library, 'id'>>) => {
-    setLibraries((prev) => {
-      const next = prev.map((l) => (l.id === id ? {...l, ...patch} : l));
-      writeLibraries(next);
-      forgetServerOf(prev, id, next);
-      return next;
-    });
-  }, []);
+    // Whoever edits one that is listed only because it is open wants to keep it.
+    change((list) => list.map((l) => (l.id === id ? {...l, ...patch, onlyOpen: undefined, onlyHere: undefined} : l)), id);
+  }, [change]);
 
   const replaceLibraries = useCallback((incoming: Library[]): Library[] => {
     let list = (Array.isArray(incoming) ? incoming : []).filter(isLibrary);
     // Always keep a way back to the local server.
     if (!list.some((l) => l.serverUrl === null)) list = [LOCAL_LIBRARY, ...list];
+    if (!keeper.current) writeLibraries(list);
     // Keep the server we're actually talking to represented (don't yank it away).
-    const override = getServerUrlOverride();
-    if (override && !list.some((l) => sameTarget(l.serverUrl, override))) {
-      list = [...list, {id: makeId(), icon: '🌐', name: libraryHostLabel(override), serverUrl: override}];
-    }
-    setLibraries(list);
+    list = withOpen(list, listRef.current);
+    show(list);
     // Re-resolve which one is active by server (ids may differ across devices).
     setCurrentId(currentIdFor(list));
-    writeLibraries(list);
-    // Return the stored list so account sync can baseline against the exact shape
-    // (incl. a synthesized override library's random id) the push will serialize.
     return list;
-  }, []);
+  }, [show]);
 
   const value = useMemo<LibraryContext>(
-    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries}),
+    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries, keeper}),
     [libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries],
   );
 

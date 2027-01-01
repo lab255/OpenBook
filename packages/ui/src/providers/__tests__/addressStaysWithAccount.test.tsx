@@ -125,7 +125,7 @@ const accountService: typeof fetch = async (input, init) => {
   const key = new Headers(init?.headers).get('authorization')?.slice(7) ?? '';
   if (refused.has(key)) return answer(401, {error: 'unauthorized'});
   const person = key.split('-')[0];
-  if (pathname === '/api/settings') return answer(200, listed ? {settings: {libraries: listed}, updatedAt: '2027-01-01T00:00:00Z'} : {settings: {}, updatedAt: null});
+  if (pathname === '/api/settings') return answer(200, listed ? {settings: {libraries: listed, librariesHeard: true}, updatedAt: '2027-01-01T00:00:00Z'} : {settings: {}, updatedAt: null});
   if (pathname === '/api/identity/token') {
     if (!identities) return answer(503, {error: 'unavailable'});
     const aud = searchParams.get('aud') ?? undefined;

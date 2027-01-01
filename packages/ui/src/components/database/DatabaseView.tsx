@@ -31,6 +31,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {MenuRowButton} from '@/components/ui/menu-row-button';
+import {ROW_BUTTON_IN_LINE} from '@/components/ui/menu-app-classes';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -1514,23 +1516,25 @@ const NewRowMenu: React.FC<{db: UseDatabase}> = ({db}) => {
             <DropdownMenuItem
               key={template.id}
               onClick={() => void db.addRowFromTemplate(template.id)}
-              className="group/tmpl justify-between gap-2"
+              onKeyDown={(e) => {
+                if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+                e.preventDefault();
+                e.stopPropagation();
+                void db.deleteTemplate(template.id);
+              }}
+              className="group justify-between gap-2"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Save className="h-4 w-4 shrink-0" />
                 <span className="truncate">{template.name}</span>
               </span>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void db.deleteTemplate(template.id);
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                className="shrink-0 text-muted-foreground/60 opacity-0 transition hover:text-destructive group-hover/tmpl:opacity-100"
+              <MenuRowButton
+                onClick={() => void db.deleteTemplate(template.id)}
+                className={ROW_BUTTON_IN_LINE}
                 aria-label={t('database.table.deleteTemplate', {name: template.name})}
               >
                 <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              </MenuRowButton>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>

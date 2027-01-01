@@ -81,3 +81,8 @@ export const ACCOUNT_DORMANT = '@max-[30rem]:hidden';
 export const ACCOUNT_LEAVE = 'h-auto! min-h-control-sm max-w-full whitespace-normal! py-1 text-left';
 /** A long address wraps, so the action before or after it is never cut off. */
 export const PERSON_WRAP = 'min-w-0 [overflow-wrap:anywhere]';
+
+/** A button that shows while its row is hovered shows all the time where nothing hovers. */
+export const ROW_BUTTON_ON_TOUCH = '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100';
+/** Such a button in a row with one line of text, which keeps its height. */
+export const ROW_BUTTON_IN_LINE = '-my-1';

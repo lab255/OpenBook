@@ -109,3 +109,49 @@ describe('the access key of a library, and whether people sign in there', () => 
     expect(keys()).toEqual(['key of one', 'key of two']);
   });
 });
+
+describe('LibraryProvider — adding a library', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(cleanup);
+  const url = 'https://recipes.example';
+  const stored = () => JSON.parse(localStorage.getItem(LIBRARIES_KEY) ?? '[]');
+
+  it('stores it at once, before anything is drawn again', () => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => {
+      result.current.addLibrary({name: 'Recipes', serverUrl: url});
+      expect(stored()).toHaveLength(2);
+    });
+  });
+
+  it('stays one entry while the open one gets another address', () => {
+    localStorage.setItem(LIBRARIES_KEY, JSON.stringify([{id: 'open', icon: '🍲', name: 'Recipes', serverUrl: url}]));
+    setServerUrlOverride(url);
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => result.current.updateLibrary('open', {serverUrl: 'https://new.example'}));
+    expect(result.current.libraries.map((lib) => lib.serverUrl)).toEqual([null, 'https://new.example']);
+    expect(result.current.library.id).toBe('open');
+    setServerUrlOverride(null);
+  });
+
+  it('follows the open library where it stays when another one is opened', () => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => {
+      result.current.addLibrary({name: 'Recipes', serverUrl: url});
+      setServerUrlOverride(url);
+    });
+    expect(result.current.library.name).toBe('Recipes');
+    act(() => setServerUrlOverride(null));
+    expect(result.current.library.serverUrl).toBeNull();
+  });
+
+  it('lists an address once, with the latest name', () => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => void result.current.addLibrary({name: 'Recipes', icon: '🍲', serverUrl: url}));
+    act(() => void result.current.addLibrary({name: '', serverUrl: url}));
+    expect(stored()[1]).toMatchObject({name: 'Recipes', icon: '🍲'});
+    act(() => void result.current.addLibrary({name: 'Cooking', serverUrl: url}));
+    expect(result.current.libraries).toHaveLength(2);
+    expect(stored()[1]).toMatchObject({name: 'Cooking', icon: '🍲'});
+  });
+});
