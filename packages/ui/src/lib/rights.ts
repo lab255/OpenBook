@@ -38,6 +38,8 @@ export interface LibraryRights {
   settled: boolean;
   open: boolean;
   change: boolean;
+  /** Changing the library itself, which a computer that connects directly never does. */
+  manage: boolean;
   member: boolean;
   person: boolean;
   /** Whether this is the library's owner. Null until that is known, or when it can't be told. */
@@ -52,11 +54,12 @@ export function useLibraryRights(): LibraryRights {
   const {refusal} = useLibraryClosed();
   const open = !viewOnly && refusal === null;
   const change = open && access === 'yes';
-  const member = open && (change || info?.youRole === 'viewer');
-  const person = open && (change || info?.you?.verifiedVia === 'jws');
+  const manage = change && !info?.device;
+  const member = open && (change || info?.youRole === 'viewer' || !!info?.device?.member);
+  const person = open && (change || info?.you?.verifiedVia === 'jws' || !!info?.device);
   const owner = own ? true : info && isInstanceOwner(info);
   const settled = !open || access !== 'waiting';
-  return useMemo(() => ({settled, open, change, member, person, owner}), [settled, open, change, member, person, owner]);
+  return useMemo(() => ({settled, open, change, manage, member, person, owner}), [settled, open, change, manage, member, person, owner]);
 }
 
 export interface Rights {
@@ -96,7 +99,7 @@ const TABS: Record<SettingsTab, 'anybody' | 'person' | 'signed in' | 'library' |
 
 /** Whether a settings screen can do anything for whoever is here. */
 export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
-  const {change, person} = useLibraryRights();
+  const {manage, person} = useLibraryRights();
   const viewOnly = useNetworkViewOnly();
   const {serverControls, updates} = usePlatformCapabilities();
   const inApp = !!serverControls;
@@ -104,7 +107,7 @@ export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
   return useCallback((tab) => {
     const about = TABS[tab];
     if (about === 'updates') return canUpdate;
-    return about === 'anybody' || (about === 'library' ? change : about === 'signed in' ? person : about === 'person' ? inApp || !viewOnly : inApp || change);
-  }, [change, person, viewOnly, inApp, canUpdate]);
+    return about === 'anybody' || (about === 'library' ? manage : about === 'signed in' ? person : about === 'person' ? inApp || !viewOnly : inApp || manage);
+  }, [manage, person, viewOnly, inApp, canUpdate]);
 }
 

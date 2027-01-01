@@ -81,6 +81,10 @@ if (process.argv[2] === 'child') {
   check('a mark that is sent twice doesn\'t count', two.marked === false, two);
   const raw = await answer('/api/a/../b', mark('/api/a/../b'));
   check('the address arrives as it was sent, and is refused when it reads two ways', raw.url === '/api/a/../b' && raw.plain === false, raw);
+  let looked = 0;
+  const unread = whileAllowed(new ReadableStream({start: (to) => to.enqueue(new Uint8Array(1))}), async () => { looked++; return true; }, 10);
+  await new Promise((resolve) => later(100, resolve));
+  check('nothing looks again for an answer that nobody reads', looked === 0 && !unread.locked, looked);
   const broken = await Promise.race([send('/cut'), new Promise((resolve) => later(3000, () => resolve('it went on')))]);
   check('a live answer is cut once it isn\'t allowed, without a proper end', broken.includes('data: {}') && !broken.endsWith('0\r\n\r\n'), broken);
   check('and where it comes from hears of it', heardOfIt, heardOfIt);

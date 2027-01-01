@@ -58,7 +58,7 @@ export interface AwarenessSelection {
 export interface AwarenessState {
   /** Ephemeral canvas assertions; bounds and producer policy live in app code. */
   canvas?: import('./canvas/presence').CanvasFacet | null;
-  user?: {name: string; color: string; id: string; visitor?: string};
+  user?: {name: string; color: string; id: string; visitor?: string; via?: 'device'};
   selection?: AwarenessSelection | null;
   /**
    * Whether this client may WRITE the page — the saver-election eligibility signal

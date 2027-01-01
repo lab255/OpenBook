@@ -1074,12 +1074,20 @@ const MIGRATIONS: Migration[] = [
     // the first owner coming back, doesn't bring it back. The database sees to it, so that it
     // holds for every writer, older versions of the app included. It looks when the change is
     // complete, as one change can take access away and give it again.
+    // Once for each change, however many rows it has, and only if it is about somebody with a
+    // device. The setting holds for the rest of the transaction, which is its end. The lock is
+    // for two changes that end at the same time: the second sees what the first took away.
     `CREATE FUNCTION end_devices_without_person() RETURNS trigger AS $$
      BEGIN
+       IF current_setting('openbook.devices_looked', true) = '1' OR NOT EXISTS (
+         SELECT 1 FROM devices d WHERE d.ended_at IS NULL AND d.used_by = 'person' AND (d.subject = OLD.subject OR (d.email = lower(OLD.email) AND d.issuer = OLD.issuer))
+       ) THEN RETURN NULL; END IF;
+       PERFORM pg_advisory_xact_lock(193764, 2);
        UPDATE devices d SET ended_at = now(), ended_by = 'person-gone', subject = NULL, email = NULL, issuer = NULL
         WHERE d.ended_at IS NULL AND d.used_by = 'person'
           AND NOT EXISTS (SELECT 1 FROM members m WHERE m.status IN ('active', 'invited') AND (m.subject = d.subject OR (m.subject IS NULL AND lower(m.email) = d.email AND m.issuer = d.issuer)))
           AND NOT EXISTS (SELECT 1 FROM page_acl a WHERE a.subject = d.subject OR (lower(a.email) = d.email AND a.issuer = d.issuer));
+       PERFORM set_config('openbook.devices_looked', '1', true);
        RETURN NULL;
      END; $$ LANGUAGE plpgsql`,
     `CREATE CONSTRAINT TRIGGER devices_end_with_member AFTER DELETE OR UPDATE OF subject, email, issuer, status ON members
@@ -1097,6 +1105,9 @@ const MIGRATIONS: Migration[] = [
     `CREATE TRIGGER devices_end_with_owner AFTER UPDATE ON settings FOR EACH ROW
      WHEN (NEW.key = 'instance' AND OLD.value->>'ownerSubject' IS DISTINCT FROM NEW.value->>'ownerSubject')
      EXECUTE FUNCTION end_devices_of_owners()`,
+    // Written anew, it may have had another owner in between.
+    `CREATE TRIGGER devices_end_with_settings AFTER INSERT ON settings FOR EACH ROW
+     WHEN (NEW.key = 'instance') EXECUTE FUNCTION end_devices_of_owners()`,
     // A new id for the list with every change to who may connect. The app keeps the last one
     // outside the library, and so notices when an older copy of the library was put back.
     `CREATE FUNCTION renew_devices_list() RETURNS trigger AS $$

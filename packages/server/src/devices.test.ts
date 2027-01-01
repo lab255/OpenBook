@@ -3,6 +3,8 @@ import type {AddressInfo} from 'node:net';
 import {getRequestListener} from '@hono/node-server';
 import {DEVICE_MARK_HEADER, DOOR_CALL_HEADER, FORWARDED_HEADER, LOCAL_OWNER_HEADER, type LibraryDevice} from '@book.dev/sdk';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import * as Y from 'yjs';
+import {Awareness, encodeAwarenessUpdate} from 'y-protocols/awareness';
 import {deviceMayCall, DEVICE_ROUTES, plainName, type DeviceFor} from './devices';
 import {takesMarks} from './deviceRequest';
 import {deviceMark, doorCall} from './doorMark';
@@ -160,6 +162,11 @@ describe('access ends', () => {
     ['when an older version removes the person', {person: `${ISS}#admin`}, () => f.db.query('DELETE FROM members WHERE subject = $1', [`${ISS}#admin`]), '403 device-person-gone', true],
     ['with another owner', {me: true}, () => f.store.repairOwnership(`${ISS}#next`), '403 device-owner-changed', true],
     ['for the person who becomes the owner', {person: `${ISS}#admin`}, () => f.store.repairOwnership(`${ISS}#admin`), '403 device-owner-changed', true],
+    ['when who owns the library is written anew', {me: true}, () => f.db.begin(async (tx) => {
+      const [{value}] = await tx.query<{value: unknown}>('SELECT value FROM settings WHERE key = \'instance\'');
+      await tx.query('DELETE FROM settings WHERE key = \'instance\'');
+      await tx.query('INSERT INTO settings (key, value) VALUES (\'instance\', $1::jsonb)', [typeof value === 'string' ? value : JSON.stringify(value)]);
+    }), '403 device-owner-changed', true],
     ['while the owner is signed out', {me: true}, async () => expect((await local('/api/instance', {method: 'PUT', body: '{"devicesOwner":null}'})).status).toBe(200), '403 device-owner-signed-out', false],
   ];
   let shared = '';
@@ -223,7 +230,73 @@ describe('access ends', () => {
   });
 });
 
+describe('an answer that isn\'t read', () => {
+  it('asks for nothing more, as for HEAD', async () => {
+    const {ask} = await letIn({me: true});
+    const looks = vi.spyOn(f.store.devices, 'now');
+    for (const path of ['/api/pages', '/api/live']) {
+      const res = await ask(path, {method: 'HEAD'});
+      expect([res.status, res.body]).toEqual([200, null]);
+    }
+    const unread = await ask('/api/pages');
+    looks.mockClear();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(looks).not.toHaveBeenCalled();
+    await unread.body!.cancel();
+  });
+});
+
+it('somebody who signs in for the first time while their computer saves has to save again, and isn\'t removed', async () => {
+  const page = await f.page();
+  await f.store.setPageAcl(page.id, {email: 'kim@example.com', level: 'write'});
+  const {ask} = await letIn({person: 'kim@example.com'});
+  const kim = await f.identity('kim', {email: 'kim@example.com', name: 'Kim'});
+  const path = `/api/pages/${page.id}`;
+  const change = JSON.stringify({name: 'by Kim', data: snapshot});
+  let finish!: () => void;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(change.slice(0, 9)));
+      finish = () => { controller.enqueue(new TextEncoder().encode(change.slice(9))); controller.close(); };
+    },
+  });
+  const saving = app.request(new Request(`http://localhost${path}`, {
+    method: 'PUT', body, duplex: 'half', headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1', [DEVICE_MARK_HEADER]: deviceMark(DOOR_SECRET, KEY, now(), 'PUT', path)},
+  } as RequestInit), undefined, throughDoor(path));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect((await app.request(path, {headers: kim})).status).toBe(200);
+  finish();
+  const res = await saving;
+  expect(res.headers.get('retry-after')).toBe('1');
+  expect(await code(res.clone())).toEqual([503, 'device-again']);
+  expect((await f.store.getPage(page.id))?.name).toBe('restricted-fixture');
+  expect((await ask(path, {method: 'PUT', body: change})).status).toBe(200);
+  await vi.waitFor(async () => expect((await f.store.listEdits(page.id))[0]).toMatchObject({authorName: 'Kim', verifiedVia: 'device'}));
+});
+
 describe('the door', () => {
+  it('answers HEAD no more than GET, with a door and without', async () => {
+    for (const one of [app, f.app()]) {
+      for (const path of ['/api/door', `/api/door/devices/${KEY}`]) {
+        for (const headers of [{}, LOCAL, {[FORWARDED_HEADER]: '1'}] as Array<Record<string, string>>) {
+          expect((await one.request(path, {method: 'HEAD', headers}, throughDoor(path))).status).toBe(401);
+        }
+      }
+    }
+    expect((await asDoor(app)('/api/door', {method: 'HEAD'})).status).toBe(200);
+  });
+
+  it('lets no computer in while the owner is signed out, or there is none', async () => {
+    const add = () => asDoor(app)('/api/devices', {method: 'POST', headers: LOCAL, body: JSON.stringify({fingerprint: KEY, name: 'x', for: {me: true}})});
+    await f.store.devices.setOwnerHere(null);
+    expect(await code(add())).toEqual([403, 'device-owner-signed-out']);
+    await f.store.devices.setOwnerHere(`${ISS}#admin`);
+    expect(await code(add())).toEqual([403, 'device-owner-signed-out']);
+    await f.store.devices.setOwnerHere(OWNER);
+    expect(await f.store.devices.list(DOOR)).toEqual([]);
+    expect((await add()).status).toBe(201);
+  });
+
   it('lets a computer in only with its own word and the owner\'s, and says who may come in', async () => {
     const door = asDoor(app);
     const add = (whom: unknown, headers: Record<string, string> = LOCAL, key = KEY) =>
@@ -296,6 +369,68 @@ describe('the list of computers', () => {
   });
 });
 
+describe('what others see of a device', () => {
+  it('is who uses it, or that it was somebody, and never the computer', async () => {
+    await local('/api/instance', {method: 'PUT', headers: f.headers.owner, body: JSON.stringify({devicesOwner: OWNER})});
+    await f.store.logEdit({pageId: null, author: {kind: 'user', subject: `${ISS}#admin`, issuer: ISS, name: 'Ben Example', verifiedVia: 'jws'}, kind: 'page.update'});
+    const page = await pageAs('public');
+    await f.store.setPageAgentEdits(page, 'direct');
+    const seen: string[] = [];
+    for (const [n, [whom, name]] of ([[{me: true}, 'owner'], [{person: `${ISS}#admin`}, 'Ben Example'], [{person: `${ISS}#writer`}, ''], [{new: 'Ann Example'}, '']] as Array<[DeviceFor, string]>).entries()) {
+      const {id, ask} = await letIn(whom, keyOf(100 + n));
+      for (const who of [`device:${id}`, `${ISS}#writer`]) await f.store.setPageAcl(page, {subject: who, level: 'write'});
+      const write = async (path: string, method: string, body: unknown) => expect((await ask(path, {method, body: JSON.stringify(body)})).status, path).toBeLessThan(300);
+      await write(`/api/pages/${page}`, 'PUT', {name: `by ${n}`, data: text(`words ${n}`)});
+      await write(`/api/pages/${page}/comments`, 'POST', {body: [{type: 'text', text: 'hm'}]});
+      await write(`/api/pages/${page}/suggestions`, 'POST', {kind: 'replace-text', target: {}, before: '', after: 'x', payload: {}});
+      const doc = new Y.Doc();
+      const awareness = new Awareness(doc);
+      awareness.setLocalState({user: {name: 'made up'}});
+      await write(`/api/pages/${page}/awareness`, 'POST', {update: Buffer.from(encodeAwarenessUpdate(awareness, [doc.clientID])).toString('base64'), clientId: doc.clientID});
+      awareness.destroy();
+      await vi.waitFor(async () => expect((await f.store.listEdits(page))[0].kind).toBe('suggestion.create'));
+      expect((await f.store.listEdits(page))[0]).toMatchObject({authorName: name, assertionKid: null});
+      expect((await f.store.listComments(page)).at(-1)).toMatchObject({authorName: name || 'Someone', authorVerified: 'device'});
+      seen.push(id, `device:${id}`);
+    }
+    const shown: string[] = [];
+    for (const who of ['guest', 'viewer', 'writer', 'admin']) {
+      for (const path of ['', '/edits', '/edits?review=1', '/versions', '/comments', '/suggestions', '/awareness', '/access']) {
+        const res = await app.request(`/api/pages/${page}${path}`, {headers: f.headers[who]});
+        const body = await res.text();
+        shown.push(path === '/awareness' ? (JSON.parse(body) as {updates: string[]}).updates.map((one) => Buffer.from(one, 'base64').toString()).join() : body);
+      }
+    }
+    const all = shown.join('\n');
+    expect(all).toContain('Ben Example');
+    expect(all).toContain('"via":"device"');
+    for (const trace of [...seen, 'MacBook', 'Ann Example', KEY, DOOR]) expect(all, trace).not.toContain(trace);
+    // Presence tells people apart by an id. Somebody new has one that stands for nothing.
+    expect(new Set([...all.matchAll(/"id":"(device-[^"]+)"/g)].map(([, one]) => one)).size).toBe(1);
+  });
+
+  it('is for its own app what whoever uses it may change, and no role', async () => {
+    const devices = await Promise.all((Object.entries({me: {me: true}, admin: {person: `${ISS}#admin`}, viewer: {person: `${ISS}#viewer`}, writer: {person: `${ISS}#writer`}, somebody: {new: 'Ann'}}) as Array<[string, DeviceFor]>)
+      .map(async ([name, whom], n) => {
+        if (name === 'writer') await f.page();
+        return [name, (await letIn(whom, keyOf(200 + n))).ask] as const;
+      }));
+    const page = await f.page();
+    await f.store.setPageVisibility(page.id, 'public');
+    const expected: Record<string, [boolean, boolean, boolean]> = {me: [true, true, true], admin: [true, true, true], viewer: [false, true, false], writer: [false, false, true], somebody: [false, false, false]};
+    for (const [name, ask] of devices) {
+      const [everyPage, member, edit] = expected[name];
+      const [, info] = await json(ask('/api/instance'));
+      expect(info, name).toMatchObject({youRole: null, localOwner: false, device: {everyPage, member}});
+      expect((await json(ask(`/api/pages/${page.id}/access`)))[1], name).toEqual({edit});
+      // It is what the library then allows.
+      expect((await ask('/api/pages', {method: 'POST', body: JSON.stringify({name: 'new', data: snapshot})})).status < 300, name).toBe(everyPage);
+      expect((await ask('/api/members')).status, name).toBe(403);
+    }
+    expect((await json(app.request('/api/instance', {headers: f.headers.owner})))[1]).not.toHaveProperty('device');
+  });
+});
+
 describe('what stays of a device', () => {
   it('is an entry for each of its edits, also where the change makes none of its own', async () => {
     const page = await f.page();
@@ -306,7 +441,8 @@ describe('what stays of a device', () => {
       const res = await ask(path, {method, body: JSON.stringify(body)});
       expect(res.status, `${method} ${path}`).toBeLessThan(300);
       await vi.waitFor(async () => expect((await f.store.listEdits()).length, path).toBeGreaterThan(before));
-      expect((await f.store.listEdits())[0]).toMatchObject({verifiedVia: 'device', assertionKid: id, authorName: 'Ben\'s MacBook'});
+      const [last] = await f.db.query('SELECT verified_via, assertion_kid, author_subject FROM edit_log ORDER BY created_at DESC LIMIT 1');
+      expect(last).toEqual({verified_via: 'device', assertion_kid: id, author_subject: `${ISS}#writer`});
       return res;
     };
     await write(`/api/pages/${page.id}`, 'PUT', {name: 'saved', data: text('new')});

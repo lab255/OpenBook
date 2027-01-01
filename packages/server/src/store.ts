@@ -73,7 +73,7 @@ import {askerOf, assistantFor, emailKeyFor, emailKeyOf, isVisitor, namedAs, revi
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
-import {claimDevices, Devices} from './devices';
+import {claimDevices, Devices, withoutDevice} from './devices';
 import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import {isAgentApiEnabled, type AgentTokenRow} from './agentTokens';
 import {
@@ -6883,7 +6883,7 @@ export class PageStore {
       // A claim re-keys invited grants to the now-signed-in subject — its access
       // is live this same request, so invalidate the live read-gate cache too.
       if (members.length > 0 || acls.length > 0 || merged.length > 0) {
-        await claimDevices(tx, subject, email, authority);
+        await claimDevices(tx, principal, email, authority);
         this.bumpAccess();
       }
       return {members: members.length, acls: acls.length};
@@ -8113,7 +8113,7 @@ function authorFields(row: {
   const out: AuthoredIdentity & {authorName: string} = namedAs(row.author_name, row.author_verified, row.author_subject);
   const belongs = member?.(accountOf(row));
   if (belongs !== undefined) out.authorMember = belongs;
-  if (row.author_subject) out.authorSubject = row.author_subject;
+  if (row.author_subject) out.authorSubject = withoutDevice(row.author_subject);
   if (row.author_issuer) out.authorIssuer = row.author_issuer;
   if (row.author_verified) out.authorVerified = row.author_verified as VerifiedVia;
   return out;
@@ -8178,12 +8178,13 @@ function editFromRow(row: EditRow): StoredEdit {
   return {
     id: row.id,
     pageId: row.page_id ?? null,
-    authorSubject: row.author_subject,
+    authorSubject: withoutDevice(row.author_subject),
     authorIssuer: row.author_issuer ?? '',
     ...by,
     verifiedVia: row.verified_via as VerifiedVia,
     kind: row.kind,
-    assertionKid: row.assertion_kid ?? null,
+    // Which computer it was stays in the log.
+    assertionKid: row.verified_via === 'device' ? null : row.assertion_kid ?? null,
     assertionJti: row.assertion_jti ?? null,
     summary: named ? by.authorName : row.summary ?? '',
     createdAt: toIso(row.created_at),
@@ -8212,7 +8213,7 @@ function pageVersionMetaFromRow(row: PageVersionRow): PageVersionMeta {
   return {
     id: row.id,
     pageId: row.page_id,
-    authorSubject: row.author_subject ?? null,
+    authorSubject: withoutDevice(row.author_subject ?? null),
     authorIssuer: row.author_issuer ?? null,
     ...(isVisitor(via, row.author_subject) ? namedAs(row.author_name, via, row.author_subject) : {authorName: row.author_name ?? null}),
     createdAt: toIso(row.created_at),

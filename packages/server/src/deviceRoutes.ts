@@ -2,8 +2,8 @@ import type {Context, Hono} from 'hono';
 import {API, type LibraryDevices} from '@book.dev/sdk';
 import {requireInstanceOwner} from './access';
 import type {AppEnv} from './appEnv';
-import {isFingerprint, type DeviceFor} from './devices';
-import type {Door} from './deviceRequest';
+import {isFingerprint, NoDeviceNow, type DeviceFor} from './devices';
+import {refuse, type Door} from './deviceRequest';
 import type {PageStore} from './store';
 
 type LogEdit = (c: Context<AppEnv>, pageId: string | null, kind: string, summary?: string) => void;
@@ -44,7 +44,7 @@ export async function setDevicesOwner(c: Context<AppEnv>, store: PageStore, door
   if (subject !== null && (principal.verifiedVia !== 'jws' || principal.subject !== subject || config.ownerSubject !== subject)) {
     return c.json({error: 'whoever is signed in isn\'t the owner of this library'}, 403);
   }
-  await store.devices.setOwnerHere(subject);
+  await store.devices.setOwnerHere(subject, principal.name);
   return c.json(config);
 }
 
@@ -73,7 +73,10 @@ export function mountDeviceRoutes(app: Hono<AppEnv>, store: PageStore, door: Doo
     await requireInstanceOwner(c, store);
     if (!c.get('localOwner')) return c.json({error: 'computers are only let in by the app that holds the library'}, 403);
     const {fingerprint, name, for: whom} = parse(c.get('doorCall'));
-    const {id} = await devices.add({key: fingerprint as string, door: door!.key!, name: name as string, for: whom as DeviceFor});
+    const added = await devices.add({key: fingerprint as string, door: door!.key!, name: name as string, for: whom as DeviceFor})
+      .catch((err: unknown) => { if (err instanceof NoDeviceNow) return err; throw err; });
+    if (added instanceof NoDeviceNow) return refuse(c, added.code);
+    const {id} = added;
     logEdit(c, null, 'device.add', id);
     return c.json({id, list: (await devices.state(door!.key!)).list}, 201);
   });

@@ -2326,6 +2326,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // to `viewer` and locks them into read-only chrome the server wouldn't enforce.
       youRole: localOwner ? 'owner' : await store.resolveEffectiveRole(principal, config),
       localOwner,
+      ...(principal.verifiedVia === 'device' && {device: await store.devices.reach(principal, config)}),
     };
     return c.json(info);
   });

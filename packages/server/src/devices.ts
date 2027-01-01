@@ -40,6 +40,9 @@ export const plainName = (value: unknown): string =>
 /** Whom pages are shared with for somebody who has nothing here but their computer. */
 export const deviceSubject = (id: string): string => `device:${id}`;
 
+/** The same for whoever reads what somebody wrote: which computer it came from isn't said. */
+export const withoutDevice = <T extends string | null>(subject: T): T | 'device' => (subject?.startsWith(deviceSubject('')) ? 'device' : subject);
+
 /** Whom a device is for. `person` is one of those who have access: the id of a member, the
  *  account, or the address that a page is shared with. */
 export type DeviceFor = {me: true} | {person: string} | {new: string};
@@ -82,6 +85,13 @@ export interface DeviceStanding {
 
 const iso = (value: Date | string): string => new Date(value).toISOString();
 
+/** Why no device can be let in now. */
+export class NoDeviceNow extends Error {
+  constructor(readonly code: 'device-no-owner' | 'device-owner-signed-out') {
+    super(code);
+  }
+}
+
 export class Devices {
   constructor(
     private readonly db: Db,
@@ -103,10 +113,11 @@ export class Devices {
     if (!name || (use === 'new' && !personName)) throw new HTTPException(400, {message: 'a device needs a name, and so does somebody new'});
     const row = await this.db.begin(async (tx) => {
       // Holds the owner and the members still, as for any other grant.
-      await tx.query('SELECT 1 FROM settings WHERE key = \'instance\' FOR UPDATE');
+      await tx.query('SELECT 1 FROM settings WHERE key IN (\'instance\', $1) ORDER BY key FOR UPDATE', [OWNER_HERE_KEY]);
       await tx.query('SELECT 1 FROM members ORDER BY id FOR SHARE');
       const config = await this.config(tx);
-      if (config.ownerSubject === undefined) throw new HTTPException(403, {message: 'a library without an owner lets no device in'});
+      if (config.ownerSubject === undefined) throw new NoDeviceNow('device-no-owner');
+      if ((await this.ownerHere(tx))?.subject !== config.ownerSubject) throw new NoDeviceNow('device-owner-signed-out');
       const person = use === 'me' ? {subject: config.ownerSubject, email: null, issuer: null}
         : use === 'new' ? {subject: null, email: null, issuer: null}
           : await this.person(tx, whom.person as string, config);
@@ -116,7 +127,7 @@ export class Devices {
       const [added] = await tx.query<DeviceRow>(
         `INSERT INTO devices (id, key_id, door, name, used_by, subject, email, issuer, person_name)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${COLS}`,
-        [randomUUID(), input.key, input.door, name, use, person.subject, person.email, person.issuer, personName],
+        [randomUUID(), input.key, input.door, name, use, person.subject, person.email, person.issuer, personName || await this.nameOf(tx, person.subject)],
       );
       return added;
     });
@@ -127,6 +138,8 @@ export class Devices {
   /** Somebody who has access here already, as the library knows them. */
   private async person(tx: Db, person: string, config: InstanceConfig): Promise<{subject: string | null; email: string | null; issuer: string | null}> {
     const authority = config.emailAuthority ?? null;
+    // What is shared with them can't end before this device is there to end with it.
+    await tx.query('SELECT 1 FROM page_acl WHERE subject = $1 OR (lower(email) = lower($1) AND issuer = $2) ORDER BY page_id FOR SHARE', [person, authority]);
     const [known] = await tx.query<{subject: string | null; email: string | null; issuer: string | null}>(
       `SELECT subject, lower(email) AS email, issuer FROM (
          SELECT subject, email, issuer, 0 AS rank FROM members WHERE status IN ('active', 'invited')
@@ -166,7 +179,20 @@ export class Devices {
     const [row] = await this.db.query<DeviceRow>(
       `SELECT ${COLS} FROM devices WHERE key_id = $1 AND door = $2 ORDER BY ended_at IS NOT NULL, ended_at DESC LIMIT 1`, [key, door],
     );
+    if (row?.used_by === 'person' && !row.person_name && row.ended_at === null) {
+      row.person_name = await this.nameOf(this.db, row.subject);
+      if (row.person_name) await this.db.query('UPDATE devices SET person_name = $2 WHERE id = $1 AND person_name = \'\'', [row.id, row.person_name]);
+    }
     return row ? this.standing(row) : null;
+  }
+
+  /** What an account was called when it last changed something while signed in, or `''`. */
+  private async nameOf(db: Db, subject: string | null): Promise<string> {
+    if (subject === null) return '';
+    const [last] = await db.query<{author_name: string}>(
+      'SELECT author_name FROM edit_log WHERE author_subject = $1 AND verified_via = \'jws\' AND author_name <> \'\' ORDER BY created_at DESC LIMIT 1', [subject],
+    );
+    return plainName(last?.author_name);
   }
 
   /** How things stand with the device behind a request or a stream, read anew. Null when what
@@ -178,6 +204,13 @@ export class Devices {
     return standing && standing.refused === null && standing.principal.subject === principal.subject && standing.principal.email === principal.email ? standing : null;
   }
 
+  /** What its app should offer, as {@link InstanceInfo.device}. */
+  async reach(principal: Principal, config: InstanceConfig): Promise<{everyPage: boolean; member: boolean}> {
+    const now = await this.now(principal, config);
+    const everyPage = now?.use === 'me' || now?.role === 'admin';
+    return {everyPage, member: everyPage || !!now?.role};
+  }
+
   /** Holds it as it is until the change at hand is stored. */
   async hold(tx: Db, principal: Principal): Promise<void> {
     await tx.query('SELECT 1 FROM devices WHERE id::text = $1 FOR SHARE', [principal.assertion?.kid ?? null]);
@@ -186,12 +219,13 @@ export class Devices {
   private async standing(row: DeviceRow, known?: InstanceConfig): Promise<DeviceStanding> {
     const config = known ?? await this.config(this.db);
     const {used_by: use, email, issuer} = row;
+    const here = await this.ownerHere();
     const subject = use === 'new' ? deviceSubject(row.id) : row.subject ?? deviceSubject(row.id);
     const refused = async (): Promise<DeviceStanding['refused']> => {
       if (row.ended_by !== null) return `device-${row.ended_by}`;
       if (config.ownerSubject === undefined) return 'device-no-owner';
       if ((use === 'me') !== (row.subject === config.ownerSubject)) return 'device-owner-changed';
-      if (await this.ownerHere() !== config.ownerSubject) return 'device-owner-signed-out';
+      if (here?.subject !== config.ownerSubject) return 'device-owner-signed-out';
       return use === 'person' && !(await this.hasAccess(this.db, row)) ? 'device-person-gone' : null;
     };
     return {
@@ -200,7 +234,9 @@ export class Devices {
       role: use === 'person' ? await this.role(this.db, row) : null,
       emailCounts: use === 'person' && email !== null && issuer === (config.emailAuthority ?? null),
       principal: {
-        kind: 'user', subject, issuer: issuer ?? '', name: row.person_name || row.name, ...(email ? {email} : {}),
+        // Everybody who opens a page sees this beside what was changed there. So it is never what
+        // the computer is called, nor what the owner called somebody new.
+        kind: 'user', subject, issuer: issuer ?? '', name: use === 'me' ? here?.name ?? '' : use === 'person' ? row.person_name : '', ...(email ? {email} : {}),
         verifiedVia: 'device', assertion: {kid: row.id},
       },
     };
@@ -209,7 +245,7 @@ export class Devices {
   private shown(row: DeviceRow, {refused, principal}: DeviceStanding): LibraryDevice {
     const seen = row.last_seen_at === null ? null : iso(row.last_seen_at);
     return {
-      id: row.id, name: row.name, use: row.used_by, subject: principal.subject, email: row.email, personName: row.person_name,
+      id: row.id, name: row.name, use: row.used_by, subject: principal.subject, email: row.email, personName: row.used_by === 'new' ? row.person_name : '',
       addedAt: iso(row.created_at), lastSeenAt: seen,
       active: refused === null && seen !== null && Date.now() - Date.parse(seen) < ACTIVE_MS,
       refused,
@@ -268,7 +304,7 @@ export class Devices {
       this.config(this.db), this.ownerHere(), this.db.query('SELECT 1 FROM devices WHERE door = $1 AND ended_at IS NULL LIMIT 1', [door]),
       this.db.query<{list: string}>('SELECT value->>\'id\' AS list FROM settings WHERE key = $1', [LIST_KEY]),
     ]);
-    const code = ownerSubject === undefined ? 'device-no-owner' : here !== ownerSubject ? 'device-owner-signed-out' : !some.length ? 'device-none' : null;
+    const code = ownerSubject === undefined ? 'device-no-owner' : here?.subject !== ownerSubject ? 'device-owner-signed-out' : !some.length ? 'device-none' : null;
     return {open: code === null, ...(code && {code}), list: row?.list ?? null};
   }
 
@@ -283,21 +319,22 @@ export class Devices {
     };
   }
 
-  /** Notes which account is signed in on the computer with the library, or that none is. */
-  async setOwnerHere(subject: string | null): Promise<void> {
+  /** Notes which account is signed in on the computer with the library, or that none is. Its
+   *  name is what the owner's other computers go by. */
+  async setOwnerHere(subject: string | null, name = ''): Promise<void> {
     if (subject === null) await this.db.query('DELETE FROM settings WHERE key = $1', [OWNER_HERE_KEY]);
     else {
       await this.db.query(
         'INSERT INTO settings (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
-        [OWNER_HERE_KEY, JSON.stringify({subject})],
+        [OWNER_HERE_KEY, JSON.stringify({subject, name: plainName(name)})],
       );
     }
     this.changed();
   }
 
-  private async ownerHere(): Promise<string | null> {
-    const [row] = await this.db.query<{subject: string | null}>('SELECT value->>\'subject\' AS subject FROM settings WHERE key = $1', [OWNER_HERE_KEY]);
-    return row?.subject ?? null;
+  private async ownerHere(db: Db = this.db): Promise<{subject: string | null; name: string | null} | null> {
+    const [row] = await db.query<{subject: string | null; name: string | null}>('SELECT value->>\'subject\' AS subject, value->>\'name\' AS name FROM settings WHERE key = $1', [OWNER_HERE_KEY]);
+    return row ?? null;
   }
 
   /** Notes that it was here, at most once a minute. */
@@ -310,10 +347,10 @@ export class Devices {
 }
 
 /** Somebody who was known by their address has signed in: their devices follow the account. */
-export const claimDevices = async (tx: Db, subject: string, email: string, issuer: string): Promise<void> => {
+export const claimDevices = async (tx: Db, {subject, name}: Principal, email: string, issuer: string): Promise<void> => {
   await tx.query(
-    'UPDATE devices SET subject = $1 WHERE used_by = \'person\' AND subject IS NULL AND ended_at IS NULL AND lower(email) = $2 AND issuer = $3',
-    [subject, email, issuer],
+    'UPDATE devices SET subject = $1, person_name = $4 WHERE used_by = \'person\' AND subject IS NULL AND ended_at IS NULL AND lower(email) = $2 AND issuer = $3',
+    [subject, email, issuer, plainName(name)],
   );
 };
 

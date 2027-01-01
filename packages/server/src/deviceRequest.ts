@@ -31,7 +31,8 @@ export interface DoorEnv {
 export const takesMarks = (fetch: Fetch, door: 'socket' | 'port'): Fetch =>
   (request, env) => fetch(request, {...env, door} satisfies DoorEnv);
 
-const WHY: Record<DeviceRefusal | 'device-mark' | 'door-not-started', {status: 401 | 403 | 503; error: string}> = {
+const WHY: Record<DeviceRefusal | 'device-mark' | 'door-not-started' | 'device-again', {status: 401 | 403 | 503; error: string}> = {
+  'device-again': {status: 503, error: 'who uses this computer was being settled; ask again'},
   'device-mark': {status: 401, error: 'this request didn\'t come in the way it says'},
   'door-not-started': {status: 503, error: 'the library doesn\'t know yet which app holds it'},
   'device-unknown': {status: 401, error: 'this computer may not connect to the library'},
@@ -43,8 +44,8 @@ const WHY: Record<DeviceRefusal | 'device-mark' | 'door-not-started', {status: 4
   'device-not-here': {status: 403, error: 'this is only done on the computer that keeps the library'},
 };
 
-const refuse = (c: Context<AppEnv>, code: keyof typeof WHY): Response =>
-  c.json({error: WHY[code].error, code}, WHY[code].status, {'cache-control': 'no-store'});
+export const refuse = (c: Context<AppEnv>, code: keyof typeof WHY): Response =>
+  c.json({error: WHY[code].error, code}, WHY[code].status, {'cache-control': 'no-store', ...(code === 'device-again' && {'retry-after': '1'})});
 
 /** The answer to a device that asks for something within a route it may use. */
 export const notForDevices = (c: Context<AppEnv>): Response => refuse(c, 'device-not-here');
@@ -121,7 +122,8 @@ export function deviceGuard(
   return async (c, next) => {
     const presented = c.req.header(DEVICE_MARK_HEADER);
     const callFrom = c.req.header(DOOR_CALL_HEADER);
-    const call = `${c.req.method} ${c.req.path}`;
+    // HEAD is answered by what answers GET.
+    const call = `${c.req.method === 'HEAD' ? 'GET' : c.req.method} ${c.req.path}`;
     if (presented === undefined && callFrom === undefined) return DOOR_CALLS.test(call) ? refuse(c, 'device-mark') : next();
     if (presented === undefined) return fromDoor(c, call, callFrom!, next);
     const target = markedTarget(c);
@@ -152,13 +154,23 @@ export function deviceGuard(
       c.req.raw = new Request(c.req.raw, {body: body.pipeThrough(last), duplex: 'half'} as RequestInit);
     }
     await next();
-    if (ended) {
+    if (ended || [401, 403, 404].includes(c.res.status)) {
+      // Whoever uses it may have signed in for the first time meanwhile: then it is allowed, but
+      // under their account, and only has to ask again.
       const now = await store.devices.byKey(mark, key);
-      c.res = undefined;
-      c.res = refuse(c, now?.refused ?? 'device-removed');
-      return;
+      const why = !now ? 'device-unknown' : now.refused ?? (ended || now.principal.subject !== principal.subject ? 'device-again' : null);
+      if (why) {
+        void c.res.body?.cancel().catch(() => undefined);
+        c.res = undefined;
+        c.res = refuse(c, why);
+        return;
+      }
     }
-    if (c.res.body) {
+    if (c.req.method === 'HEAD') {
+      // Nobody reads what would follow.
+      void c.res.body?.cancel().catch(() => undefined);
+      c.res = new Response(null, c.res);
+    } else if (c.res.body) {
       const still = async (): Promise<boolean> => {
         if (!await store.devices.now(principal)) return false;
         void store.devices.seen(id).catch(() => undefined);
