@@ -28,6 +28,11 @@ import {ChevronUpDownIcon, Cog6ToothIcon, PlusIcon} from '@heroicons/react/24/ou
 import {CheckIcon, GlobeIcon} from '@radix-ui/react-icons';
 import {Trash2, Cloud} from 'lucide-react';
 import {LibraryStatusDot} from '@/components/LibraryStatusDot';
+import {useListedLibraries} from '@/components/LibraryNames';
+import {useHereName, useLibraryLabel} from '@/lib/libraryName';
+import {useRemoveLibrary} from '@/lib/removedLibraries';
+import {isOwnSite, withHttps} from '@/lib/ownSite';
+import {cn} from '@/lib/utils';
 import {
   usePlatformCapabilities,
   useTranslation,
@@ -54,7 +59,10 @@ import {
  * under a "From your account" group, also those that were added on another device.
  */
 export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sidebar' | 'titlebar'}) {
-  const {libraries, library, selectLibrary, addLibrary, removeLibrary} = useLibrary();
+  const {library, selectLibrary, addLibrary} = useLibrary();
+  const libraries = useListedLibraries();
+  const labelOf = useLibraryLabel();
+  const removeLibrary = useRemoveLibrary();
   const {setHud} = useHud();
   const {t} = useTranslation();
   // Account is optional chrome — degrade (no "From your account" group) rather
@@ -72,8 +80,9 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     Boolean(forwardedHost) && ws.serverUrl === null;
   const servedLocalLabel = (ws: {serverUrl: string | null}): string | undefined =>
     servedSameOrigin && ws.serverUrl === null ? t('library.localNetwork') : undefined;
-  const nameFor = (ws: {serverUrl: string | null; name: string}): string =>
-    isForwardedLocal(ws) ? forwardedHost! : ws.name;
+  const hereName = useHereName();
+  const nameFor = (ws: Library): string =>
+    isForwardedLocal(ws) ? hereName ?? forwardedHost! : labelOf(ws);
 
   const [addOpen, setAddOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -94,6 +103,29 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     setChecking(false);
   };
   useEffect(() => () => asking.current?.abort(), []);
+
+  // The library somebody chose in the menu, while it is asked whether it is there, and when it
+  // isn't. Until it answers, the open one stays.
+  const [trying, setTrying] = useState<{id: string; answers?: 'no'} | null>(null);
+  const tryingNow = useRef<AbortController | null>(null);
+  const stopTrying = () => {
+    tryingNow.current?.abort();
+    tryingNow.current = null;
+    setTrying(null);
+  };
+  useEffect(() => () => tryingNow.current?.abort(), []);
+  const open = async (ws: Library) => {
+    stopTrying();
+    const mine = new AbortController();
+    tryingNow.current = mine;
+    setTrying({id: ws.id});
+    const answers = await libraryAnswers(ws.serverUrl!, mine.signal);
+    if (mine.signal.aborted) return;
+    if (answers === 'no') return setTrying({id: ws.id, answers});
+    stopTrying();
+    setMenuOpen(false);
+    selectLibrary(ws.id);
+  };
 
   const openForm = () => {
     stopAsking();
@@ -117,7 +149,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
 
   // The library is added first: the switch can replace everything here, this menu included.
   const connectTo = async (input: string, meta: {name: string; icon: string}) => {
-    const url = input.trim().replace(/\/+$/, '');
+    const url = withHttps(input.trim().replace(/\/+$/, ''));
     if (!url) {
       setError(t('library.urlRequired'));
       return;
@@ -154,7 +186,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     setServerUrlOverride(url);
   };
 
-  const typed = serverUrl.trim();
+  const typed = withHttps(serverUrl.trim());
   const submit = () => {
     if (!cantTell) return void connectTo(serverUrl, {name, icon});
     openOutside(typed);
@@ -173,22 +205,31 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   // One library needs nothing to tell it from others.
   const single = libraries.length === 1 && !hasAccountGroup;
 
+  const sayTrying = (): string =>
+    (trying?.answers === 'no' ? t('library.noAnswerFrom') : t('library.status.checking'));
+  const tried = trying && libraries.find((l) => l.id === trying.id);
+
   const renderRow = (ws: Library) => {
     const active = ws.id === library.id;
     const canRemove = !active && libraries.length > 1;
+    const says = trying?.id === ws.id && sayTrying();
     const outside = !active && ws.serverUrl !== null && opensInBrowser(ws.serverUrl);
     return (
       <DropdownMenuItem
         key={ws.id}
-        onSelect={() => {
+        onSelect={(event) => {
           if (outside) openOutside(ws.serverUrl!);
-          else selectLibrary(ws.id);
+          else if (active || ws.serverUrl === null) selectLibrary(ws.id);
+          else {
+            event.preventDefault(); // the menu stays until the library answers
+            void open(ws);
+          }
         }}
         onKeyDown={(e) => {
           if (canRemove && (e.key === 'Delete' || e.key === 'Backspace')) {
             e.preventDefault();
             e.stopPropagation();
-            removeLibrary(ws.id);
+            removeLibrary(ws);
           }
         }}
         className="group flex items-center gap-2"
@@ -208,8 +249,8 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
             )}
           </span>
           {!isForwardedLocal(ws) && !single && (
-            <span className="truncate text-xs text-muted-foreground">
-              {outside ? t('library.opensInBrowser') : servedLocalLabel(ws) ?? libraryHostLabel(ws.serverUrl)}
+            <span className={cn('text-xs text-muted-foreground', says ? 'whitespace-normal' : 'truncate')}>
+              {says ? says : outside ? t(isOwnSite(ws, libraries) ? 'library.yoursInBrowser' : 'library.opensInBrowser') : servedLocalLabel(ws) ?? libraryHostLabel(ws.serverUrl)}
             </span>
           )}
         </span>
@@ -224,10 +265,10 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           // width used to position the status dot immediately before it.
           <span className="relative h-6 w-6 shrink-0">
             <MenuRowButton
-              aria-label={t('library.removeLibrary', {name: ws.name})}
+              aria-label={t('library.removeLibrary', {name: nameFor(ws)})}
               title={t('common.remove')}
               className="absolute inset-0"
-              onClick={() => removeLibrary(ws.id)}
+              onClick={() => removeLibrary(ws)}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </MenuRowButton>
@@ -239,7 +280,13 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
 
   return (
     <>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenu
+        open={menuOpen}
+        onOpenChange={(next) => {
+          if (!next) stopTrying();
+          setMenuOpen(next);
+        }}
+      >
         <DropdownMenuTrigger asChild>
           {variant === 'titlebar' ? (
             <Button
@@ -273,6 +320,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           )}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-72">
+          <span role="status" className="sr-only">{tried && sayTrying()}</span>
           {hasAccountGroup ? (
             <>
               <DropdownMenuLabel>{t('library.onThisDevice')}</DropdownMenuLabel>

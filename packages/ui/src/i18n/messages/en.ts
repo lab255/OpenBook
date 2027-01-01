@@ -1197,7 +1197,7 @@ export const en = {
     connectButton: 'Connect',
     urlUnsafe: __OB_SAFE_EXPORT_VIEWER__ ? 'Enter an http:// or https:// server URL.' : 'An address starts with http:// or https://.',
     mixedContentBlocked: __OB_SAFE_EXPORT_VIEWER__ ? 'This app is served over https, so it can’t reach a plain http:// address. Use the server’s https:// forwarding address instead.' : 'This app can’t open an address that starts with http://, so it opens in the browser.',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {nameOptional: string; noAnswer: string; cantTell: string; notStored: string; opensInBrowser: string; openInBrowser: string; webAddress: string} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {nameOptional: string; noAnswer: string; cantTell: string; notStored: string; opensInBrowser: string; openInBrowser: string; webAddress: string; removed: string; noAnswerFrom: string; yoursInBrowser: string; nameOnYourDevices: string; nameHere: string; nameForAll: string; nameByOwner: string; nameWhenOpen: string; nameFailed: string} : {
       nameOptional: 'Name (optional)',
       noAnswer: 'No library answers at this address. Check the address, and that OpenBook is open on that computer.',
       cantTell: 'OpenBook can’t tell whether a library answers at this address. You can open it in the browser instead.',
@@ -1205,6 +1205,15 @@ export const en = {
       opensInBrowser: 'Opens in the browser',
       openInBrowser: 'Open in the browser',
       webAddress: 'You sign in to this library in the browser, so it opens there.',
+      removed: '“{name}” removed',
+      noAnswerFrom: 'Can’t reach it. That computer may be asleep or offline, or OpenBook isn’t open there.',
+      yoursInBrowser: 'Your library · Opens in the browser',
+      nameOnYourDevices: 'Only you see this name, on all your devices.',
+      nameHere: 'Only you see this name, on this device.',
+      nameForAll: 'Everyone who belongs to this library sees this name.',
+      nameByOwner: 'Only the owner can change this name.',
+      nameWhenOpen: 'Open this library to change its name.',
+      nameFailed: 'The name couldn’t be saved. Try again.',
     }),
     fromAccount: 'From your account',
     onThisDevice: 'On this device',
@@ -1228,8 +1237,7 @@ export const en = {
     active: 'Active',
     thisDeviceHint: 'This device — always available. It can’t be removed or pointed at another server.',
     addTitle: 'Add a library',
-    removeTitle: 'Remove {name}?',
-    removeBody: 'This only removes it from this device’s library list. The server and its data are untouched.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {removeTitle: 'Remove {name}?', removeBody: 'This only removes it from this device’s library list. The server and its data are untouched.'} : {}),
   },
   ai: {
     transcription: {

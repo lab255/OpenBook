@@ -1,5 +1,5 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {act, cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
 import {ROW_BUTTON_ON_TOUCH} from '@/components/ui/menu-app-classes';
 import LibrarySelectMenu from '../LibrarySelectMenu';
@@ -124,27 +124,32 @@ describe('the button that removes a library', () => {
     openMenu();
     return screen.getByRole('button', {name: 'Remove Remote Library'});
   };
-  const removedOnly = (): void => {
+  beforeEach(() => vi.stubGlobal('fetch', async () => new Response('ok')));
+  /** A library that answers would be open by now. */
+  const answered = () => act(() => new Promise<void>((done) => void setTimeout(done, 20)));
+  const removedOnly = async (): Promise<void> => {
+    await answered();
     expect(removeLibrary.mock.calls).toEqual([[remoteLibrary.id]]);
     expect(selectLibrary).not.toHaveBeenCalled();
     expect(screen.getByRole('menu')).toBeTruthy();
   };
 
-  it.each(['mouse', 'touch'])('removes it and doesn’t open it when pressed (%s)', (pointerType) => {
+  it.each(['mouse', 'touch'])('removes it and doesn’t open it when pressed (%s)', async (pointerType) => {
     pressOn(removeButton(), pointerType);
-    removedOnly();
+    await removedOnly();
   });
 
-  it.each(['Enter', ' '])('does the same with the key “%s”', (key) => {
+  it.each(['Enter', ' '])('does the same with the key “%s”', async (key) => {
     const button = removeButton();
     button.focus();
     // The browser clicks a button unless somebody has taken the key.
     if (fireEvent.keyDown(button, {key})) fireEvent.click(button);
-    removedOnly();
+    await removedOnly();
   });
 
-  it('does nothing when a press that began elsewhere ends on it', () => {
+  it('does nothing when a press that began elsewhere ends on it', async () => {
     fireEvent.pointerUp(removeButton(), {pointerType: 'mouse', button: 0});
+    await answered();
     expect(removeLibrary).not.toHaveBeenCalled();
     expect(selectLibrary).not.toHaveBeenCalled();
   });
@@ -155,21 +160,22 @@ describe('the button that removes a library', () => {
     fireEvent.pointerDown(button, {pointerType: 'mouse', button: 0});
     fireEvent.pointerUp(row, {pointerType: 'mouse', button: 0});
     fireEvent.click(row); // the browser clicks what holds both places
+    await answered();
     expect(removeLibrary).not.toHaveBeenCalled();
     expect(selectLibrary).not.toHaveBeenCalled();
-    await new Promise((done) => void setTimeout(done));
     pressOn(row, 'mouse');
-    expect(selectLibrary).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(selectLibrary).toHaveBeenCalledTimes(1));
   });
 
   it('can be pressed where nothing hovers', () => {
     expect(removeButton().className).toContain(ROW_BUTTON_ON_TOUCH);
   });
 
-  it('leaves the rest of the row to open it', () => {
+  it('leaves the rest of the row to open it', async () => {
+    vi.stubGlobal('fetch', async () => new Response('ok'));
     openMenu();
     pressOn(screen.getByText('Remote Library'), 'mouse');
-    expect(selectLibrary.mock.calls).toEqual([[remoteLibrary.id]]);
+    await waitFor(() => expect(selectLibrary.mock.calls).toEqual([[remoteLibrary.id]]));
     expect(removeLibrary).not.toHaveBeenCalled();
   });
 });
@@ -197,6 +203,12 @@ describe('LibrarySelectMenu rows', () => {
     expect(selectLibrary).not.toHaveBeenCalled();
   });
 
+  it('says which web address is the person’s own', () => {
+    libraries = [{...library, ownAddresses: ['recipes']}, {...remoteLibrary, serverUrl: 'https://recipes.book.cloud'}, {...remoteLibrary, id: 'r2', serverUrl: 'https://other.book.cloud'}] as typeof libraries;
+    openMenu();
+    expect(screen.getAllByText(/InBrowser/).map((line) => line.textContent)).toEqual(['library.yoursInBrowser', 'library.opensInBrowser']);
+  });
+
   it('opens a web address in the browser and stays here', () => {
     libraries = [library, {...remoteLibrary, serverUrl: 'https://recipes.book.cloud'}];
     openMenu();
@@ -204,6 +216,38 @@ describe('LibrarySelectMenu rows', () => {
     expect(openSignIn).toHaveBeenCalledWith('https://recipes.book.cloud');
     expect(selectLibrary).not.toHaveBeenCalled();
     expect(getServerUrlOverride()).toBeNull();
+  });
+});
+
+describe('a library that is chosen in the menu', () => {
+  const choose = (): void => {
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', {name: /Remote Library/}));
+  };
+
+  it('opens only if it answers; else the menu stays and says so', async () => {
+    vi.stubGlobal('fetch', async () => { throw new TypeError('Failed to fetch'); });
+    choose();
+    expect(screen.getByRole('status').textContent).toBe('library.status.checking');
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('library.noAnswerFrom'));
+    expect(screen.getByRole('menuitem', {name: /Remote Library.*library\.noAnswerFrom/})).toBeTruthy();
+    expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t open any more once the menu was closed', async () => {
+    let respond: (answer: Response) => void = () => undefined;
+    vi.stubGlobal('fetch', () => new Promise((resolve) => { respond = resolve; }));
+    choose();
+    fireEvent.keyDown(screen.getByRole('menu'), {key: 'Escape'});
+    respond(new Response('ok'));
+    await new Promise((done) => void setTimeout(done));
+    expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
+  it('shows the name it gave itself until somebody gave it another one here', () => {
+    libraries = [library, {...remoteLibrary, name: 'example.com', ownName: 'Recipes'}, {...remoteLibrary, id: 'r2', ownName: 'Recipes'}] as typeof libraries;
+    openMenu();
+    expect(screen.getAllByRole('menuitem').slice(1, 3).map((row) => row.textContent)).toEqual([expect.stringContaining('Recipes'), expect.stringContaining('Remote Library')]);
   });
 });
 

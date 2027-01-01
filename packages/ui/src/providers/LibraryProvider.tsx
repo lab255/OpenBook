@@ -8,8 +8,10 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {getServerUrlOverride, onServerOverrideChange, setServerUrlOverride} from '@book.dev/sdk';
+import {getServerToken, getServerUrlOverride, onServerOverrideChange, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
 import {forgetServer} from '@/lib/forgetServer';
+import {isSameLibrary, withHttps} from '@/lib/ownSite';
+import {answerAbout} from '@/lib/signInServers';
 
 /**
  * A library is a named connection to a server. Switching libraries re-points
@@ -27,6 +29,22 @@ export interface Library {
   onlyOpen?: true;
   /** From an earlier version, and not known to the account. It gets it once somebody edits it. */
   onlyHere?: true;
+  /** What the library calls itself. It shows until somebody gives the entry another name. */
+  ownName?: string;
+  /** Noted in the entry without an address: the person's own web addresses that came on the
+   *  list by themselves. One that isn't there any more was removed. */
+  ownAddresses?: string[];
+}
+
+/** A library that was taken off the list, with all that is needed to put it back. It is only
+ *  ever kept in memory, as it has the access key. */
+export interface RemovedLibrary {
+  library: Library;
+  /** The ids of the list it was on, in their order. */
+  order: string[];
+  person: string | null;
+  token: string | null;
+  sayAgain: () => void;
 }
 
 export interface LibraryContext {
@@ -38,8 +56,13 @@ export interface LibraryContext {
   selectLibrary: (id: string) => void;
   /** Add a library and return it. */
   addLibrary: (input: {name: string; serverUrl: string | null; icon?: string}) => Library;
-  /** Remove a library (the active one and the last one can't be removed). */
-  removeLibrary: (id: string) => void;
+  /** Remove a library (the active one and the last one can't be removed). Returns what
+   *  {@link restoreLibrary} needs, if it was removed. */
+  removeLibrary: (id: string) => RemovedLibrary | undefined;
+  /** Puts it back as it was, for the person who removed it. */
+  restoreLibrary: (removed: RemovedLibrary) => void;
+  /** Notes what a library at this address calls itself, or that it has no name. */
+  noteOwnName: (serverUrl: string, name: string | null) => void;
   /** Edit a library's name/icon/url in place. */
   updateLibrary: (id: string, patch: Partial<Omit<Library, 'id'>>) => void;
   /** Show another list (another account's, or the one its server has now). Always keeps a
@@ -58,6 +81,10 @@ export interface ListKeeper {
   write: (list: Library[]) => void;
   /** The addresses on all lists that are stored on this device. */
   addresses: () => Array<string | null>;
+  /** Whose list it is. Null while nobody is signed in. */
+  person: () => string | null;
+  /** The same person, as `issuer#subject`, by which their answers about servers are kept. */
+  answersAs: () => string | null;
 }
 
 // Persisted storage key for the library/server list. With accounts, each has a list of its
@@ -73,6 +100,9 @@ export const LOCAL_LIBRARY: Library = {
   name: 'My Library',
   serverUrl: null,
 };
+
+/** The list before several were removed in a row: each of them goes back to its place in that. */
+let orderBefore: string[] = [];
 
 const sameTarget = (a: string | null, b: string | null): boolean => (a ?? null) === (b ?? null);
 
@@ -180,6 +210,7 @@ export const LibraryContext = createContext<LibraryContext>({
   selectLibrary: () => undefined,
   addLibrary: () => LOCAL_LIBRARY,
   removeLibrary: () => undefined,
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Pick<LibraryContext, 'restoreLibrary' | 'noteOwnName'> : {restoreLibrary: () => undefined, noteOwnName: () => undefined}),
   updateLibrary: () => undefined,
   replaceLibraries: () => [],
 });
@@ -265,30 +296,65 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
 
   const addLibrary = useCallback(
     (input: {name: string; serverUrl: string | null; icon?: string}): Library => {
-      const serverUrl = input.serverUrl?.trim() || null;
+      const typed = withHttps(input.serverUrl?.trim() ?? '') || null;
       const name = input.name.trim();
       const icon = input.icon?.trim();
       const id = makeId();
-      let lib: Library = {id, icon: icon || '📓', name: name || libraryHostLabel(serverUrl), serverUrl};
+      let lib: Library = {id, icon: icon || '📓', name: name || libraryHostLabel(typed), serverUrl: typed};
+      // A library is on the list once, also under another name of its web address.
+      const find = (list: Library[]) => (typed === null ? undefined : list.find((l) => l.serverUrl === typed) ?? list.find((l) => isSameLibrary(l, lib)));
+      const old = find(latest());
+      // The open one stays at its address, and what is stored for that stays in use.
+      const serverUrl = old && old.serverUrl === getServerUrlOverride() ? old.serverUrl : typed;
       change((list) => {
-        // An address is on the list once.
-        const known = serverUrl === null ? undefined : list.find((l) => l.serverUrl === serverUrl);
+        const known = find(list);
         if (!known) return [...list, lib];
-        lib = {id: known.id, icon: icon || known.icon, name: name || known.name, serverUrl};
+        lib = {...known, onlyOpen: undefined, onlyHere: undefined, icon: icon || known.icon, name: name || known.name, serverUrl};
         return list.map((l) => (l === known ? lib : l));
-      });
+      }, old && old.serverUrl !== serverUrl ? old.id : undefined);
       return lib;
     },
-    [change],
+    [change, latest],
   );
 
   const removeLibrary = useCallback(
-    (id: string) => {
-      if (id === currentId) return;
-      change((list) => (list.length <= 1 ? list : list.filter((l) => l.id !== id)), id);
+    (id: string): RemovedLibrary | undefined => {
+      if (id === currentId) return undefined;
+      let removed: RemovedLibrary | undefined;
+      change((list) => {
+        const index = list.findIndex((l) => l.id === id);
+        if (index < 0 || list.length <= 1) return list;
+        const {serverUrl} = list[index];
+        const ids = list.map((l) => l.id);
+        if (JSON.stringify(orderBefore.filter((one) => ids.includes(one))) !== JSON.stringify(ids)) orderBefore = ids;
+        removed = {library: list[index], order: orderBefore, person: keeper.current?.person() ?? null, token: getServerToken(serverUrl), sayAgain: answerAbout(keeper.current?.answersAs() ?? null, serverUrl)};
+        return list.filter((l) => l.id !== id);
+      }, id);
+      return removed;
     },
     [change, currentId],
   );
+
+  const restoreLibrary = useCallback(({library: entry, order, person, token, sayAgain}: RemovedLibrary): void => {
+    if (person !== (keeper.current?.person() ?? null)) return;
+    change((list) => {
+      const kept = list.filter((l) => !l.onlyOpen || l.serverUrl !== entry.serverUrl);
+      if (kept.some((l) => l.id === entry.id || isSameLibrary(l, entry))) return list;
+      const ahead = order.slice(0, order.indexOf(entry.id));
+      const at = kept.reduce((after, l, i) => (ahead.includes(l.id) ? i + 1 : after), 0);
+      return [...kept.slice(0, at), entry, ...kept.slice(at)];
+    });
+    // The rest belongs to exactly this address. A key that was typed since is newer.
+    if (!latest().some((l) => l.serverUrl === entry.serverUrl && !l.onlyOpen)) return;
+    if (token && !getServerToken(entry.serverUrl)) setServerToken(entry.serverUrl, token);
+    sayAgain();
+  }, [change, latest]);
+
+  const noteOwnName = useCallback((serverUrl: string, name: string | null): void => {
+    const ownName = name ?? undefined;
+    if (!latest().some((l) => l.serverUrl === serverUrl && l.ownName !== ownName)) return;
+    change((list) => list.map((l) => (l.serverUrl === serverUrl ? {...l, ownName} : l)));
+  }, [change, latest]);
 
   const updateLibrary = useCallback((id: string, patch: Partial<Omit<Library, 'id'>>) => {
     // Whoever edits one that is listed only because it is open wants to keep it.
@@ -309,8 +375,8 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   }, [show]);
 
   const value = useMemo<LibraryContext>(
-    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries, keeper}),
-    [libraries, library, selectLibrary, addLibrary, removeLibrary, updateLibrary, replaceLibraries],
+    () => ({libraries, library, selectLibrary, addLibrary, removeLibrary, restoreLibrary, noteOwnName, updateLibrary, replaceLibraries, keeper}),
+    [libraries, library, selectLibrary, addLibrary, removeLibrary, restoreLibrary, noteOwnName, updateLibrary, replaceLibraries],
   );
 
   return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>;

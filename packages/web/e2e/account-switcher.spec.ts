@@ -128,3 +128,51 @@ test('onboarding nudge: dismissal sticks across reloads', {tag: ['@sharing']}, a
   await page.reload();
   await expect(page.locator('[data-onboarding-nudge]')).toHaveCount(0);
 });
+
+test('library menu: shows names and own web addresses, stays where nobody answers, and undoes a removal', {tag: ['@sharing']}, async ({ownerPage: page, ownerRequest}) => {
+  let settings: Record<string, unknown> = {librariesHeard: true, libraries: [
+    {id: 'local', icon: '🏡', name: 'My Library', serverUrl: null},
+    {id: 'workshop', icon: '🪚', name: 'Workshop', serverUrl: 'http://127.0.0.1:1'},
+  ]};
+  await page.route('https://account.book.pub/api/**', (route) => {
+    const {pathname} = new URL(route.request().url());
+    if (pathname === '/api/identity/token') return route.fulfill({status: 501, json: {}});
+    if (pathname === '/api/sites') return route.fulfill({json: {sites: [{prefix: 'recipes', host: 'recipes.book.cloud'}]}});
+    if (route.request().method() === 'PUT') settings = (route.request().postDataJSON() as {settings: typeof settings}).settings;
+    return route.fulfill({json: {settings, updatedAt: new Date().toISOString()}});
+  });
+  await page.addInitScript((accounts) => {
+    if (localStorage.getItem('openbook.accounts')) return;
+    localStorage.setItem('openbook.accounts', JSON.stringify(accounts));
+    localStorage.setItem('openbook.accounts.active', 'acct-personal');
+    localStorage.setItem('openbook.account.token.acct-personal', 'tok-personal');
+    localStorage.setItem('openbook.serverTokens', JSON.stringify({'http://127.0.0.1:1': 'workshop key'}));
+  }, ACCOUNTS.slice(0, 1));
+  try {
+    await page.goto('/');
+    await page.getByRole('button', {name: 'Settings'}).first().click();
+    await page.getByRole('button', {name: 'Libraries & servers'}).click();
+    const name = page.getByText('Everyone who belongs to this library sees this name.').locator('xpath=..').getByRole('textbox');
+    await name.fill('Reading Notes');
+    await name.press('Enter');
+    await expect.poll(async () => ((await (await ownerRequest.get('/api/instance')).json()) as {name?: string}).name).toBe('Reading Notes');
+    await page.keyboard.press('Escape');
+
+    await expect(page.getByText('Reading Notes', {exact: true})).toHaveCount(2); // in the sidebar and above the page
+    const trigger = page.getByRole('button', {name: /Reading Notes/});
+    await trigger.click();
+    await expect(page.getByRole('menuitem', {name: /recipes\.book\.cloud/})).toHaveCount(1);
+    const workshop = page.getByRole('menuitem', {name: /Workshop/});
+    await workshop.click();
+    await expect(workshop).toContainText('Can’t reach it.');
+    await expect(page.locator('button', {hasText: 'Reading Notes'}).first()).toBeAttached(); // still the open one
+
+    await workshop.press('Delete');
+    await expect(workshop).toHaveCount(0);
+    await page.getByRole('button', {name: 'Undo'}).click();
+    if (!await page.getByRole('menu').isVisible()) await trigger.click();
+    await expect(workshop).toBeVisible();
+  } finally {
+    await ownerRequest.put('/api/instance', {data: {name: null}});
+  }
+});

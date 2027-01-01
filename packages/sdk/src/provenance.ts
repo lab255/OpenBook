@@ -7,6 +7,7 @@
  */
 
 import {DEFAULT_ACCOUNT_URL} from './account.js';
+import {isBlank, plainName} from './names.js';
 import type {Jwks, Principal, RevocationSet, VerifiedVia} from './identity.js';
 import type {
   AgentEditsMode,
@@ -50,6 +51,13 @@ export interface TrustedIssuerConfig {
   revocations?: RevocationSet;
 }
 
+/** How many characters the name of a library may have. */
+export const LIBRARY_NAME_MAX = 60;
+
+/** The name of a library as one line in which everything can be seen, or '' if nothing can. */
+export const plainLibraryName = (raw: string, longest = Infinity): string =>
+  (isBlank(raw.replace(/\p{DI}/gu, '')) ? '' : plainName(raw, longest).trim());
+
 /** The instance's multi-user policy, persisted in the `settings` table. */
 export interface InstanceConfig {
   /** Refuse revision-less legacy page writes. Default off for cached clients. */
@@ -74,6 +82,8 @@ export interface InstanceConfig {
    * pre-STAB-5 config until the next boot's {@link ensureInstanceId} mints it.
    */
   instanceId?: string;
+  /** What its owner calls the library. Null or absent means that it has no name of its own. */
+  name?: string | null;
   /** The principal subject that administers this instance, once claimed. */
   ownerSubject?: string;
   trustedIssuers: TrustedIssuerConfig[];
@@ -256,6 +266,9 @@ export interface InstanceInfo {
    * absent on a pre-STAB-5 server / a test fixture — a connector then can't verify
    * identity and falls back to a reachability-only probe. */
   instanceId?: string | null;
+  /** The library's own name, or null if it has none. Only for its owner and its members: absent
+   *  for everybody else, and on a server that doesn't know names. */
+  name?: string | null;
   ownerSubject: string | null;
   /**
    * Whether this instance has an owner at all — WITHOUT saying who (PUB-1 / Sasha

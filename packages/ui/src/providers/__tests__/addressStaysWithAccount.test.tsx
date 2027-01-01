@@ -135,6 +135,7 @@ const accountService: typeof fetch = async (input, init) => {
     const claims = {aud: nameless ? undefined : aud, iss: ISSUER, sub: person, name: person, email: `${person}@example.com`, exp: Math.floor(Date.now() / 1000) + 3600};
     return answer(200, {identity: `${b64({alg: 'EdDSA', typ: 'JWT'})}.${b64(claims)}.sig`, expiresAt: new Date(claims.exp * 1000).toISOString()});
   }
+  if (pathname === '/api/sites' && init?.method !== 'POST') return answer(200, {sites: sites.filter((one) => one.owner === person).map((one) => ({...one, prefix: person}))});
   if (pathname === '/api/sites') {
     const keys = await mintSiteKeypair();
     const site = {id: `s${sites.length}`, host: `${person}.book.cloud`, publicKey: keys.publicKey, owner: person};
