@@ -5,10 +5,11 @@ import {afterEach, expect, it, vi} from 'vitest';
 import {HttpDataClient, isNetworkViewOnly, TITLE_PROPERTY_ID, type DatabaseProperty} from '@book.dev/sdk';
 import {DataProvider} from '@/data';
 import {RowValueCell} from '../RowValueCell';
-import {UnsavedMark, useUnsavedCell} from '../unsavedCells';
+import {KeptMark, UnsavedMark, useUnsavedCell} from '../unsavedCells';
 import {useDatabase} from '../useDatabase';
 import {ReadOnlyHere} from '@/lib/readOnlyHere';
 import {WhenEditable} from '@/components/WhenEditable';
+import {openForUnsaved} from '@/lib/unsavedPages';
 
 vi.mock('@/providers', async () => {
   const {t} = await import('@/i18n');
@@ -20,8 +21,10 @@ vi.mock('@/providers', async () => {
   };
 });
 
+let close = () => {};
 afterEach(() => {
   cleanup();
+  close();
   document.head.querySelector('style')?.remove();
   document.documentElement.classList.remove('ob-app');
 });
@@ -50,6 +53,7 @@ function Database() {
       {properties.map((property) => (
         <div key={property.id} data-testid={property.id}>
           <RowValueCell rowId="row" property={property} value={row.properties[property.id]} onChange={(value) => void db.setRowProperty('row', property.id, value)} />
+          <KeptMark rowId="row" propertyId={property.id} />
         </div>
       ))}
     </>
@@ -58,16 +62,19 @@ function Database() {
 
 async function open(answer: () => Promise<Response | void> = async () => {}): Promise<HttpDataClient> {
   const now = new Date(0).toISOString();
+  const row = {id: 'row', name: 'Title', properties: values, exports: {}, parentId: null, createdAt: now, updatedAt: now};
   const fetchImpl = async (input: string, init: RequestInit = {}) => {
     if ((init.method ?? 'GET') !== 'GET') {
       return await answer() ?? Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403});
     }
-    if (input.endsWith('/rows')) return Response.json([{id: 'row', name: 'Title', properties: values, exports: {}, parentId: null, createdAt: now, updatedAt: now}]);
+    if (input.endsWith('/rows')) return Response.json([row]);
+    if (input.includes('/api/pages/')) return Response.json(row);
     return Response.json({id: 'db', pageId: 'p', name: 'Tasks', schema: {properties, views: []}, rev: 1, createdAt: now, updatedAt: now});
   };
   const client = new HttpDataClient('http://mac.local:4319', undefined, {
     fetchImpl: fetchImpl as never, createLiveSource: () => ({addEventListener: () => {}, close: () => {}}),
   });
+  close = openForUnsaved({library: null, client, show: () => true, name: () => 'Title', offer: () => {}});
   render(<DataProvider client={client}><Database /></DataProvider>);
   await screen.findByTestId('text');
   return client;
@@ -79,7 +86,7 @@ const typeAndLeave = (id: string, value: string) => {
   fireEvent.change(field(id), {target: {value}});
   fireEvent.blur(field(id));
 };
-const marked = (): string[] => [...document.querySelectorAll('[data-unsaved]')].map((mark) => mark.closest('[data-testid]')!.getAttribute('data-testid')!);
+const marked = (): string[] => [...document.querySelectorAll('[data-unsaved], [data-kept]')].map((mark) => mark.closest('[data-testid]')!.getAttribute('data-testid')!);
 
 it.each<[string, () => void, () => unknown, unknown]>([
   ['text', () => typeAndLeave('text', 'Lost?'), () => field('text').value, 'Lost?'],
@@ -129,8 +136,8 @@ it.each<[string, (value: string) => void, () => unknown]>([
   const [first, second] = id === 'text' ? ['One', 'Two'] : ['rename', 'rename again'];
   put(first);
   put(second);
-  // The names of one row go one after the other.
-  await waitFor(() => expect(refusals).toHaveLength(id === 'text' ? 2 : 1));
+  // They go one after the other.
+  await waitFor(() => expect(refusals).toHaveLength(1));
   for (const which of [0, 1]) {
     await waitFor(() => expect(refusals.length).toBeGreaterThan(which));
     await act(async () => refusals[which]());
@@ -166,14 +173,12 @@ it.each([
   await open(() => new Promise((resolve) => answers.push(resolve)));
   const saveOlder = () => act(async () => answers[0](Response.json({id: 'row'})));
   put();
-  // The names of one row go one after the other, so there the older one is always answered first.
-  await waitFor(() => expect(answers).toHaveLength(id === 'text' ? 2 : 1));
-  if (id === 'title') await saveOlder();
+  // They go one after the other, so the older one is always answered first.
+  await waitFor(() => expect(answers).toHaveLength(1));
+  await saveOlder();
   await waitFor(() => expect(answers).toHaveLength(2));
   await act(async () => answers[1](Response.json({error: 'you do not have write access to this page'}, {status: 403})));
   await waitFor(() => expect(marked()).toEqual([id]));
-  if (id === 'text') await saveOlder();
-  expect(marked()).toEqual([id]);
   expect(shown()).toBe(expected);
 });
 

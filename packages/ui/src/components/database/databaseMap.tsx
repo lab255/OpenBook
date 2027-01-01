@@ -9,8 +9,10 @@ import {
   type DatabaseView as DbView,
 } from '@book.dev/sdk';
 import {readPageIcon} from '@/lib/pageIcon';
+import {lastPerson} from '@/lib/person';
 import {PageIcon} from '@/components/PageIcon';
 import type {UseDatabase} from './useDatabase';
+import {RowName} from './unsavedCells';
 import {dotStyle, swatchHex} from './databaseColors';
 import {RowChips, RowContextMenu} from './databaseLayouts';
 import {cachedGeocode, geocodeAddress, locationFromGeocode} from './geocode';
@@ -158,10 +160,12 @@ const UnplacedRows: React.FC<{
     setBusy(true);
     setNote(null);
     let placed = 0;
+    const person = __OB_SAFE_EXPORT_VIEWER__ ? null : lastPerson();
     for (const row of rows) {
       const address = addressOf(row);
       if (!address) continue;
       const coords = await geocodeAddress(address); // serialised: respects OSM's rate policy
+      if (!__OB_SAFE_EXPORT_VIEWER__ && lastPerson() !== person) break; // somebody else didn't ask for this
       if (coords) {
         await db.setRowProperty(row.id, geoProp.id, locationFromGeocode(address, coords));
         placed += 1;
@@ -203,7 +207,7 @@ const UnplacedRows: React.FC<{
                 className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-sm transition-colors hover:bg-hover"
               >
                 <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
-                <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
+                <RowName row={row} />
                 {chipProps.length > 0 && (
                   <span className="ml-1 min-w-0 flex-1 overflow-hidden">
                     <RowChips row={row} properties={chipProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />

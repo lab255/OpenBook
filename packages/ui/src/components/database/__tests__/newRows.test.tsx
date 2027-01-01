@@ -442,6 +442,18 @@ describe('a typed name that isn’t saved', () => {
   });
 });
 
+it('shows a row without a name where it was added when it isn’t saved, and adds it when asked', async () => {
+  const {library} = await setup({view: {...table, groupByPropertyId: 'status'} as unknown as DatabaseView, rows: [row('a', 'Old', {status: 'done'})]});
+  library.refuses.add('');
+  await act(async () => { fireEvent.click(title('a').closest('tbody')!.querySelector('[data-new-row]')!); });
+  const waiting = await waitFor(() => document.querySelector<HTMLElement>('[data-unsaved-name]')!);
+  expect(waiting.textContent).toContain('Untitled');
+  library.refuses.clear();
+  await act(async () => { fireEvent.click(within(waiting).getAllByRole('button', {name: /Try again/})[0]); });
+  await waitFor(() => expect(library.rows[library.rows.length - 1]).toMatchObject({name: null, properties: {status: 'done'}}));
+  expect(document.querySelector('[data-unsaved-name]')).toBeNull();
+});
+
 describe('a new name for a row that isn’t saved', () => {
   const rename = async (id: string, name: string) => {
     act(() => title(id).focus());
@@ -868,6 +880,19 @@ describe('several names that aren’t saved', () => {
     await happens();
     await waitFor(() => expect([...library.names()].sort()).toEqual(expect.arrayContaining([...saved].sort())));
     await waitFor(() => expect(unsaved()).toEqual([]));
+  });
+
+  it('don’t take the cursor from a new row when they are all saved at once', async () => {
+    const {library} = await failing();
+    library.refuses.clear();
+    // The rows are read again for each of them. The first answer is out of date when it comes.
+    let read = 0;
+    const list = library.client.listRows.bind(library.client);
+    library.client.listRows = async (id) => { await new Promise((done) => setTimeout(done, read++ ? 1200 : 100)); return list(id); };
+    fireEvent.click(newRow());
+    await waitFor(() => expect(library.rows).toHaveLength(5));
+    const made = library.rows.find((one) => one.name === null)!.id;
+    await waitFor(() => expect(document.activeElement).toBe(title(made)), {timeout: 4000});
   });
 
   it('are tried again after a while when nothing says that the library is back', async () => {

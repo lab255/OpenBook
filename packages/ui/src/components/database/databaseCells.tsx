@@ -846,6 +846,9 @@ const LinkCell: React.FC<Pick<PropertyValueCellProps, 'property' | 'value' | 'pl
   );
 };
 
+const placeTexts = ({lat, lng, label, address}: Partial<LocationValue>): string =>
+  JSON.stringify([lat != null ? String(lat) : '', lng != null ? String(lng) : '', label ?? '', address ?? '']);
+
 /**
  * A `location` cell: a coordinate point with an optional label and source
  * address. The cell summarises the place; a popover edits the four fields. The
@@ -861,10 +864,25 @@ const LocationCell: React.FC<Pick<PropertyValueCellProps, 'value' | 'onChange' |
   const [label, setLabel] = useState(stored.label ?? '');
   const [address, setAddress] = useState(stored.address ?? '');
 
+  // Fields that nobody typed in follow the value, and save nothing. `texts` is what they held when
+  // they stood for the value `of`. An exported document does without: nobody else changes it. Each
+  // build has the hook or not, so their order never changes.
+  const stand = __OB_SAFE_EXPORT_VIEWER__ ? null : useState({of: placeTexts(stored), texts: placeTexts(stored)});
+  const texts = __OB_SAFE_EXPORT_VIEWER__ ? '' : JSON.stringify([lat, lng, label, address]);
+  if (!__OB_SAFE_EXPORT_VIEWER__ && stand![0].texts === texts && stand![0].of !== placeTexts(stored)) {
+    setLat(stored.lat != null ? String(stored.lat) : '');
+    setLng(stored.lng != null ? String(stored.lng) : '');
+    setLabel(stored.label ?? '');
+    setAddress(stored.address ?? '');
+    stand![1]({of: placeTexts(stored), texts: placeTexts(stored)});
+  }
+
   const commit = (): void => {
+    if (!__OB_SAFE_EXPORT_VIEWER__ && stand![0].texts === texts) return;
     const nlat = Number(lat);
     const nlng = Number(lng);
     if (lat.trim() === '' && lng.trim() === '') {
+      if (!__OB_SAFE_EXPORT_VIEWER__) stand![1]({of: placeTexts({}), texts});
       onChange(null);
       return;
     }
@@ -875,6 +893,7 @@ const LocationCell: React.FC<Pick<PropertyValueCellProps, 'value' | 'onChange' |
       ...(label.trim() ? {label: label.trim()} : {}),
       ...(address.trim() ? {address: address.trim()} : {}),
     };
+    if (!__OB_SAFE_EXPORT_VIEWER__) stand![1]({of: placeTexts(next), texts});
     onChange(next);
   };
 

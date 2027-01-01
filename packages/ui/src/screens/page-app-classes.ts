@@ -146,6 +146,15 @@ export const UNSAVED_NAME = {
   action: 'relative shrink-0 aria-disabled:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
 };
 
+/** A value of a row that isn't saved yet: in red, and with "Try again" over the end of its cell,
+ *  or before the button that some cells have there. */
+export const KEPT_VALUE = {
+  cell: 'relative has-[[data-kept]]:text-destructive',
+  mark: 'absolute right-0.5 top-1/2 flex -translate-y-1/2 rounded-md bg-background print:hidden',
+  markPinned: 'absolute right-7 top-1/2 flex -translate-y-1/2 rounded-md bg-background print:hidden',
+  retry: 'ob-hit text-destructive hover:text-destructive',
+};
+
 /** The page's own text, above its database. While that is one line of text, it sits close
  *  under the title, so an empty page has no gap there. The line keeps its height: focus
  *  must not move the database. Read-only pages hide an empty line anyway. */

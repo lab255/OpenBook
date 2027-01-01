@@ -21,6 +21,8 @@ export function saveWhenPageCloses(): () => void {
   const save = () => { for (const id of unsaved()) void flushPageSaves(id).catch(() => undefined); };
   const hide = () => { if (!leaving && document.visibilityState === 'hidden') save(); };
   const ask = (event: BeforeUnloadEvent) => {
+    // Without a connection, a field that is still being typed in is as unsaved as the rest.
+    if (!navigator.onLine) leaveField()();
     if (!unsaved().some((id) => !navigator.onLine || isPageStuck(id))) return;
     save(); // while they read the question
     event.preventDefault();

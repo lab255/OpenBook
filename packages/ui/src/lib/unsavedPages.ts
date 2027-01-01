@@ -30,6 +30,8 @@ export interface UnsavedPage {
   by: string | null | undefined;
   /** Empty: what the library's list says. */
   name: string;
+  /** The page that shows it, if that is another one: a row is shown in its table. */
+  on?: string;
   text?: UnsavedText;
   /** `names`: what the page was called before, and what was sent since. Any other name was given by
    *  somebody else, and stays. */
@@ -97,11 +99,12 @@ function tell(): void {
   const text = !here ? undefined : !last ? pages.some((one) => one.late) ? t('unsaved.others') : undefined
     : count > 1 ? t('unsaved.pages', {count})
       : last.page.library === here.library ? t('unsaved.page', {name: last.page.name || pageName(last.page.pageId)}) : t('unsaved.aPage');
-  const shown = count === 1 && last.page.library === here?.library && openPageIds().includes(last.page.pageId);
+  const shown = count === 1 && last.page.library === here?.library && openPageIds().includes(last.page.on ?? last.page.pageId);
   if (text === message?.text && shown === message?.shown) return;
   if (message) dismissToast(message.id);
   message = text === undefined ? undefined : {text, shown, id: showToast(!last || shown ? {message: text, durationMs: Infinity, keep: shown} : {message: text, actionLabel: t('unsaved.showNewPage'), durationMs: Infinity, keep: true, onAction: () => {
-    wanted = pages.map(({page}) => page).filter(isTheirs).pop() ?? null;
+    const page = pages.map((one) => one.page).filter(isTheirs).pop();
+    wanted = page ? {pageId: page.on ?? page.pageId, library: page.library} : null;
     if (wanted && wanted.library !== here?.library) setServerUrlOverride(wanted.library);
     else showWanted();
   }})};
