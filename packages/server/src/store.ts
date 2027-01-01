@@ -73,7 +73,7 @@ import {askerOf, assistantFor, emailKeyFor, emailKeyOf, isVisitor, namedAs, revi
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
-import {claimDevices, Devices, withoutDevice} from './devices';
+import {claimDevices, Devices, endingWith, withoutDevice} from './devices';
 import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import {isAgentApiEnabled, type AgentTokenRow} from './agentTokens';
 import {
@@ -4915,6 +4915,13 @@ export class PageStore {
     return this.deviceStore ??= new Devices(this.db, (db) => new PageStore(db).getInstanceConfig(), () => this.bumpAccess());
   }
 
+  /** The store for what somebody changes. What a device changes is stored only if the device is
+   *  still there once the rest is done, and it can't be removed before that is stored. */
+  as(by: Principal): PageStore {
+    if (by.verifiedVia !== 'device') return this;
+    return new PageStore(endingWith(this.db, (tx) => this.devices.hold(tx, by)), this.sharedState, this.agentRetryOwned, this.requireJsonRevision);
+  }
+
   // ── New pages, rows and databases that wait for a person ─────────────────────
 
   private proposalStore: Proposals | null = null;
@@ -6868,10 +6875,11 @@ export class PageStore {
           RETURNING s.page_id`,
         [email, authority, subject],
       );
-      await tx.query(
+      const joined = await tx.query(
         `DELETE FROM page_acl pa
           WHERE pa.email IS NOT NULL AND lower(pa.email) = $1 AND pa.issuer = $2
-            AND EXISTS (SELECT 1 FROM page_acl s WHERE s.page_id = pa.page_id AND s.subject = $3)`,
+            AND EXISTS (SELECT 1 FROM page_acl s WHERE s.page_id = pa.page_id AND s.subject = $3)
+          RETURNING pa.page_id`,
         [email, authority, subject],
       );
       const acls = await tx.query(
@@ -6882,7 +6890,7 @@ export class PageStore {
       );
       // A claim re-keys invited grants to the now-signed-in subject — its access
       // is live this same request, so invalidate the live read-gate cache too.
-      if (members.length > 0 || acls.length > 0 || merged.length > 0) {
+      if (members.length > 0 || acls.length > 0 || merged.length > 0 || joined.length > 0) {
         await claimDevices(tx, principal, email, authority);
         this.bumpAccess();
       }

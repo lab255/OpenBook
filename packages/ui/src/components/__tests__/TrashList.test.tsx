@@ -42,6 +42,15 @@ describe('trash row context menu', () => {
     expect(restore).toHaveBeenCalledTimes(2);
   });
 
+  it('offers only to restore where nothing is deleted for good', () => {
+    const trash = {items: [item], loading: false, busy: null, restore: vi.fn()} as unknown as TrashController;
+    render(<TrashList trash={trash} />);
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.contextMenu(screen.getByText('Trashed page'));
+    expect(screen.getAllByRole('menuitem').map(({textContent}) => textContent)).toEqual(['Restore']);
+    expect(screen.queryByRole('separator')).toBeNull();
+  });
+
   it('routes the destructive menu action through the confirm-backed purge handler', async () => {
     const purge = vi.fn().mockResolvedValue(undefined);
     const trash = {

@@ -181,7 +181,7 @@ export function useAllAppCommands(): AppCommand[] {
       },
       {
         id: 'import-content',
-        needs: 'change',
+        needs: 'manage',
         group: 'create',
         title: t('command.importContent'),
         keywords: 'import notion markdown bring content migrate upload zip',

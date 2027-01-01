@@ -72,15 +72,17 @@ export default function TrashList({trash, emptyLabel}: {trash: TrashController; 
                 >
                   <RotateCcw className="h-4 w-4" />
                 </IconButton>
-                <IconButton
-                  className={DANGER_HOVER}
-                  disabled={disabled}
-                  onClick={() => void purge(item)}
-                  aria-label={t('trash.purgeItem', {page: displayName(item.name)})}
-                  title={t('trash.deleteForever')}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </IconButton>
+                {purge && (
+                  <IconButton
+                    className={DANGER_HOVER}
+                    disabled={disabled}
+                    onClick={() => void purge(item)}
+                    aria-label={t('trash.purgeItem', {page: displayName(item.name)})}
+                    title={t('trash.deleteForever')}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </IconButton>
+                )}
               </li>
             </ContextMenuTrigger>
             <ContextMenuContent className={MENU_WIDTH_SM}>
@@ -88,15 +90,19 @@ export default function TrashList({trash, emptyLabel}: {trash: TrashController; 
                 <RotateCcw className="mr-2 h-4 w-4" />
                 {t('trash.restore')}
               </ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem
-                disabled={disabled}
-                onSelectAfterClose={() => void purge(item)}
-                className={MENU_DESTRUCTIVE_CLASS}
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                {t('trash.deleteForever')}
-              </ContextMenuItem>
+              {purge && (
+                <>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    disabled={disabled}
+                    onSelectAfterClose={() => void purge(item)}
+                    className={MENU_DESTRUCTIVE_CLASS}
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    {t('trash.deleteForever')}
+                  </ContextMenuItem>
+                </>
+              )}
             </ContextMenuContent>
           </ContextMenu>
         );

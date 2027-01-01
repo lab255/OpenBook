@@ -92,6 +92,27 @@ export class NoDeviceNow extends Error {
   }
 }
 
+/** A change that stopped because its device may no longer make it, or has to ask again under the
+ *  account of whoever uses it. The guard in `deviceRequest.ts` says which. */
+export class DeviceStopped extends HTTPException {
+  constructor() {
+    super(401, {message: 'the device may no longer connect'});
+  }
+}
+
+const isDeadlock = (error: unknown): boolean => (error as {code?: string} | null)?.code === '40P01';
+
+/** The database, for what a device changes: each transaction ends with `last`. */
+export const endingWith = (db: Db, last: (tx: Db) => Promise<void>): Db => ({
+  query: (text, params) => db.query(text, params),
+  begin: (run, options) => db.begin(async (tx) => {
+    const done = await run(tx);
+    await last(tx);
+    return done;
+  }, options),
+  close: () => db.close(),
+});
+
 export class Devices {
   constructor(
     private readonly db: Db,
@@ -111,7 +132,7 @@ export class Devices {
     const name = plainName(input.name);
     const personName = use === 'new' ? plainName(whom.new) : '';
     if (!name || (use === 'new' && !personName)) throw new HTTPException(400, {message: 'a device needs a name, and so does somebody new'});
-    const row = await this.db.begin(async (tx) => {
+    const row = await this.change(async (tx) => {
       // Holds the owner and the members still, as for any other grant.
       await tx.query('SELECT 1 FROM settings WHERE key IN (\'instance\', $1) ORDER BY key FOR UPDATE', [OWNER_HERE_KEY]);
       await tx.query('SELECT 1 FROM members ORDER BY id FOR SHARE');
@@ -211,9 +232,26 @@ export class Devices {
     return {everyPage, member: everyPage || !!now?.role};
   }
 
-  /** Holds it as it is until the change at hand is stored. */
+  /** Holds it as it is until the change at hand is stored, or stops the change when it isn't
+   *  what the request came in as any more. */
   async hold(tx: Db, principal: Principal): Promise<void> {
-    await tx.query('SELECT 1 FROM devices WHERE id::text = $1 FOR SHARE', [principal.assertion?.kid ?? null]);
+    const [same] = await tx.query(
+      `SELECT 1 FROM devices WHERE id::text = $1 AND ended_at IS NULL AND COALESCE(subject, '${deviceSubject('')}' || id::text) = $2 FOR SHARE`,
+      [principal.assertion?.kid ?? null, principal.subject],
+    ).catch((error: unknown) => {
+      // Whoever changes the device waits for something that this change holds, and goes first.
+      throw isDeadlock(error) ? new DeviceStopped() : error;
+    });
+    if (!same) throw new DeviceStopped();
+  }
+
+  /** A change to the list. Where PostgreSQL stops it in favour of another that it waited for in
+   *  a circle, it runs again, as a change to a page does. */
+  private async change<T>(run: (tx: Db) => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.db.begin(run); }
+      catch (error) { if (!isDeadlock(error) || attempt >= 2) throw error; }
+    }
   }
 
   private async standing(row: DeviceRow, known?: InstanceConfig): Promise<DeviceStanding> {
@@ -260,7 +298,7 @@ export class Devices {
 
   /** Ends its access for good. Its key stays known, so that it can be told. */
   async remove(id: string, door: string): Promise<boolean> {
-    const removed = await this.db.begin((tx) => this.end(tx, id, door));
+    const removed = await this.change((tx) => this.end(tx, id, door));
     if (removed) this.changed();
     return removed;
   }
@@ -281,7 +319,7 @@ export class Devices {
    * in it may have been removed since, and has to be let in again.
    */
   async start(door: string, last: string | null): Promise<void> {
-    await this.db.begin(async (tx) => {
+    await this.change(async (tx) => {
       const [now] = await tx.query<{list: string}>('SELECT value->>\'id\' AS list FROM settings WHERE key = $1', [LIST_KEY]);
       if (!now || now.list !== last) {
         for (const {id} of await tx.query<{id: string}>('SELECT id FROM devices WHERE door = $1 AND ended_at IS NULL', [door])) await this.end(tx, id, door);

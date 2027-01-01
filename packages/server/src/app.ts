@@ -614,6 +614,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     };
   };
 
+  /** Where a change goes, so that it isn't stored once its device was removed. */
+  const changing = (c: Context<AppEnv>): PageStore => store.as(c.get('principal'));
+
   const executeDurableWriteBase = async <R extends IdempotencyResponse>(
     c: Context<AppEnv>,
     execute: (activeStore: PageStore) => Promise<R>,
@@ -630,9 +633,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     };
     const request = durableWriteRequest(c);
     if (!request) {
-      return {...await normalizeResponse(store), replayed: false};
+      return {...await normalizeResponse(changing(c)), replayed: false};
     }
-    return store.idempotentWrite(request, normalizeResponse);
+    return changing(c).idempotentWrite(request, normalizeResponse);
   };
   const executeDurableWrite = Object.assign(executeDurableWriteBase, {
     probe: async <T = unknown>(c: Context<AppEnv>): Promise<IdempotencyOutcome<T> | null> => {
@@ -1450,7 +1453,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       const uploadEntries = formFileEntries(schema, validation.coerced);
       const uploadCount = uploadEntries.reduce((count, entry) => count + entry.tokens.length, 0);
       if (uploadCount > FORM_UPLOAD_MAX_FILES) return c.json({error: 'too many files'}, 400);
-      const claimed = await store.claimFormUploads(
+      const claimed = await changing(c).claimFormUploads(
         page.id,
         form.formId,
         uploadEntries,
@@ -1476,7 +1479,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
           warnings,
         });
       }
-      const {page: pageRow, created} = await store.createRow(
+      const {page: pageRow, created} = await changing(c).createRow(
         form.databaseId,
         {
           properties: {
@@ -1668,7 +1671,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       if (mime === null) return c.json({error: 'invalid content type'}, 400);
 
       try {
-        const staged = await store.stageFormUpload(
+        const staged = await changing(c).stageFormUpload(
           bytes,
           mime,
           {
@@ -1751,7 +1754,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       const agentToken = c.get('agentToken');
       let stored: {id: string; held?: true};
       try {
-        stored = await store.putAssetAndRef(bytes, safeMime, pageId, {
+        stored = await changing(c).putAssetAndRef(bytes, safeMime, pageId, {
           maxTotalBytes: ASSET_STORAGE_BUDGET_BYTES > 0 ? ASSET_STORAGE_BUDGET_BYTES : undefined,
           // Where an agent's changes are reviewed, its files wait for that too. An agent without
           // a token isn't known as one here, so its tools ask for it.
@@ -1906,7 +1909,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       finally { probe.destroy(); }
       const principal = c.get('principal');
       const write = async () => {
-        const result = await store.applyPageUpdate(id, bytes, principal);
+        const result = await changing(c).applyPageUpdate(id, bytes, principal);
         // Reject inside the fence so its canonical merge never adopts a refused delta.
         if (result === 'stale') throw new HTTPException(409, {message: 'stale stored base'});
         if (!result) throw new HTTPException(404, {message: 'page not found'});
@@ -3369,7 +3372,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const input = await c.req.json<RowLinksInput>().catch(() => null);
     const by = c.get('principal');
     try {
-      const {row, linked, databases, changed} = await store.linkRows(id, rowId, input, by);
+      const {row, linked, databases, changed} = await changing(c).linkRows(id, rowId, input, by);
       for (const databaseId of databases) await broadcastRows(databaseId);
       for (const pageId of changed) logEdit(c, pageId, 'row.update');
       return c.json({row, linked} satisfies RowLinksResult);
@@ -3791,7 +3794,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   const propose = async (c: Context<AppEnv>, input: ProposalInput, app = false): Promise<ProposalReceipt> => {
     const pageId = c.req.param('id')!;
     await requireAccess(c, store, 'write', pageId);
-    const receipt = await store.proposals.propose(pageId, input, c.get('principal'), app, c.req.header('host') ?? new URL(c.req.url).host);
+    const receipt = await changing(c).proposals.propose(pageId, input, c.get('principal'), app, c.req.header('host') ?? new URL(c.req.url).host);
     logEdit(c, pageId, 'proposal.create');
     return receipt;
   };
@@ -3812,7 +3815,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.post('/api/proposals/:id/accept', async (c) => {
     const {fingerprint} = await c.req.json<{fingerprint?: unknown}>();
-    const {pageId, made} = await store.proposals.accept(c.req.param('id'), fingerprint, c.get('principal'));
+    const {pageId, made} = await changing(c).proposals.accept(c.req.param('id'), fingerprint, c.get('principal'));
     if (made) {
       hub.publishPage(made);
       await broadcastList();
@@ -3823,7 +3826,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   });
 
   app.post('/api/proposals/:id/reject', async (c) => {
-    const {pageId} = await store.proposals.reject(c.req.param('id'), c.get('principal'));
+    const {pageId} = await changing(c).proposals.reject(c.req.param('id'), c.get('principal'));
     logEdit(c, pageId, 'proposal.reject');
     return c.json({ok: true});
   });
@@ -3847,7 +3850,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       const now = new Date().toISOString();
       return c.json({...receipt, authorKind: 'ai', authorName: '', kind: 'database-op', target: {}, before: '', after: '', status: 'open', payload: {}, createdAt: now, updatedAt: now} satisfies StoredSuggestion, 201);
     }
-    const suggestion = await store.createSuggestion({...input, pageId: c.req.param('id')}, c.get('principal'));
+    const suggestion = await changing(c).createSuggestion({...input, pageId: c.req.param('id')}, c.get('principal'));
     logEdit(c, reviewedPage(suggestion), 'suggestion.create', suggestion.authorName);
     return c.json(suggestion, 201);
   });
@@ -3862,7 +3865,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const patch = await c.req.json<SuggestionUpdate>();
-    const suggestion = await store.updateSuggestion(c.req.param('id'), patch);
+    const suggestion = await changing(c).updateSuggestion(c.req.param('id'), patch);
     if (!suggestion) return c.json({error: 'suggestion not found'}, 404);
     return c.json(suggestion);
   });
@@ -3872,7 +3875,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (!existing || !(await store.canSeeSuggestion(c.get('principal'), existing))) return c.json({error: 'suggestion not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
-    const deleted = await store.deleteSuggestion(c.req.param('id'));
+    const deleted = await changing(c).deleteSuggestion(c.req.param('id'));
     if (!deleted) return c.json({error: 'suggestion not found'}, 404);
     return c.body(null, 204);
   });
@@ -3901,7 +3904,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (input.suggestionId && (suggestion?.pageId !== pageId || !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) {
       return c.json({error: 'suggestion not found'}, 404);
     }
-    const comment = await store.createComment({...input, pageId}, c.get('principal'));
+    const comment = await changing(c).createComment({...input, pageId}, c.get('principal'));
     logEdit(c, suggestion ? reviewedPage(suggestion) : pageId, 'comment.create', comment.authorName);
     return c.json(comment, 201);
   });
@@ -3915,7 +3918,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       || (suggestion && !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) return c.json({error: 'comment not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
-    const deleted = await store.deleteComment(c.req.param('id'));
+    const deleted = await changing(c).deleteComment(c.req.param('id'));
     if (!deleted) return c.json({error: 'comment not found'}, 404);
     return c.body(null, 204);
   });

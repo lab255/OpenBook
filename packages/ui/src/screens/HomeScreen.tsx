@@ -84,7 +84,7 @@ function WidgetHeading({icon: Icon, children}: {icon: typeof Clock; children: st
  */
 export default function HomeScreen() {
   const {t, locale} = useTranslation();
-  const {settled, change: editable} = useLibraryRights();
+  const {settled, change: editable, manage} = useLibraryRights();
   const viewOnly = useNetworkViewOnly();
   const mac = useIsMac();
   const {setHud} = useHud();
@@ -161,6 +161,15 @@ export default function HomeScreen() {
     [pages],
   );
 
+  const importContent = manage ? [{
+    icon: Upload,
+    label: t('home.importContent'),
+    run: () =>
+      setHud((draft) => {
+        draft.importer.open = true;
+        return draft;
+      }),
+  }] : [];
   // First-run starters: the paths that teach the product (templates, the
   // interactive sample) get equal billing with a plain new page. When the
   // library was emptied out rather than never used, recovery leads.
@@ -208,30 +217,14 @@ export default function HomeScreen() {
           }
         })(),
     },
-    {
-      icon: Upload,
-      label: t('home.importContent'),
-      run: () =>
-        setHud((draft) => {
-          draft.importer.open = true;
-          return draft;
-        }),
-    },
+    ...importContent,
   ];
 
   const quickActions = [
     ...(editable ? [
       {icon: FilePlus, label: t('nav.newPage'), run: () => void createPage()},
       {icon: Database, label: t('nav.newDatabase'), run: () => void createDatabasePage()},
-      {
-        icon: Upload,
-        label: t('home.importContent'),
-        run: () =>
-          setHud((draft) => {
-            draft.importer.open = true;
-            return draft;
-          }),
-      },
+      ...importContent,
     ] : []),
     {
       icon: Search,

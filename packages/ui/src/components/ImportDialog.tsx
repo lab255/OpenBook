@@ -124,8 +124,8 @@ export default function ImportDialog() {
   // non-admin gets a plain note instead of a toggle that could only ever fail.
   // `null` (probe in flight / inconclusive) keeps the toggle — the server gate
   // stays authoritative.
-  const {settled, change} = useLibraryRights();
-  const isAdmin = settled ? change : null;
+  const {settled, manage} = useLibraryRights();
+  const isAdmin = settled ? manage : null;
 
   // Reset to a clean picker each time the dialog opens, so a previous import's
   // result or error never greets the next one; abort any parse still running

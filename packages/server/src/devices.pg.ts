@@ -56,4 +56,65 @@ describe.skipIf(url === null)('devices on PostgreSQL', () => {
     });
     expect(await adding).toBe('refused');
   });
+
+  const soon = () => new Promise((resolve) => setTimeout(resolve, 200));
+  const nameNow = async () => (await store.getPage(page))?.name;
+
+  test('store nothing once removed, also when the change was already waiting for its page', async () => {
+    const {id} = await store.devices.add(ben);
+    const {principal} = (await store.devices.byKey(ben.key, DOOR))!;
+    const before = await nameNow();
+    let saving!: Promise<string>;
+    await others[0].begin(async (tx) => {
+      await tx.query('SELECT 1 FROM pages WHERE id = $1 FOR UPDATE', [page]);
+      saving = new PageStore(others[1]).as(principal).upsertPage({id: page, name: 'late', data: emptyPageSnapshot()}).then(() => 'stored', (error: {status?: number}) => `refused ${error.status}`);
+      await soon();
+      // Removing waits for no change that has yet to get its page.
+      expect(await store.devices.remove(id, DOOR)).toBe(true);
+    });
+    expect(await saving).toBe('refused 401');
+    expect(await nameNow()).toBe(before);
+  });
+
+  test('are removed only after a change that was about to be stored', async () => {
+    const {id} = await store.devices.add(ben);
+    const {principal} = (await store.devices.byKey(ben.key, DOOR))!;
+    let removed = false;
+    let removing!: Promise<void>;
+    await others[0].begin(async (tx) => {
+      await new PageStore(tx).devices.hold(tx, principal);
+      removing = store.devices.remove(id, DOOR).then(() => { removed = true; });
+      await soon();
+      expect(removed).toBe(false);
+    });
+    await removing;
+    expect(await standing()).toBe('device-removed');
+  });
+
+  /** Another change that has `first`, and wants `then` once the one at hand has it. This one
+   *  finds the circle, so PostgreSQL stops it and not the other. */
+  const inACircle = async <T>(first: string, then: string, args: string[], run: () => Promise<T>): Promise<T> => {
+    let running!: Promise<T>;
+    await others[0].begin(async (tx) => {
+      await tx.query('SET LOCAL deadlock_timeout = \'20s\'');
+      await tx.query(first, [args[0]]);
+      running = run();
+      running.catch(() => undefined);
+      await soon();
+      await tx.query(then, args.slice(1));
+    });
+    return running;
+  };
+
+  test('are removed also when another change stands in the way', async () => {
+    const {id} = await store.devices.add({...ben, for: {new: 'Ann'}});
+    await store.setPageAcl(page, {subject: `device:${id}`, level: 'read'});
+    expect(await inACircle('SELECT 1 FROM page_acl WHERE subject = $1 FOR UPDATE', 'SELECT 1 FROM devices WHERE id::text = $1 FOR UPDATE', [`device:${id}`, id], () => store.devices.remove(id, DOOR))).toBe(true);
+    expect(await standing()).toBe('device-removed');
+  });
+
+  test('are let in also when another change stands in the way', async () => {
+    await inACircle('SELECT 1 FROM page_acl WHERE subject = $1 FOR UPDATE', 'SELECT 1 FROM settings WHERE key = \'instance\' FOR UPDATE', [BEN], () => store.devices.add(ben));
+    expect(await standing()).toBeNull();
+  });
 });

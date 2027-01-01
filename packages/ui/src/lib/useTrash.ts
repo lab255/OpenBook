@@ -19,10 +19,10 @@ export interface TrashController {
   refresh: () => Promise<void>;
   /** Restore a page; `onRestored` runs with the restored page (e.g. to navigate). */
   restore: (id: string) => Promise<void>;
-  /** Permanently delete a page (guarded by a confirm). */
-  purge: (item: PageMeta) => Promise<void>;
-  /** Permanently delete everything in the trash (guarded by a confirm). Only for whoever can
-   *  change the library, because it is everybody's. */
+  /** Permanently delete a page (guarded by a confirm). Not from a computer that connects directly. */
+  purge?: (item: PageMeta) => Promise<void>;
+  /** Permanently delete everything in the trash (guarded by a confirm). Only for whoever
+   *  manages the library, because it is everybody's. */
   emptyTrash?: () => Promise<void>;
 }
 
@@ -54,7 +54,7 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
   const client = useData();
   const confirm = useConfirm();
   const {t} = useTranslation();
-  const {change, settled} = useLibraryRights();
+  const {change, manage, erase, settled} = useLibraryRights();
   const theirs = useRef(new Map<string, boolean>());
   const latest = useRef(0);
   const [items, setItems] = useState<PageMeta[]>([]);
@@ -152,5 +152,5 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
     }
   }, [client, list, confirm, t, explain]);
 
-  return {items, loading, busy, refresh, restore, purge, emptyTrash: change ? emptyTrash : undefined};
+  return {items, loading, busy, refresh, restore, purge: erase ? purge : undefined, emptyTrash: manage ? emptyTrash : undefined};
 }

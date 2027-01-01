@@ -1,16 +1,18 @@
 import {createServer, request as httpRequest} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {getRequestListener} from '@hono/node-server';
-import {DEVICE_MARK_HEADER, DOOR_CALL_HEADER, FORWARDED_HEADER, LOCAL_OWNER_HEADER, type LibraryDevice} from '@book.dev/sdk';
+import {DEVICE_MARK_HEADER, DOOR_CALL_HEADER, FORWARDED_HEADER, LOCAL_OWNER_HEADER, localPrincipal, type LibraryDevice} from '@book.dev/sdk';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as Y from 'yjs';
 import {Awareness, encodeAwarenessUpdate} from 'y-protocols/awareness';
-import {deviceMayCall, DEVICE_ROUTES, plainName, type DeviceFor} from './devices';
+import type {Db} from './dbCore';
+import {deviceMayCall, Devices, DEVICE_ROUTES, plainName, type DeviceFor} from './devices';
 import {takesMarks} from './deviceRequest';
 import {deviceMark, doorCall} from './doorMark';
 import {networkView} from './networkView';
 import {hostBridgeProof, HOST_BRIDGE_HEADER, requireKey} from './portKey';
 import {accessFixture, ISS, snapshot, type AccessFixture} from './testUtils/accessFixture';
+import {PageStore} from './store';
 import {asDevice, asDoor, DOOR, DOOR_SECRET, keyOf, letDevicesIn, startDoor, throughDoor, type Ask} from './testUtils/deviceFixture';
 
 const OWNER = `${ISS}#owner`;
@@ -85,6 +87,17 @@ describe('what a device may open', () => {
     expect((await ben.ask(`/api/pages/${page}`)).status).toBe(200);
     await f.store.setPageAcl(page, {subject: `${ISS}#ben`, level: 'write'});
     expect((await save()).status).toBe(200);
+  });
+
+  it('stays when a page is shared with the person twice, by address and by account', async () => {
+    await f.store.updateInstanceConfig({emailAuthority: ISS});
+    const page = await pageAs('restricted');
+    await f.store.setPageAcl(page, {subject: `${ISS}#ben`, level: 'read'});
+    await f.store.setPageAcl(page, {email: 'ben@example.com', level: 'read'});
+    const ben = await letIn({person: 'ben@example.com'});
+    expect((await app.request(`/api/pages/${page}`, {headers: await f.identity('ben', {email: 'ben@example.com'})})).status).toBe(200);
+    expect((await f.store.devices.list(DOOR))[0]).toMatchObject({subject: `${ISS}#ben`, refused: null});
+    expect((await ben.ask(`/api/pages/${page}`)).status).toBe(200);
   });
 
   it('never includes managing the library', async () => {
@@ -191,11 +204,14 @@ describe('access ends', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     await end(id);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const at = Date.now();
     const refused = async (asked: Response | Promise<Response>) => (await code(asked)).join(' ');
     expect(await refused(ask('/api/pages'))).toBe(refusal);
     finish();
     expect(await refused(saving)).toBe(refusal);
+    expect(said).not.toHaveBeenCalled();
+    said.mockRestore();
     expect((await f.store.getPage(shared))?.name).toBe('restricted-fixture');
     // It breaks off, so that nobody takes what came for everything.
     await expect((async () => { while (!(await reader.read()).done); })()).rejects.toThrow();
@@ -227,6 +243,127 @@ describe('access ends', () => {
     await letIn({me: true});
     expect(await restart(null)).toMatchObject({open: false, code: 'device-none'});
     expect(await f.store.devices.remove(id, DOOR)).toBe(false);
+  });
+});
+
+/** A database that stops the first transaction at its end, as PostgreSQL does in a circle. */
+const stopsOnce = (db: Db): Db => {
+  let stopped = false;
+  return {query: (...asked) => db.query(...asked), close: () => db.close(), begin: (run, options) => db.begin(async (tx) => {
+    const done = await run(tx);
+    if (!stopped) { stopped = true; throw Object.assign(new Error('deadlock detected'), {code: '40P01'}); }
+    return done;
+  }, options)};
+};
+
+it('removing a computer, and letting one in, runs again when the database stops it in favour of another change', async () => {
+  const devices = () => new Devices(stopsOnce(f.db), (db) => new PageStore(db).getInstanceConfig(), () => undefined);
+  const {id} = await devices().add({key: KEY, door: DOOR, name: 'x', for: {me: true}});
+  expect(await f.store.devices.list(DOOR)).toHaveLength(1);
+  expect(await devices().remove(id, DOOR)).toBe(true);
+  expect(await f.store.devices.list(DOOR)).toEqual([]);
+});
+
+describe('a change that passed every check before its device was removed', () => {
+  /** What devices write that stays. The others change only what is open at the moment. */
+  const MOMENTARY = /\/(?:awareness|sync|search|updates)$/;
+  const UUID = '0190a2b4-1111-7000-8000-00000000000';
+  const text1 = {t: 'x'};
+  const routes: Array<[string, (at: Record<string, string>) => [string, unknown]]> = [
+    ['POST /api/pages', () => ['/api/pages', {name: 'late', data: snapshot}]],
+    ['PUT /api/pages/:id', ({page}) => [`/api/pages/${page}`, {name: 'late', data: text('late')}]],
+    ['PATCH /api/pages/:id', ({page}) => [`/api/pages/${page}`, {name: 'late'}]],
+    ['DELETE /api/pages/:id', ({page}) => [`/api/pages/${page}`, undefined]],
+    ['PATCH /api/pages/:id/properties', ({page}) => [`/api/pages/${page}/properties`, {properties: {note: 'late'}}]],
+    ['POST /api/pages/:id/updates/apply', ({page, update}) => [`/api/pages/${page}/updates/apply`, {update}]],
+    ['POST /api/pages/:id/versions/:vid/restore', ({page, version}) => [`/api/pages/${page}/versions/${version}/restore`, {}]],
+    ['PUT /api/pages/:id/move', ({page, other}) => [`/api/pages/${page}/move`, {parentId: other, orderedIds: [page]}]],
+    ['POST /api/pages/:id/restore', ({trashed}) => [`/api/pages/${trashed}/restore`, {}]],
+    ['POST /api/assets', ({page}) => [`/api/assets?pageId=${page}`, {data: 'AQID', mime: 'image/png'}]],
+    ['POST /api/databases', ({other}) => ['/api/databases', {pageId: other, schema: {properties: [], views: []}}]],
+    ['PATCH /api/databases/:id', ({database}) => [`/api/databases/${database}`, {name: 'late', schema: {properties: [], views: []}}]],
+    ['DELETE /api/databases/:id', ({database}) => [`/api/databases/${database}`, undefined]],
+    ['POST /api/databases/:id/rows', ({database}) => [`/api/databases/${database}/rows`, {name: 'late'}]],
+    ['PUT /api/databases/:id/rows/order', ({database, row, row2}) => [`/api/databases/${database}/rows/order`, {orderedIds: [row2, row]}]],
+    ['PATCH /api/databases/:id/rows/:rowId', ({database, row}) => [`/api/databases/${database}/rows/${row}`, {name: 'late'}]],
+    ['POST /api/databases/:id/rows/:rowId/links', ({database, row, row2}) => [`/api/databases/${database}/rows/${row}/links`, {propertyId: 'before', add: [row2]}]],
+    ['POST /api/pages/:pageId/forms/:formId/submissions', ({form}) => [`/api/pages/${form}/forms/form1/submissions`, {key: 'k'.repeat(43), values: {email: 'late@example.com'}, idempotencyKey: `${UUID}1`}]],
+    ['POST /api/pages/:pageId/forms/:formId/uploads', ({form}) => [`/api/pages/${form}/forms/form1/uploads`, {key: 'k'.repeat(43), fieldId: 'file', name: 'a.png', mime: 'image/png', data: 'iVBORw0KGgo='}]],
+    ['POST /api/pages/:id/comments', ({page}) => [`/api/pages/${page}/comments`, {body: [text1]}]],
+    ['DELETE /api/comments/:id', ({comment}) => [`/api/comments/${comment}`, undefined]],
+    ['POST /api/pages/:id/suggestions', ({page}) => [`/api/pages/${page}/suggestions`, {authorKind: 'human', authorName: 'x', kind: 'replace-text', target: {}, before: '', after: '', payload: {}}]],
+    ['PATCH /api/suggestions/:id', ({suggestion}) => [`/api/suggestions/${suggestion}`, {status: 'rejected'}]],
+    ['DELETE /api/suggestions/:id', ({suggestion}) => [`/api/suggestions/${suggestion}`, undefined]],
+    ['POST /api/pages/:id/proposals', ({page}) => [`/api/pages/${page}/proposals`, {kind: 'page', name: 'late'}]],
+    ['POST /api/proposals/:id/accept', ({proposal, fingerprint}) => [`/api/proposals/${proposal}/accept`, {fingerprint}]],
+    ['POST /api/proposals/:id/reject', ({proposal}) => [`/api/proposals/${proposal}/reject`, {}]],
+  ];
+  const kept = async () => JSON.stringify(await Promise.all(['pages', 'databases', 'comments', 'suggestions', 'proposals', 'assets', 'asset_refs', 'form_uploads', 'page_versions', 'idempotency_responses']
+    .map((table) => f.db.query(`SELECT to_jsonb(t) AS row FROM ${table} t ORDER BY 1`))));
+
+  it('isn\'t stored, whatever it is', async () => {
+    expect(routes.map(([route]) => route).sort()).toEqual(DEVICE_ROUTES.filter((route) => !route.startsWith('GET ') && !MOMENTARY.test(route)).sort());
+    const {store} = f;
+    const page = await f.page();
+    const schema = {properties: [{id: 'before', name: 'Before', type: 'dependency', syncedPropertyId: 'after'}, {id: 'after', name: 'After', type: 'dependency', syncedPropertyId: 'before'}], views: []};
+    const database = await store.createDatabase({pageId: page.id, schema} as never);
+    const [row, row2] = [await store.createRow(database.id, {name: '1'}), await store.createRow(database.id, {name: '2'})];
+    await store.upsertPage({id: page.id, name: 'kept', data: text('before')});
+    await store.upsertPage({id: page.id, name: 'kept', data: text('after')});
+    const trashed = await f.page();
+    await store.deletePage(trashed.id);
+    const form = await f.page();
+    const answers = await store.createDatabase({pageId: form.id, schema: {properties: [{id: 'email', name: 'Email', type: 'email'}, {id: 'file', name: 'File', type: 'files'}], views: []}});
+    const own = {formId: 'form1', submissionKey: 'k'.repeat(43), enabled: true, databaseId: answers.id};
+    const props = {...own, schema: {...own, fields: [{id: 'email', kind: 'email', label: 'Email', required: false, columnId: 'email'}, {id: 'file', kind: 'files', label: 'File', required: false, columnId: 'file'}], confirmation: {message: 'Thanks'}}};
+    await store.upsertPage({id: form.id, name: 'form', data: {...snapshot, editor: 'blocks', blockdoc: {v: 1, update: '', blocks: [{id: 'b', type: 'form', props}]}, editorjs: {blocks: [{id: 'b', type: 'form', data: {props, text: ''}}]}} as never});
+    const doc = new Y.Doc();
+    doc.getMap('late').set('x', 1);
+    const suggestion = await store.createSuggestion({pageId: page.id, authorKind: 'human', authorName: 'x', kind: 'replace-text', target: {}, before: '', after: '', payload: {}});
+    const proposal = await store.proposals.propose(page.id, {kind: 'page', name: 'p'}, localPrincipal());
+    const at = {
+      page: page.id, other: (await f.page()).id, trashed: trashed.id, database: database.id, row: row.id, row2: row2.id, form: form.id, suggestion: suggestion.id, proposal: proposal.id,
+      comment: (await store.createComment({pageId: page.id, authorName: 'x', body: []})).id, version: (await store.listPageVersions(page.id))[0].id,
+      fingerprint: (await store.proposals.get(proposal.id, localPrincipal())).fingerprint!, update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64'),
+    };
+    doc.destroy();
+    const before = await kept();
+    const as = PageStore.prototype.as;
+    const {id, ask} = await letIn({me: true});
+    // With the change about to be made, the device goes first.
+    let current = id;
+    const going = vi.spyOn(store, 'as').mockImplementation(function (this: PageStore, by) { void store.devices.remove(current, DOOR); return as.call(store, by); });
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      for (const key of [undefined, `${UUID}2`]) {
+        for (const [route, call] of key ? routes.slice(0, 3) : routes) {
+          const [path, body] = call(at);
+          going.mockClear();
+          const res = await ask(path, {method: route.split(' ')[0], ...(body !== undefined && {body: JSON.stringify(body)}), ...(key && {headers: {'Idempotency-Key': key}})});
+          expect([route, going.mock.calls.length > 0, res.status, await res.clone().text()]).toEqual([route, true, 401, expect.stringContaining('"device-removed"')]);
+          expect(await kept(), route).toBe(before);
+          current = (await letIn({me: true})).id;
+        }
+      }
+      expect(said).not.toHaveBeenCalled();
+    } finally {
+      going.mockRestore();
+      said.mockRestore();
+    }
+  }, 60_000);
+
+  it('is no fault of the library, and real ones are still logged', async () => {
+    const {ask} = await letIn({me: true});
+    const fault = new Error('the disk is full');
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const broken = vi.spyOn(PageStore.prototype, 'upsertPage').mockRejectedValue(fault);
+    try {
+      expect((await ask('/api/pages', {method: 'POST', body: JSON.stringify({name: 'x', data: snapshot})})).status).toBe(500);
+      expect(said).toHaveBeenCalledWith('OpenBook server error:', fault);
+    } finally {
+      broken.mockRestore();
+      said.mockRestore();
+    }
   });
 });
 
@@ -265,8 +402,11 @@ it('somebody who signs in for the first time while their computer saves has to s
   } as RequestInit), undefined, throughDoor(path));
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect((await app.request(path, {headers: kim})).status).toBe(200);
+  const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   finish();
   const res = await saving;
+  expect(said).not.toHaveBeenCalled();
+  said.mockRestore();
   expect(res.headers.get('retry-after')).toBe('1');
   expect(await code(res.clone())).toEqual([503, 'device-again']);
   expect((await f.store.getPage(page.id))?.name).toBe('restricted-fixture');

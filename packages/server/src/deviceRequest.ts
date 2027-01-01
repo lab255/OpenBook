@@ -1,7 +1,7 @@
 import type {Context, MiddlewareHandler} from 'hono';
 import {DEVICE_MARK_HEADER, DOOR_CALL_HEADER, FORWARDED_HEADER, LOCAL_OWNER_HEADER, type DeviceRefusal} from '@book.dev/sdk';
 import type {AppEnv} from './appEnv';
-import {deviceMayCall} from './devices';
+import {deviceMayCall, DeviceStopped} from './devices';
 import {isDoorCall, isPlainTarget, readDeviceMark} from './doorMark';
 import {fromThisComputer} from './networkView';
 import {HOST_BRIDGE_HEADER, type Fetch} from './portKey';
@@ -148,12 +148,13 @@ export function deviceGuard(
         async flush(controller) {
           if (await store.devices.now(principal)) return;
           ended = true;
-          controller.error(new Error('the device may no longer connect'));
+          controller.error(new DeviceStopped());
         },
       });
       c.req.raw = new Request(c.req.raw, {body: body.pipeThrough(last), duplex: 'half'} as RequestInit);
     }
     await next();
+    ended ||= c.error instanceof DeviceStopped;
     if (ended || [401, 403, 404].includes(c.res.status)) {
       // Whoever uses it may have signed in for the first time meanwhile: then it is allowed, but
       // under their account, and only has to ask again.
