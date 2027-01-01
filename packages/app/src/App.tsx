@@ -27,6 +27,7 @@ import {getServerUrlOverride, onServerOverrideChange} from '@book.dev/sdk';
 import type {BookFolderFile, DataClient, ServerInfo} from '@book.dev/sdk';
 
 import {createDesktopClient, DEV_SERVER_URL} from './data/client';
+import {DevicesOwner} from './data/devicesOwner';
 import {tauriStreamFetch} from './data/ipc';
 import {latestClient} from './data/latestClient';
 import {createTauriKeyStore, createLocalStorageKeyStore, createTauriAccountStore} from './data/keychain';
@@ -236,6 +237,9 @@ const platform: PlatformCapabilities = {
   updates: createDesktopUpdates(),
 };
 
+/** See `data/client.ts`. A development build runs no library of its own, and so has no door. */
+const DIRECT_DOOR = import.meta.env.VITE_OPENBOOK_DIRECT_DOOR === '1' && !import.meta.env.DEV;
+
 /** Ready to save before quitting, with the choice in the current language. */
 function SaveBeforeQuit() {
   const {t} = useTranslation();
@@ -280,6 +284,7 @@ function App() {
                       <HudProvider>
                         <ForwardingProvider>
                           <KeepAwake />
+                          {DIRECT_DOOR && <DevicesOwner />}
                           <DefaultLayout>
                             <DocumentArea />
                           </DefaultLayout>

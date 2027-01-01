@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
-import {getIdentityServer, isLocalLibrary, setIdentityToken, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
+import {directAddress, getIdentityServer, isLocalLibrary, setIdentityToken, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
 import {createDesktopClient, DEV_SERVER_URL} from './client';
 
 const h = vi.hoisted(() => {
@@ -126,4 +126,24 @@ it('gives each library only its own access key, in requests and in the live stre
     ['https://two.example', null], ['https://two.example', null],
     ['http://one.example', null], ['http://one.example', null],
   ]);
+});
+
+it('has no way to another computer in a build without the door, and sends it no sign-in', async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  });
+  vi.stubGlobal('fetch', h.answer('nowhere'));
+  h.sent.length = 0;
+  setServerUrlOverride(directAddress('7'));
+  const client = await createDesktopClient();
+  expect(getIdentityServer()).toBe(directAddress('7')); // the identity of the library before isn't in use
+  setIdentityToken('mine');
+  setServerToken(directAddress('7'), 'key');
+  await client.getInstanceInfo();
+  expect(h.sent).toEqual([{to: 'nowhere', identity: null}]);
+  expect([...store.keys()]).toEqual(['openbook.serverUrl']);
+  expect(isLocalLibrary(client)).toBe(false);
 });

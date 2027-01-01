@@ -8,6 +8,8 @@ on:
       - '.github/workflows/desktop-rust.yml'
       - '.github/workflows/release.yml' # the Bun version the server checks run with
       - '.github/workflows/linux-packages.sh'
+      - '.github/workflows/no-direct-door.sh'
+      - 'packages/app/src/data/direct.ts'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/scripts/door.test.mjs'
@@ -23,6 +25,8 @@ on:
       - '.github/workflows/desktop-rust.yml'
       - '.github/workflows/release.yml' # the Bun version the server checks run with
       - '.github/workflows/linux-packages.sh'
+      - '.github/workflows/no-direct-door.sh'
+      - 'packages/app/src/data/direct.ts'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/scripts/door.test.mjs'
@@ -110,3 +114,23 @@ jobs:
           touch "binaries/openbook-server-$host$suffix" resources/web-ui/index.html
       - run: cargo check --locked
       - run: cargo test --locked
+      # Opening a library on another computer is not in released builds. Its tests need the
+      # feature, and the check that release.yml makes has to find it here.
+      - run: cargo test --locked --features direct-door
+      - name: The release check knows a build with the door from one without
+        shell: bash
+        working-directory: .
+        run: |
+          page="$RUNNER_TEMP/page"
+          check() { bash .github/workflows/no-direct-door.sh packages/app/src-tauri/target/debug "$page"; }
+          refuses() { if check; then echo "::error::It didn't find $1"; exit 1; fi; }
+          mkdir -p "$page/assets"
+          echo 'a page' > "$page/assets/index.js"
+          (cd packages/app/src-tauri && cargo build --locked)
+          check
+          # The page's way to other computers, as it is now.
+          cp packages/app/src/data/direct.ts "$page/assets/direct.js"
+          refuses 'the way to other computers'
+          rm "$page/assets/direct.js"
+          (cd packages/app/src-tauri && cargo build --locked --features direct-door)
+          refuses 'the door'

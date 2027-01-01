@@ -23,6 +23,8 @@
 //! input under the hardened runtime. Keep Wry's delegate (including its other
 //! callbacks); replacing it would duplicate upstream behavior. See README.md.
 
+#[cfg(feature = "direct-door")]
+mod direct;
 #[cfg(target_os = "macos")]
 mod edit_menu;
 mod ipc;
@@ -84,6 +86,10 @@ struct HostConfig {
     /// the browser visits can neither read nor write the local library. Redundant
     /// while `published` (which already binds `0.0.0.0:4319`).
     agent_local_tcp: bool,
+    /// Another computer was let in, or asked to be: the door to them opens again at the next
+    /// start, if the library still has one that may connect.
+    #[cfg(feature = "direct-door")]
+    direct_door: bool,
 }
 
 struct AppState {
@@ -311,6 +317,9 @@ fn spawn_sidecar(
         "--book-dir".into(),
         cfg.book_dir.clone(),
     ];
+    // The server then reads the door's key from its first line of input.
+    #[cfg(feature = "direct-door")]
+    args.push("--door-stdin".into());
 
     #[cfg(unix)]
     {
@@ -381,6 +390,8 @@ fn respawn(app: &AppHandle, state: &AppState) -> Result<(), String> {
         .restarting
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    #[cfg(feature = "direct-door")]
+    direct::last_look(app);
     let generation = {
         let mut supervisor = state
             .supervision
@@ -459,6 +470,8 @@ fn launch_sidecar(app: &AppHandle, state: &AppState, generation: u64) -> Result<
         &secret,
         &cfg,
     )?;
+    #[cfg(feature = "direct-door")]
+    let child = hand_over_door_key(state, generation, child);
 
     let should_schedule_healthy_reset = {
         let mut supervisor = state
@@ -487,6 +500,33 @@ fn launch_sidecar(app: &AppHandle, state: &AppState, generation: u64) -> Result<
         schedule_healthy_reset(app.clone(), generation);
     }
     Ok(())
+}
+
+/// Give the server that was just started the key of the door, over its standard input. If
+/// that isn't possible, this start has no door.
+#[cfg(feature = "direct-door")]
+fn hand_over_door_key(state: &AppState, generation: u64, mut child: CommandChild) -> CommandChild {
+    if let Some(key) = direct::mark::DoorKey::new() {
+        if child.write(key.first_line().as_bytes()).is_ok() {
+            state
+                .supervision
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .door_key(generation, key);
+        } else {
+            eprintln!("[door] the server didn't take the key; no door this time");
+        }
+    }
+    child
+}
+
+#[cfg(feature = "direct-door")]
+pub(crate) fn remember_direct_door(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let mut cfg = state.config.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !std::mem::replace(&mut cfg.direct_door, true) {
+        save_config(&state.config_path, &cfg);
+    }
 }
 
 fn schedule_socket_probe(app: AppHandle, generation: u64) {
@@ -1282,6 +1322,8 @@ fn main() {
                 save_config(&config_path, &config);
             }
             let managed = !cfg!(debug_assertions);
+            #[cfg(feature = "direct-door")]
+            let direct_door = config.direct_door;
 
             app.manage(AppState {
                 child: Mutex::new(None),
@@ -1294,6 +1336,16 @@ fn main() {
                 config_path,
                 managed,
             });
+
+            #[cfg(feature = "direct-door")]
+            {
+                let state = app.state::<AppState>();
+                let key = state.supervision.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).door.watch();
+                app.manage(direct::Direct::new(ipc::ConnInfo::from_state(&state), key));
+                if managed && direct_door {
+                    direct::resume(app.handle());
+                }
+            }
 
             // Release: run the durable server over the socket and start the live
             // bridge. Dev: the webview talks to the external `pnpm dev` server.
@@ -1354,7 +1406,39 @@ fn main() {
             update_target,
             ipc::api_request,
             ipc::api_request_stream,
-            ipc::api_request_abort
+            ipc::api_request_abort,
+            #[cfg(feature = "direct-door")]
+            direct::direct_let_in,
+            #[cfg(feature = "direct-door")]
+            direct::direct_stop_letting_in,
+            #[cfg(feature = "direct-door")]
+            direct::direct_check_number,
+            #[cfg(feature = "direct-door")]
+            direct::direct_allow,
+            #[cfg(feature = "direct-door")]
+            direct::direct_sign_out_waits,
+            #[cfg(feature = "direct-door")]
+            direct::direct_refuse,
+            #[cfg(feature = "direct-door")]
+            direct::direct_look,
+            #[cfg(feature = "direct-door")]
+            direct::direct_ask,
+            #[cfg(feature = "direct-door")]
+            direct::direct_ask_said,
+            #[cfg(feature = "direct-door")]
+            direct::direct_ask_confirm,
+            #[cfg(feature = "direct-door")]
+            direct::direct_ask_stop,
+            #[cfg(feature = "direct-door")]
+            direct::direct_connections,
+            #[cfg(feature = "direct-door")]
+            direct::direct_forget,
+            #[cfg(feature = "direct-door")]
+            direct::direct_found_at,
+            #[cfg(feature = "direct-door")]
+            direct::direct_request,
+            #[cfg(feature = "direct-door")]
+            direct::direct_request_abort,
         ])
         // Closing the main window ends the app. A second window saves and closes by itself.
         .on_window_event(|window, event| match event {
@@ -1487,6 +1571,8 @@ fn stop_managed_server(app_handle: &AppHandle) {
     let Some(state) = app_handle.try_state::<AppState>() else {
         return;
     };
+    #[cfg(feature = "direct-door")]
+    direct::last_look(app_handle);
     // Invalidate the receiver and every pending backoff before BOOT-7's graceful
     // stop emits Terminated. This is the normal-quit supervision guard.
     state

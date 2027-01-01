@@ -8,7 +8,7 @@
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
-  getForwardingAudience, getIdentityCredential, getIdentityServer, getServerToken, identityFor, isSameServer, onIdentityChange, onLibraryOpen, onServerOverrideChange,
+  directAddress, directLibrary, getForwardingAudience, getIdentityCredential, getIdentityServer, getServerToken, identityFor, isSameServer, onIdentityChange, onLibraryOpen, onServerOverrideChange,
   getServerTokenOverride, setForwardingAudience, setIdentityToken, setServerToken, setServerTokenOverride, setServerUrlOverride,
 } from './connection';
 
@@ -196,4 +196,13 @@ describe('each library gets only its own access key', () => {
     setServerTokenOverride('key');
     expect(getServerTokenOverride()).toBeNull();
   });
+});
+
+it('knows a direct connection by its id, and keeps no access key for one', () => {
+  const store = stubLocalStorage();
+  expect(['7', directAddress('7'), directAddress(''), 'https://a.example', null].map(directLibrary)).toEqual([null, '7', null, null, null]);
+  setServerToken(directAddress('7'), 'key');
+  expect([getServerToken(directAddress('7')), store.size]).toEqual([null, 0]);
+  expect(isSameServer(directAddress('7'), directAddress('7'))).toBe(false);
+  vi.unstubAllGlobals();
 });

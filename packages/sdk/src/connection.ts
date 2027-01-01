@@ -95,6 +95,17 @@ const SERVER_TOKENS_KEY = 'openbook.serverTokens';
 /** Where the one key used to be, without saying whose it was. */
 const UNNAMED_TOKEN_KEY = 'openbook.serverToken';
 
+/**
+ * A library on another computer that the desktop app is connected to directly. It has no
+ * address that anything could fetch: the app knows the connection by its id, and proves itself
+ * with a key that no page sees. So it is never given an access key or a sign-in.
+ */
+const DIRECT = 'openbook-direct:';
+export const directAddress = (id: string): string => DIRECT + id;
+/** The id of the connection, or `null` if the library on `server` is reached in another way. */
+export const directLibrary = (server: string | null | undefined): string | null =>
+  (server?.startsWith(DIRECT) && server.slice(DIRECT.length)) || null;
+
 const originOf = (server: string | null | undefined): string | null => {
   try {
     const {protocol, origin} = new URL(server ?? '');
