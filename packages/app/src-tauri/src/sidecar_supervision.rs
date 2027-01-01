@@ -104,6 +104,9 @@ pub(crate) struct SidecarSupervisor {
     secret: Option<String>,
     /// The current server has printed its ready line.
     announced: bool,
+    /// The key of the door to other computers, which follows each start like the secret.
+    #[cfg(feature = "direct-door")]
+    pub(crate) door: crate::direct::mark::KeyRelay,
     payload: SidecarStatePayload,
 }
 
@@ -118,6 +121,8 @@ impl SidecarSupervisor {
             // A dev build uses an external server that shares no secret with it.
             secret: (!managed).then(String::new),
             announced: !managed,
+            #[cfg(feature = "direct-door")]
+            door: Default::default(),
             payload: SidecarStatePayload {
                 // Dev builds use the external server and do not supervise a
                 // bundled process, so they must not surface a false degraded state.
@@ -151,6 +156,8 @@ impl SidecarSupervisor {
     pub(crate) fn announced(&mut self, generation: u64) {
         if self.generation == generation && !self.generation_failed && self.secret.is_some() {
             self.announced = true;
+            #[cfg(feature = "direct-door")]
+            self.door.ready();
         }
     }
 
@@ -173,9 +180,19 @@ impl SidecarSupervisor {
         })
     }
 
+    /// The server of this start has been given the door's key.
+    #[cfg(feature = "direct-door")]
+    pub(crate) fn door_key(&mut self, generation: u64, key: crate::direct::mark::DoorKey) {
+        if !self.shutting_down && self.generation == generation && !self.generation_failed {
+            self.door.handed_over(key);
+        }
+    }
+
     fn forget_server(&mut self) {
         self.secret = None;
         self.announced = false;
+        #[cfg(feature = "direct-door")]
+        self.door.gone();
     }
 
     /// Invalidate every prior process/timer and start an immediate, user- or
@@ -327,6 +344,8 @@ impl SidecarSupervisor {
     /// graceful BOOT-7 stop path signals the child.
     pub(crate) fn invalidate_for_shutdown(&mut self) {
         self.shutting_down = true;
+        #[cfg(feature = "direct-door")]
+        self.door.gone();
         self.running_since = None;
         self.payload.socket_ready = false;
         self.generation = self.generation.wrapping_add(1);
@@ -345,6 +364,44 @@ mod tests {
         let (generation, _) = supervisor.begin_forced_respawn().unwrap();
         supervisor.spawned(generation, now).unwrap();
         generation
+    }
+
+    #[cfg(feature = "direct-door")]
+    #[test]
+    fn the_doors_key_is_that_of_the_server_that_runs() {
+        use crate::direct::mark::DoorKey;
+        let now = Instant::now();
+        let mut supervisor = SidecarSupervisor::new(true);
+        let key = supervisor.door.watch();
+        let has_one = || key.borrow().is_some();
+
+        let first = start(&mut supervisor, now);
+        supervisor.starting(first, "s".into());
+        supervisor.door_key(first, DoorKey::new().unwrap());
+        assert!(!has_one(), "it isn't listening yet");
+        supervisor.announced(first);
+        assert!(has_one());
+        supervisor.failed(first, now, Some(1), Vec::new()).unwrap();
+        assert!(!has_one(), "it crashed");
+
+        let second = supervisor.begin_retry(first).unwrap();
+        supervisor.starting(second, "s".into());
+        supervisor.door_key(first, DoorKey::new().unwrap());
+        supervisor.announced(second);
+        assert!(!has_one(), "a key of an earlier start is never used");
+
+        let third = start(&mut supervisor, now);
+        supervisor.starting(third, "s".into());
+        supervisor.door_key(third, DoorKey::new().unwrap());
+        supervisor.announced(third);
+        assert!(has_one());
+        let fourth = start(&mut supervisor, now);
+        assert!(!has_one(), "it is being restarted");
+        supervisor.starting(fourth, "s".into());
+        supervisor.door_key(fourth, DoorKey::new().unwrap());
+        supervisor.announced(fourth);
+        supervisor.invalidate_for_shutdown();
+        assert!(!has_one(), "the app is quitting");
     }
 
     #[test]

@@ -8,6 +8,7 @@ on:
       - '.github/workflows/desktop-rust.yml'
       - '.github/workflows/release.yml' # the Bun version the server checks run with
       - '.github/workflows/linux-packages.sh'
+      - '.github/workflows/no-direct-door.sh'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
@@ -18,6 +19,7 @@ on:
       - '.github/workflows/desktop-rust.yml'
       - '.github/workflows/release.yml' # the Bun version the server checks run with
       - '.github/workflows/linux-packages.sh'
+      - '.github/workflows/no-direct-door.sh'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
@@ -90,3 +92,14 @@ jobs:
           touch "binaries/openbook-server-$host$suffix" resources/web-ui/index.html
       - run: cargo check --locked
       - run: cargo test --locked
+      # Opening a library on another computer is not in released builds. Its tests need the
+      # feature, and the check that release.yml makes has to find it here.
+      - run: cargo test --locked --features direct-door
+      - name: The release check knows a build with the door from one without
+        shell: bash
+        working-directory: .
+        run: |
+          check() { bash .github/workflows/no-direct-door.sh packages/app/src-tauri/target/debug; }
+          (cd packages/app/src-tauri && cargo build --locked) && check
+          (cd packages/app/src-tauri && cargo build --locked --features direct-door)
+          if check; then echo "::error::It didn't find the door"; exit 1; fi

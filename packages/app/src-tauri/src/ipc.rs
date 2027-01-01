@@ -327,6 +327,29 @@ fn parse_has_owner(status: u16, body: &str) -> Option<bool> {
         .as_bool()
 }
 
+/// A request of the app itself to add or remove a computer that may connect. `door_proof` shows
+/// that the computer's key came from the door and not from the page, which can't get here.
+#[cfg(feature = "direct-door")]
+pub(crate) fn as_owner(conn: &ConnInfo, method: &str, path: &str, body: Option<&str>, door_proof: Option<&str>) -> Result<(u16, String), String> {
+    let (key, (mut stream, _)) = dial_retry(conn, 20).map_err(|e| format!("ipc connect failed: {e}"))?;
+    let request = owner_request(method, path, body.unwrap_or(""), door_proof, &key.secret)?;
+    stream.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    parse_response(&raw).map(|response| (response.status, response.body))
+}
+
+#[cfg(feature = "direct-door")]
+fn owner_request(method: &str, path: &str, body: &str, door_proof: Option<&str>, secret: &str) -> Result<String, String> {
+    let mut request = request_head(method, path, "close", &[], body.len(), secret)?;
+    if let Some(proof) = door_proof {
+        // After the headers of a caller were dealt with: none of them can be this one.
+        request.truncate(request.len() - 2);
+        request.push_str(&format!("X-OpenBook-Door: {proof}\r\n\r\n"));
+    }
+    Ok(request + body)
+}
+
 fn send_request(
     (key, (mut stream, _)): Dialled,
     method: &str,
@@ -834,6 +857,18 @@ mod request_tests {
         ]);
         assert!(!sent.contains("guess"));
         assert_eq!(sent.matches("X-OpenBook-Host").count(), 1);
+    }
+
+    #[cfg(feature = "direct-door")]
+    #[test]
+    fn a_computer_is_added_with_both_proofs_and_removed_with_the_owners() {
+        let sent = super::owner_request("POST", "/api/devices", "{}", Some("v1.1.ab"), "s3cret").unwrap();
+        for header in ["X-OpenBook-Local: s3cret\r\n", "X-OpenBook-Host: ", "X-OpenBook-Door: v1.1.ab\r\n", "Content-Length: 2\r\n"] {
+            assert_eq!(sent.matches(header).count(), 1, "{header}");
+        }
+        assert!(sent.ends_with("\r\n\r\n{}") && sent.matches("\r\n\r\n").count() == 1);
+        assert!(!sent.contains("Forwarded"));
+        assert!(!super::owner_request("DELETE", "/api/devices/1", "", None, "s3cret").unwrap().contains("X-OpenBook-Door"));
     }
 
     #[test]

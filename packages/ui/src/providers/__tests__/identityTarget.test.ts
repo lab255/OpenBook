@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, expect, it} from 'vitest';
-import {setForwardingAudience} from '@book.dev/sdk';
+import {directAddress, setForwardingAudience} from '@book.dev/sdk';
 import {otherLibraryAddress} from '@/lib/otherLibrary';
 import {audienceOf, keepsThisLibrary, takesIdentity} from '../identityTarget';
 
@@ -26,6 +26,10 @@ it.each([
   expect(keepsThisLibrary(server)).toBe(false);
   expect(otherLibraryAddress({connectionBaseUrl: server})).toBe(server);
   expect([audienceOf(server), takesIdentity(server)]).toEqual([name, true]);
+});
+
+it('sends no identity to a library that is connected directly, which is another computer’s', () => {
+  expect([keepsThisLibrary(directAddress('1')), takesIdentity(directAddress('1'))]).toEqual([false, false]);
 });
 
 it.each(['https://anna.book.cloud', 'https://ANNA.book.cloud./', `https://${MINE}`])('and sends no identity to a web address (%s)', (server) => {
