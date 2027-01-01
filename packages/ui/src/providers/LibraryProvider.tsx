@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import {getServerToken, getServerUrlOverride, onServerOverrideChange, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
 import {forgetServer} from '@/lib/forgetServer';
+import {isSameLibrary} from '@/lib/ownSite';
 import {answersAbout} from '@/lib/signInServers';
 
 /**
@@ -39,7 +40,8 @@ export interface Library {
  *  ever kept in memory, as it has the access key. */
 export interface RemovedLibrary {
   library: Library;
-  index: number;
+  /** The ids of the list it was on, in their order. */
+  order: string[];
   person: string | null;
   token: string | null;
   sayAgain: () => void;
@@ -96,6 +98,9 @@ export const LOCAL_LIBRARY: Library = {
   name: 'My Library',
   serverUrl: null,
 };
+
+/** The list before several were removed in a row: each of them goes back to its place in that. */
+let orderBefore: string[] = [];
 
 const sameTarget = (a: string | null, b: string | null): boolean => (a ?? null) === (b ?? null);
 
@@ -294,16 +299,18 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const icon = input.icon?.trim();
       const id = makeId();
       let lib: Library = {id, icon: icon || '📓', name: name || libraryHostLabel(serverUrl), serverUrl};
+      // A library is on the list once, also under another name of its web address.
+      const find = (list: Library[]) => (serverUrl === null ? undefined : list.find((l) => l.serverUrl === serverUrl) ?? list.find((l) => isSameLibrary(l, lib)));
+      const old = find(latest());
       change((list) => {
-        // An address is on the list once.
-        const known = serverUrl === null ? undefined : list.find((l) => l.serverUrl === serverUrl);
+        const known = find(list);
         if (!known) return [...list, lib];
-        lib = {id: known.id, icon: icon || known.icon, name: name || known.name, serverUrl};
+        lib = {...known, onlyOpen: undefined, onlyHere: undefined, icon: icon || known.icon, name: name || known.name, serverUrl};
         return list.map((l) => (l === known ? lib : l));
-      });
+      }, old && old.serverUrl !== serverUrl ? old.id : undefined);
       return lib;
     },
-    [change],
+    [change, latest],
   );
 
   const removeLibrary = useCallback(
@@ -314,7 +321,9 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const index = list.findIndex((l) => l.id === id);
         if (index < 0 || list.length <= 1) return list;
         const {serverUrl} = list[index];
-        removed = {library: list[index], index, person: keeper.current?.person() ?? null, token: getServerToken(serverUrl), sayAgain: serverUrl ? answersAbout(serverUrl) : () => undefined};
+        const ids = list.map((l) => l.id);
+        if (JSON.stringify(orderBefore.filter((one) => ids.includes(one))) !== JSON.stringify(ids)) orderBefore = ids;
+        removed = {library: list[index], order: orderBefore, person: keeper.current?.person() ?? null, token: getServerToken(serverUrl), sayAgain: serverUrl ? answersAbout(serverUrl) : () => undefined};
         return list.filter((l) => l.id !== id);
       }, id);
       return removed;
@@ -322,9 +331,14 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     [change, currentId],
   );
 
-  const restoreLibrary = useCallback(({library: entry, index, person, token, sayAgain}: RemovedLibrary): void => {
+  const restoreLibrary = useCallback(({library: entry, order, person, token, sayAgain}: RemovedLibrary): void => {
     if (person !== (keeper.current?.person() ?? null)) return;
-    change((list) => (list.some((l) => l.id === entry.id || l.serverUrl === entry.serverUrl) ? list : [...list.slice(0, index), entry, ...list.slice(index)]));
+    change((list) => {
+      if (list.some((l) => l.id === entry.id || isSameLibrary(l, entry))) return list;
+      const ahead = order.slice(0, order.indexOf(entry.id));
+      const at = list.reduce((after, l, i) => (ahead.includes(l.id) ? i + 1 : after), 0);
+      return [...list.slice(0, at), entry, ...list.slice(at)];
+    });
     // A key that was typed since is newer.
     if (token && !getServerToken(entry.serverUrl)) setServerToken(entry.serverUrl, token);
     sayAgain();
@@ -338,7 +352,9 @@ export const LibraryProvider: React.FC<PropsWithChildren<unknown>> = ({children}
 
   const updateLibrary = useCallback((id: string, patch: Partial<Omit<Library, 'id'>>) => {
     // Whoever edits one that is listed only because it is open wants to keep it.
-    change((list) => list.map((l) => (l.id === id ? {...l, ...patch, onlyOpen: undefined, onlyHere: undefined} : l)), id);
+    // At another address, one that came by itself isn't that web address any more.
+    const moved = patch.serverUrl !== undefined && id !== currentIdRef.current && id.startsWith('web-') && {id: makeId()};
+    change((list) => list.map((l) => (l.id === id ? {...l, ...patch, ...(moved && patch.serverUrl !== l.serverUrl ? moved : {}), onlyOpen: undefined, onlyHere: undefined} : l)), id);
   }, [change]);
 
   const replaceLibraries = useCallback((incoming: Library[]): Library[] => {

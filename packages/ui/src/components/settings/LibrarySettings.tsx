@@ -12,6 +12,7 @@ import {
 import {
   useTranslation,
   useLibrary,
+  useOptionalAccount,
   isSafeServerUrl,
   libraryHostLabel,
   type Library,
@@ -39,7 +40,7 @@ import {cn} from '@/lib/utils';
  * access-token field beside it), so the reconnect is intentional. The local
  * library (`serverUrl: null`) is this device — its URL is locked and unremovable.
  */
-function LibraryRow({library, active, naming}: {library: Library; active: boolean; naming: Naming | null}) {
+function LibraryRow({library, active, naming}: {library: Library; active: boolean; naming: Naming | null | undefined}) {
   const {t} = useTranslation();
   const {libraries, updateLibrary} = useLibrary();
   const removeLibrary = useRemoveLibrary();
@@ -54,8 +55,14 @@ function LibraryRow({library, active, naming}: {library: Library; active: boolea
   // Its owner names the library itself. Everybody else names only this entry, and this
   // device's library not at all where another name would hide it.
   const fixedName = isLocal && !naming && (!active || hereName !== null);
+  const account = useOptionalAccount();
   const [typedName, setTypedName] = useState<string | null>(null);
   const [nameFailed, setNameFailed] = useState(false);
+  const isOnAccount = account?.accounts.find((row) => row.id === account.activeAccountId)?.identityOnly === false;
+  const nameNote = nameFailed ? 'library.nameFailed'
+    : naming ? 'library.nameForAll'
+      : fixedName ? (active ? 'library.nameByOwner' : 'library.nameWhenOpen')
+        : naming === null && (isOnAccount ? 'library.nameOnYourDevices' : 'library.nameHere');
   const [urlDraft, setUrlDraft] = useState(library.serverUrl ?? '');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [typedToken, setTypedToken] = useState<string | null>(null);
@@ -144,14 +151,14 @@ function LibraryRow({library, active, naming}: {library: Library; active: boolea
             placeholder={t('library.namePlaceholder')}
             disabled={fixedName}
             maxLength={naming ? LIBRARY_NAME_MAX : undefined}
-            aria-describedby={naming || fixedName ? `lib-name-note-${library.id}` : undefined}
+            aria-describedby={nameNote ? `lib-name-note-${library.id}` : undefined}
             onChange={(e) => setTypedName(e.target.value)}
             onBlur={commitName}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
           />
-          {(naming || fixedName) && (
+          {nameNote && (
             <p id={`lib-name-note-${library.id}`} role={nameFailed ? 'alert' : undefined} className={cn('text-xs', nameFailed ? 'text-destructive' : 'text-muted-foreground')}>
-              {t(nameFailed ? 'library.nameFailed' : naming ? 'library.nameForAll' : active ? 'library.nameByOwner' : 'library.nameWhenOpen')}
+              {t(nameNote)}
             </p>
           )}
         </div>

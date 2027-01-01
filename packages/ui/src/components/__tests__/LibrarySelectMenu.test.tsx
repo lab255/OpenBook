@@ -1,5 +1,5 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {act, cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
 import {ROW_BUTTON_ON_TOUCH} from '@/components/ui/menu-app-classes';
 import LibrarySelectMenu from '../LibrarySelectMenu';
@@ -124,27 +124,32 @@ describe('the button that removes a library', () => {
     openMenu();
     return screen.getByRole('button', {name: 'Remove Remote Library'});
   };
-  const removedOnly = (): void => {
+  beforeEach(() => vi.stubGlobal('fetch', async () => new Response('ok')));
+  /** A library that answers would be open by now. */
+  const answered = () => act(() => new Promise<void>((done) => void setTimeout(done, 20)));
+  const removedOnly = async (): Promise<void> => {
+    await answered();
     expect(removeLibrary.mock.calls).toEqual([[remoteLibrary.id]]);
     expect(selectLibrary).not.toHaveBeenCalled();
     expect(screen.getByRole('menu')).toBeTruthy();
   };
 
-  it.each(['mouse', 'touch'])('removes it and doesn’t open it when pressed (%s)', (pointerType) => {
+  it.each(['mouse', 'touch'])('removes it and doesn’t open it when pressed (%s)', async (pointerType) => {
     pressOn(removeButton(), pointerType);
-    removedOnly();
+    await removedOnly();
   });
 
-  it.each(['Enter', ' '])('does the same with the key “%s”', (key) => {
+  it.each(['Enter', ' '])('does the same with the key “%s”', async (key) => {
     const button = removeButton();
     button.focus();
     // The browser clicks a button unless somebody has taken the key.
     if (fireEvent.keyDown(button, {key})) fireEvent.click(button);
-    removedOnly();
+    await removedOnly();
   });
 
-  it('does nothing when a press that began elsewhere ends on it', () => {
+  it('does nothing when a press that began elsewhere ends on it', async () => {
     fireEvent.pointerUp(removeButton(), {pointerType: 'mouse', button: 0});
+    await answered();
     expect(removeLibrary).not.toHaveBeenCalled();
     expect(selectLibrary).not.toHaveBeenCalled();
   });
@@ -155,10 +160,9 @@ describe('the button that removes a library', () => {
     fireEvent.pointerDown(button, {pointerType: 'mouse', button: 0});
     fireEvent.pointerUp(row, {pointerType: 'mouse', button: 0});
     fireEvent.click(row); // the browser clicks what holds both places
+    await answered();
     expect(removeLibrary).not.toHaveBeenCalled();
     expect(selectLibrary).not.toHaveBeenCalled();
-    await new Promise((done) => void setTimeout(done));
-    vi.stubGlobal('fetch', async () => new Response('ok'));
     pressOn(row, 'mouse');
     await waitFor(() => expect(selectLibrary).toHaveBeenCalledTimes(1));
   });
@@ -197,6 +201,12 @@ describe('LibrarySelectMenu rows', () => {
     fireEvent.click(screen.getByRole('menuitem', {name: /Remote Library/}));
     expect(openSignIn).not.toHaveBeenCalled();
     expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
+  it('says which web address is the person’s own', () => {
+    libraries = [{...library, ownAddresses: ['recipes']}, {...remoteLibrary, serverUrl: 'https://recipes.book.cloud'}, {...remoteLibrary, id: 'r2', serverUrl: 'https://other.book.cloud'}] as typeof libraries;
+    openMenu();
+    expect(screen.getAllByText(/InBrowser/).map((line) => line.textContent)).toEqual(['library.yoursInBrowser', 'library.opensInBrowser']);
   });
 
   it('opens a web address in the browser and stays here', () => {

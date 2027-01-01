@@ -86,6 +86,19 @@ it('lets its owner name the library itself, and go back to no name', async () =>
   expect(setInstancePolicy).toHaveBeenLastCalledWith({name: null});
 });
 
+it('leaves no name behind in the browser of somebody at the web address', async () => {
+  const field = await openHere({youRole: 'owner', localOwner: false, name: null});
+  give(field, 'Recipes');
+  await waitFor(() => expect(field.value).toBe('Recipes'));
+  await act(async () => undefined);
+  expect(JSON.stringify({...localStorage})).not.toContain('Recipes');
+});
+
+it('says who sees the name that somebody gives who isn’t the owner', async () => {
+  const field = await openHere({youRole: 'viewer'});
+  expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent).toBe('Only you see this name, on this device.');
+});
+
 it('keeps what was typed, and says so, if the library didn’t take the name', async () => {
   const field = await openHere({youRole: 'owner', localOwner: true, name: null});
   setInstancePolicy.mockRejectedValueOnce(new Error('offline'));

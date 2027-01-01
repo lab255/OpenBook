@@ -112,6 +112,16 @@ describe('the access key of a library, and whether people sign in there', () => 
     expect(keys()).toEqual(['key of one', 'key of two']);
   });
 
+  it.each([[['one', 'two']], [['two', 'one']]])('come back to their places, whichever is first (%s)', (first) => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => void result.current.addLibrary({name: 'Three', serverUrl: 'https://three.example'}));
+    const before = result.current.libraries;
+    const removed = new Map<string, ReturnType<typeof result.current.removeLibrary>>();
+    for (const id of ['one', 'two']) act(() => void removed.set(id, result.current.removeLibrary(id)));
+    for (const id of first) act(() => result.current.restoreLibrary(removed.get(id)!));
+    expect(result.current.libraries).toEqual(before);
+  });
+
   it('stay as they are now if the library was added again meanwhile', () => {
     const {result} = renderHook(() => useLibrary(), {wrapper});
     let removed: ReturnType<typeof result.current.removeLibrary>;
@@ -166,6 +176,18 @@ describe('LibraryProvider — adding a library', () => {
     expect(result.current.library.name).toBe('Recipes');
     act(() => setServerUrlOverride(null));
     expect(result.current.library.serverUrl).toBeNull();
+  });
+
+  it('lists a web address once, under each of its names, and forgets the key of the one before', () => {
+    localStorage.setItem(LIBRARIES_KEY, JSON.stringify([{id: 'here', icon: '', name: 'Here', serverUrl: null}, {id: 'web-recipes', icon: '🌐', name: 'recipes.book.cloud', serverUrl: 'https://recipes.book.cloud'}]));
+    setServerToken('https://recipes.book.cloud', 'its key');
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => void result.current.addLibrary({name: 'Grandma', serverUrl: 'https://recipes.book.pub'}));
+    expect(result.current.libraries.map((l) => [l.name, l.serverUrl])).toEqual([['Here', null], ['Grandma', 'https://recipes.book.pub']]);
+    expect(getServerToken('https://recipes.book.cloud')).toBeNull();
+    act(() => result.current.updateLibrary('web-recipes', {serverUrl: 'https://nas.example'}));
+    act(() => void result.current.addLibrary({name: 'Recipes', serverUrl: 'https://recipes.book.cloud'}));
+    expect(result.current.libraries.map((l) => l.name)).toEqual(['Here', 'Grandma', 'Recipes']);
   });
 
   it('lists an address once, with the latest name', () => {

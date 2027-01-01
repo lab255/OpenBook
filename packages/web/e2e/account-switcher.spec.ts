@@ -152,7 +152,7 @@ test('library menu: shows names and own web addresses, stays where nobody answer
     await page.goto('/');
     await page.getByRole('button', {name: 'Settings'}).first().click();
     await page.getByRole('button', {name: 'Libraries & servers'}).click();
-    const name = page.locator('input[id^="lib-name-"][aria-describedby]:enabled');
+    const name = page.getByText('Everyone who belongs to this library sees this name.').locator('xpath=..').getByRole('textbox');
     await name.fill('Reading Notes');
     await name.press('Enter');
     await expect.poll(async () => ((await (await ownerRequest.get('/api/instance')).json()) as {name?: string}).name).toBe('Reading Notes');
@@ -164,7 +164,7 @@ test('library menu: shows names and own web addresses, stays where nobody answer
     await expect(page.getByRole('menuitem', {name: /recipes\.book\.cloud/})).toHaveCount(1);
     const workshop = page.getByRole('menuitem', {name: /Workshop/});
     await workshop.click();
-    await expect(workshop).toContainText('Can’t reach “Workshop”.');
+    await expect(workshop).toContainText('Can’t reach it.');
     await expect(page.locator('button', {hasText: 'Reading Notes'}).first()).toBeAttached(); // still the open one
 
     await workshop.press('Delete');

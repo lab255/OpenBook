@@ -15,18 +15,23 @@ const readKept = (): string | null => {
 };
 
 let here: string | null | undefined;
+/** Whether the library has said so, rather than this browser remembering it. */
+let heard = false;
 const listeners = new Set<() => void>();
 const nameHere = (): string | null => (here === undefined ? (here = readKept()) : here);
 
 /** `keep` is for the computer that has the library, where the name is there at the next start
- *  before the library answers. Elsewhere the next person at this browser may not know it. */
-export function setHereName(name: string | null, keep: boolean): void {
+ *  before the library answers. Elsewhere the next person at this browser may not know it.
+ *  Undefined: the library doesn't say. */
+export function setHereName(said: string | null | undefined, keep: boolean): void {
+  const name = said ?? null;
   try {
     if (name && keep) localStorage.setItem(HERE_KEY, name);
     else localStorage.removeItem(HERE_KEY);
   } catch { /* then it is asked again */ }
-  if (name === nameHere()) return;
+  if (name === nameHere() && heard === (said !== undefined)) return;
   here = name;
+  heard = said !== undefined;
   listeners.forEach((listener) => listener());
 }
 
@@ -35,6 +40,7 @@ const subscribe = (listener: () => void): (() => void) => {
   return () => void listeners.delete(listener);
 };
 export const useHereName = (): string | null => useSyncExternalStore(subscribe, nameHere, () => null);
+export const useHeardHereName = (): boolean => useSyncExternalStore(subscribe, () => heard, () => false);
 
 /** The name a library gave for itself, as it may be shown: any server can answer anything. */
 export const shownName = (name: unknown): string | null =>

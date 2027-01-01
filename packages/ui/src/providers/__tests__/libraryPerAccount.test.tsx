@@ -876,12 +876,12 @@ describe.each([['on the web, where the providers stay', true], ['on the desktop,
   });
 });
 
-describe('the person’s own libraries with a web address', () => {
+describe.each([['on the web', true], ['on the desktop', false]])('the person’s own libraries with a web address, %s', (_where, stays) => {
   const site = (prefix: string) => ({prefix, host: `${prefix}.book.cloud`});
 
   it('are on the list of that person, on each device, and of nobody else', async () => {
     ownSites = {work: [site('recipes'), {...site('old'), disabled: true}], home: []};
-    const win = openWindow(true);
+    const win = openWindow(stays);
     await signIn(win, 'work');
     await pass(3_000);
     expect(shown(win)).toEqual(['My Library', 'w1', 'w2', 'recipes.book.cloud']);
@@ -893,7 +893,7 @@ describe('the person’s own libraries with a web address', () => {
 
   it('stay removed, also on a device that never had them', async () => {
     ownSites = {work: [site('recipes')]};
-    const win = openWindow(true);
+    const win = openWindow(stays);
     await signIn(win, 'work');
     await pass(3_000);
     act(() => void win.result.current.library.removeLibrary(idOf(win, 'recipes.book.cloud')));
@@ -904,14 +904,71 @@ describe('the person’s own libraries with a web address', () => {
     cleanup();
     localStorage.clear();
     writeDevice(NOTHING_HERE);
-    const other = openWindow(true);
+    const other = openWindow(stays);
     await signIn(other, 'work');
     await pass(3_000);
     expect(shown(other)).toEqual(['My Library', 'w1', 'w2']);
   });
 
+  /** With the address removed here, and that known to the account. */
+  const withoutRecipes = async (): Promise<Win> => {
+    ownSites = {work: [site('recipes')]};
+    const win = openWindow(stays);
+    await signIn(win, 'work');
+    await pass(3_000);
+    act(() => void win.result.current.library.removeLibrary(idOf(win, 'recipes.book.cloud')));
+    await pass(3_000);
+    return win;
+  };
+  const staysAway = async (win: Win): Promise<void> => {
+    for (let i = 0; i < 2; i++) {
+      act(() => win.result.current.account.syncNow());
+      await pass(3_000);
+    }
+    expect([shown(win), onServer('work')].flat()).not.toContain('recipes.book.cloud');
+    expect(server.work.libraries.flatMap((entry) => entry.ownAddresses ?? [])).toEqual(['recipes']);
+  };
+
+  it('stay removed when the entry of this device is removed, too', async () => {
+    const win = await withoutRecipes();
+    openAddress('https://w1.example');
+    await pass(3_000);
+    act(() => void win.result.current.library.removeLibrary('local'));
+    await pass(3_000);
+    await staysAway(win);
+  });
+
+  it('stay removed when a version that doesn’t know of them has edited that entry', async () => {
+    const win = await withoutRecipes();
+    server.work = {libraries: server.work.libraries.map((entry) => (entry.serverUrl === null ? {...LOCAL, name: 'Renamed'} : entry)), updatedAt: stamp()};
+    await staysAway(win);
+    expect(onServer('work')).toContain('Renamed');
+  });
+
+  it('stay removed when an earlier version saves the list it had before', async () => {
+    const win = await withoutRecipes();
+    server.work = {libraries: [LOCAL, lib('w1'), lib('w2')], updatedAt: stamp()};
+    others.work = {};
+    await staysAway(win);
+  });
+
+  it('are added when the service says so, and the list is there before', async () => {
+    let say: () => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/api/sites')) return answer(input, init);
+      await new Promise<void>((done) => { say = done; });
+      return json(200, {sites: [site('recipes')]});
+    }));
+    const win = openWindow(stays);
+    await signIn(win, 'work');
+    expect([shown(win), win.result.current.account.status]).toEqual([['My Library', 'w1', 'w2'], 'connected']);
+    say();
+    await pass(50);
+    expect([shown(win), onServer('work')].map((list) => list[list.length - 1])).toEqual(['recipes.book.cloud', 'recipes.book.cloud']);
+  });
+
   it('come with Undo only for the person who removed them', async () => {
-    const win = openWindow(true);
+    const win = openWindow(stays);
     await signIn(win, 'home');
     await signIn(win, 'work');
     await pass(3_000);

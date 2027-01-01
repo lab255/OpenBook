@@ -14,7 +14,8 @@ vi.mock('@/providers/ForwardingProvider', async (original) => ({
   useForwarding: () => ({host, publishedHost: host}),
 }));
 
-const client = {getInstanceInfo: async () => ({youRole: 'owner', localOwner: true, name: 'Recipes'})} as unknown as DataClient;
+let info: () => Promise<unknown>;
+const client = {getInstanceInfo: () => info()} as unknown as DataClient;
 const wrapper = ({children}: {children: React.ReactNode}) => (
   <I18nProvider><DataProvider client={client}><LibraryProvider><LibraryNames />{children}</LibraryProvider></DataProvider></I18nProvider>
 );
@@ -25,6 +26,7 @@ const see = async () => {
 };
 
 beforeEach(() => {
+  info = async () => ({youRole: 'owner', localOwner: true, name: 'Recipes'});
   localStorage.setItem(LIBRARIES_KEY, JSON.stringify([
     {id: 'local', icon: '', name: 'My Library', serverUrl: null}, {id: 'web-recipes', icon: '', name: 'recipes.book.cloud', serverUrl: 'https://recipes.book.cloud'},
   ]));
@@ -46,4 +48,17 @@ it('lists the library on this computer once, and gives its name to the entry oth
 it('lists a library with a web address that is somewhere else beside it', async () => {
   const {listed, label} = await see();
   expect(listed.map(label)).toEqual(['Recipes', 'recipes.book.cloud']);
+});
+
+it('keeps the name other devices see until the library has said that it has none', async () => {
+  host = 'recipes.book.cloud';
+  setHereName(undefined, false);
+  const named = JSON.parse(localStorage.getItem(LIBRARIES_KEY)!) as Array<{id: string}>;
+  localStorage.setItem(LIBRARIES_KEY, JSON.stringify(named.map((lib) => (lib.id === 'local' ? lib : {...lib, ownName: 'Recipes'}))));
+  const entry = async () => (await see()).all[1].ownName;
+  info = async () => { throw new Error('offline'); };
+  expect(await entry()).toBe('Recipes');
+  cleanup();
+  info = async () => ({youRole: 'owner', localOwner: true, name: null});
+  expect(await entry()).toBeUndefined();
 });

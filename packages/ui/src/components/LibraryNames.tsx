@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {getForwardingAudience, type InstanceInfo} from '@book.dev/sdk';
 import {useOptionalData} from '@/data/DataProvider';
-import {setHereName, shownName, useHereName} from '@/lib/libraryName';
+import {setHereName, shownName, useHeardHereName, useHereName} from '@/lib/libraryName';
 import {isSite, siteAt} from '@/lib/ownSite';
 import {useLastPerson} from '@/lib/person';
 import {useRemovedLibraries} from '@/lib/removedLibraries';
@@ -14,7 +14,7 @@ import type {Library} from '@/providers/LibraryProvider';
 function useHearName(): (info: Pick<InstanceInfo, 'name' | 'localOwner'>) => void {
   const {library: {serverUrl}, noteOwnName} = useLibrary();
   return useCallback((info) => {
-    if (serverUrl === null) setHereName(shownName(info.name), info.localOwner === true);
+    if (serverUrl === null) setHereName(info.name === undefined ? undefined : shownName(info.name), info.localOwner === true);
     else if (info.name !== undefined) noteOwnName(serverUrl, shownName(info.name));
   }, [serverUrl, noteOwnName]);
 }
@@ -23,30 +23,31 @@ export interface Naming {
   save: (name: string) => Promise<void>;
 }
 
-/** How its owner names the open library, or null for everybody else. */
-export function useNaming(): Naming | null {
+/** How its owner names the open library, or null for everybody else. Undefined until it is
+ *  known who asks. */
+export function useNaming(): Naming | null | undefined {
   const data = useOptionalData();
   const person = useLastPerson();
   const {library, updateLibrary} = useLibrary();
   const hear = useHearName();
-  const [mayName, setMayName] = useState(false);
+  const [asked, setAsked] = useState<{mayName: boolean; localOwner?: boolean} | null>(null);
   useEffect(() => {
     let gone = false;
-    setMayName(false);
+    setAsked(null);
     void data?.getInstanceInfo().then((info) => {
-      if (!gone) setMayName(info.youRole === 'owner' && info.name !== undefined);
+      if (!gone) setAsked({mayName: info.youRole === 'owner' && info.name !== undefined, localOwner: info.localOwner});
     }, () => undefined);
     return () => { gone = true; };
   }, [data, person]);
   const {id, serverUrl} = library;
-  return useMemo(() => (!mayName || !data ? null : {
+  return useMemo(() => (!asked || !data ? undefined : !asked.mayName ? null : {
     save: async (name) => {
       const config = await data.setInstancePolicy({name: name || null});
       // The entry's own name would hide it.
       if (serverUrl !== null) updateLibrary(id, {name: new URL(serverUrl).host});
-      hear({name: config.name ?? null, localOwner: true});
+      hear({name: config.name ?? null, localOwner: asked.localOwner});
     },
-  }), [mayName, data, id, serverUrl, updateLibrary, hear]);
+  }), [asked, data, id, serverUrl, updateLibrary, hear]);
 }
 
 /** The libraries to show: the one that opens without an address isn't listed a second time
@@ -78,10 +79,12 @@ export default function LibraryNames(): null {
   const {libraries, noteOwnName} = useLibrary();
   const {host, publishedHost} = useForwarding();
   const name = useHereName();
+  const heard = useHeardHereName();
   useEffect(() => {
+    if (name === null && !heard) return; // it may have one
     const entry = host && libraries.find((lib) => isSite(lib, siteAt(host)));
     if (entry && entry.serverUrl && name !== (entry.ownName ?? null)) noteOwnName(entry.serverUrl, name);
-  }, [host, libraries, name, noteOwnName]);
+  }, [host, libraries, name, heard, noteOwnName]);
 
   // An address that is new here is new to the list.
   const account = useOptionalAccount();

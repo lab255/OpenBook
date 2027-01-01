@@ -11,6 +11,10 @@ const heard = (libraries: Library[], server = libraries): LibraryRecord => ({lib
 const sent = (libraries: Library[], when = 0): SentList => ({key: libraries.map((entry) => entry.id).join(), at: when, libraries});
 
 describe('the server’s list, once heard', () => {
+  it('leaves those in their order that were put back', () => {
+    const [d] = [lib('d')];
+    expect(names(hear(heard([LOCAL, a, b, c, d], [LOCAL, a, d]), [LOCAL, a, d], at(2)))).toEqual(['My Library', 'a', 'b', 'c', 'd']);
+  });
   it('gets what was done here put on top', () => {
     const here = heard([LOCAL, {...a, name: 'renamed'}, c], [LOCAL, a, b]);
     const next = hear(here, [LOCAL, a, b, lib('elsewhere')], at(2));
@@ -68,6 +72,21 @@ describe('the person’s own web addresses', () => {
     const here = heard([{...LOCAL, icon: '🏠'}], [LOCAL]);
     const next = withOwnSites(hear(here, [local], at(2)), [recipes]);
     expect([addresses(next), next.libraries![0].icon]).toEqual([[null], '🏠']);
+  });
+  it('make way for an entry that somebody made, under each name of the address', () => {
+    for (const url of ['https://recipes.book.cloud', 'https://recipes.book.pub']) {
+      const grandma = {...entry(url), name: 'Grandma'};
+      const incoming = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+      const next = hear(heard([LOCAL, grandma], [LOCAL]), incoming, at(2));
+      expect(next.libraries!.slice(1)).toEqual([grandma]);
+      expect(next.libraries!.length).toBe(2);
+      expect(withOwnSites(hear(heard(incoming), next.libraries!, at(3)), [recipes]).libraries!.slice(1)).toEqual([grandma]);
+    }
+  });
+  it('count as made by somebody once they were renamed', () => {
+    const [local, auto] = withOwnSites(heard([LOCAL]), [recipes]).libraries!;
+    const mine = {...auto, name: 'Grandma'};
+    expect(names(hear(heard([local, mine], [local, auto]), [local, auto], at(2)))).toEqual(['My Library', 'Grandma']);
   });
   it('have the same id on each device, so that two at once mean one', () => {
     const [one, two] = [LOCAL, LOCAL].map((local) => withOwnSites(heard([local]), [recipes]));

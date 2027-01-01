@@ -31,6 +31,7 @@ import {LibraryStatusDot} from '@/components/LibraryStatusDot';
 import {useListedLibraries} from '@/components/LibraryNames';
 import {useHereName, useLibraryLabel} from '@/lib/libraryName';
 import {useRemoveLibrary} from '@/lib/removedLibraries';
+import {isOwnSite} from '@/lib/ownSite';
 import {cn} from '@/lib/utils';
 import {
   usePlatformCapabilities,
@@ -204,14 +205,14 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   // One library needs nothing to tell it from others.
   const single = libraries.length === 1 && !hasAccountGroup;
 
-  const sayTrying = (ws: Library): string =>
-    (trying?.answers === 'no' ? t('library.noAnswerFrom', {name: nameFor(ws)}) : t('library.status.checking'));
+  const sayTrying = (): string =>
+    (trying?.answers === 'no' ? t('library.noAnswerFrom') : t('library.status.checking'));
   const tried = trying && libraries.find((l) => l.id === trying.id);
 
   const renderRow = (ws: Library) => {
     const active = ws.id === library.id;
     const canRemove = !active && libraries.length > 1;
-    const says = trying?.id === ws.id && sayTrying(ws);
+    const says = trying?.id === ws.id && sayTrying();
     const outside = !active && ws.serverUrl !== null && opensInBrowser(ws.serverUrl);
     return (
       <DropdownMenuItem
@@ -249,7 +250,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           </span>
           {!isForwardedLocal(ws) && !single && (
             <span className={cn('text-xs text-muted-foreground', says ? 'whitespace-normal' : 'truncate')}>
-              {says ? says : outside ? t('library.opensInBrowser') : servedLocalLabel(ws) ?? libraryHostLabel(ws.serverUrl)}
+              {says ? says : outside ? t(isOwnSite(ws, libraries) ? 'library.yoursInBrowser' : 'library.opensInBrowser') : servedLocalLabel(ws) ?? libraryHostLabel(ws.serverUrl)}
             </span>
           )}
         </span>
@@ -319,7 +320,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           )}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-72">
-          <span role="status" className="sr-only">{tried && sayTrying(tried)}</span>
+          <span role="status" className="sr-only">{tried && sayTrying()}</span>
           {hasAccountGroup ? (
             <>
               <DropdownMenuLabel>{t('library.onThisDevice')}</DropdownMenuLabel>
