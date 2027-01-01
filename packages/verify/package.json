@@ -1,6 +1,6 @@
 {
   "name": "@book.dev/verify",
-  "version": "4.9.3",
+  "version": "4.9.4",
   "private": true,
   "description": "Verification kernel for OpenBook: an explicit-state model checker, a systematic schedule explorer, and the protocol models they check.",
   "type": "module",

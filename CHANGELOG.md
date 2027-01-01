@@ -1,3 +1,14 @@
+## 4.9.4 (2027-01-01)
+
+### 🩹 Fixes
+
+- a library connected from the menu stays there, and removing one works ([#584](https://github.com/lab255/OpenBook/pull/584))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.9.3 (2027-01-01)
 
 ### 🩹 Fixes
