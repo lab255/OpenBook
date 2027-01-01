@@ -2829,6 +2829,19 @@
       "evidence": "Clean build:viewer before and after: 1940307 -> 1940103 raw IIFE B. A locked page has no block menu and moveSelected returns early there, so a reader sees no difference.",
       "modules": [],
       "usesModules": []
+    },
+    {
+      "name": "repeatedSaves",
+      "rawCostBytes": 0,
+      "measuredAt": "saves applied once, 2027-01-01, on base 36461ec6",
+      "mechanism": "Page templates keep one key for each thing they make, so the template module names the class that holds the keys. A viewer makes nothing: the bundler still renders these modules and the final minification drops them.",
+      "evidence": "Clean build:sdk and build:viewer before and after: 1939497 raw IIFE B both times. The viewer's JavaScript contains none of the class.",
+      "modules": [
+        "workspace/sdk/dist/repeat.js",
+        "workspace/sdk/dist/pageTrash.js",
+        "workspace/sdk/dist/uuid.js"
+      ],
+      "usesModules": []
     }
   ],
   "endpointAttribution": {
