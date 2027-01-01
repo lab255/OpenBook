@@ -11,6 +11,8 @@ on:
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
+      - 'packages/server/scripts/programs.test.mjs'
+      - 'packages/server/src/programs.ts'
   push:
     branches: [main]
     paths:
@@ -21,6 +23,8 @@ on:
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
+      - 'packages/server/scripts/programs.test.mjs'
+      - 'packages/server/src/programs.ts'
 
 permissions:
   contents: read
@@ -62,6 +66,11 @@ jobs:
         working-directory: packages/server
         timeout-minutes: 2
         run: bun scripts/stopping.test.mjs
+      - name: Programs that the server starts get only the settings they need
+        if: runner.os != 'Linux'
+        working-directory: packages/server
+        timeout-minutes: 2
+        run: bun scripts/programs.test.mjs
       - uses: dtolnay/rust-toolchain@stable
         id: rust
       - uses: actions/cache@v4

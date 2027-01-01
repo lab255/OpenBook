@@ -1,11 +1,9 @@
-import {execFile} from 'node:child_process';
 import {chmod, copyFile, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {promisify} from 'node:util';
+import {runProgram} from '../programs';
 import {downloadPinned, pinIdentity} from './pinnedDownload';
 import {RUNTIME_MANIFEST, type ReleaseTarget, type RuntimeArtifact, type RuntimeTool} from './runtimeManifest';
 
-const exec = promisify(execFile);
 const tools: RuntimeTool[] = ['whisper-cli', 'ffmpeg'];
 export function runtimeTarget(platform: string = process.platform, architecture: string = process.arch): string {
   const arch = architecture === 'arm64' ? 'aarch64' : architecture === 'x64' ? 'x86_64' : architecture;
@@ -104,10 +102,10 @@ export class ManagedRuntime {
       // Windows ships bsdtar (including ZIP support). Unix unzip handles ZIP;
       // Linux tar uses xz for the sole tar.xz pin. No shell or package dependency.
       if (pin.archive === 'zip' && process.platform !== 'win32') {
-        await exec('unzip', ['-q', archive, '-d', staging], {signal});
+        await runProgram('unpacking', 'unzip', ['-q', archive, '-d', staging], signal);
       } else {
         const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-        await exec(tar, ['-xf', archive, '-C', staging], {signal});
+        await runProgram('unpacking', tar, ['-xf', archive, '-C', staging], signal);
       }
       if (pin.extractDir) await cp(path.join(staging, pin.extractDir), install, {recursive: true});
       else {
@@ -117,7 +115,7 @@ export class ManagedRuntime {
       const binary = pin.extractDir ? path.relative(pin.extractDir, pin.binaryPath) : path.basename(pin.binaryPath);
       if (!(await lstat(path.join(install, binary))).isFile()) throw new Error('Runtime binary is not a regular file');
       await chmod(path.join(install, binary), 0o755);
-      if (process.platform === 'darwin') await exec('xattr', ['-dr', 'com.apple.quarantine', install], {signal}).catch(() => undefined);
+      if (process.platform === 'darwin') await runProgram('unpacking', 'xattr', ['-dr', 'com.apple.quarantine', install], signal).catch(() => undefined);
       const files: Record<string, number> = {};
       async function syncFiles(directory: string): Promise<void> {
         for (const name of await readdir(directory)) {

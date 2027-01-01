@@ -1,8 +1,9 @@
-import {spawn, type ChildProcess} from 'node:child_process';
+import type {ChildProcess} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {providerSettings, type AiConfig, type AiProvider, type AiTranscriptionResult} from '@book.dev/sdk';
+import {startProgram} from '../programs';
 
 function deadline(signal: AbortSignal | undefined, ms: number): AbortSignal {
   const timer = AbortSignal.timeout(ms);
@@ -494,7 +495,7 @@ export class MlxEngine extends OpenAiCompatEngine {
       try {
         // A transient override owns its launcher. The default server belongs
         // to the service and may already be serving other conversations.
-        const child = spawn(cmd, args, {stdio: 'ignore', detached: false, signal: this.requestOwned ? signal : undefined});
+        const child = startProgram('localAi', cmd, args, {stdio: 'ignore', detached: false, signal: this.requestOwned ? signal : undefined});
         const failedFast = await new Promise<boolean>((resolve) => {
           const timer = setTimeout(() => resolve(false), 1500);
           child.once('error', () => {

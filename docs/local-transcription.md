@@ -33,6 +33,8 @@ export OPENBOOK_FFMPEG_BIN=/absolute/path/to/ffmpeg
 
 Resolution is **environment override → current managed runtime → PATH**, independently for each tool. An explicit override skips managed provisioning for that tool; an invalid override does not fall through to another executable. Use **Enable local transcription** for the verified model and any remaining managed tool. You do not need overrides for a provisioned runtime.
 
+If an override is a script, it gets only a short list of settings from OpenBook's environment, such as `PATH`, `HOME`, the proxy, and names that start with `WHISPER_` or `FFMPEG_`, so it has to set any others itself.
+
 ## Processing and limits
 
 FFmpeg converts recordings to mono 16 kHz PCM WAV. Whisper loads the model for each job and returns text plus segments in seconds; `durationMs` is the rounded maximum segment endpoint in milliseconds. Each job uses a private temporary directory. Cancellation and server shutdown kill active child processes, wait for them to close, and remove scratch files.
