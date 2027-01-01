@@ -26,8 +26,11 @@ export const hasText = (runs: TextRun[]) => runs.some(run => run.t.trim());
 
 export function keepDraft(key: string, runs: TextRun[]): void {
   try {
-    if (hasText(runs)) localStorage.setItem(key, JSON.stringify(runs));
-    else {
+    if (hasText(runs)) {
+      localStorage.setItem(key, JSON.stringify(runs));
+      // Takes the place of what belonged to the text before. Another window finds it with the draft.
+      sendingId(key, runs);
+    } else {
       localStorage.removeItem(key);
       localStorage.removeItem(`${key}.sending`);
     }
@@ -39,8 +42,8 @@ const ids = new WeakMap<TextRun[], string>();
 const fingerprint = (id: string, runs: TextRun[]) => contentHash(id + JSON.stringify(runs));
 
 /** The id a draft is sent with. The same text keeps it until it is posted, also through a
- *  reload, so that sending it again doesn't post it twice. Only a fingerprint of the text is
- *  kept with it, so that nothing stays of a text that was changed. */
+ *  reload, so that sending it again doesn't post it twice. A fingerprint says which text it is
+ *  for, and goes with it as soon as the text changes. */
 export function sendingId(key: string, runs: TextRun[]): string {
   let id = ids.get(runs);
   if (id) return id;

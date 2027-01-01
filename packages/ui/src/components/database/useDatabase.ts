@@ -804,12 +804,14 @@ export function useDatabase(
     [client, database, stripAutoIds, unlessRefused],
   );
 
+  const shownTable = useRef(database?.id);
   const importRows = useCallback(
     async (text: string): Promise<number> => {
       if (!database) return 0;
       const grid = parseCsv(text);
       if (grid.length < 2) return 0; // need a header + at least one row
       const [header, ...dataRows] = grid;
+      const isShown = (): boolean => shownTable.current === database.id;
 
       // If it stops halfway, importing the same again goes on from there.
       await saveOnce(client, `csv ${database.id} ${text}`, async (once, repeat) => {
@@ -830,7 +832,8 @@ export function useDatabase(
         const known = new Set(database.schema.properties.map((p) => p.id));
         const newProps = [...new Set(colProp)].filter((p): p is DatabaseProperty => !!p && !known.has(p.id));
         if (newProps.length > 0) {
-          await persistSchema({...database.schema, properties: [...database.schema.properties, ...newProps]});
+          const next = {...database.schema, properties: [...database.schema.properties, ...newProps]};
+          await (isShown() ? persistSchema(next) : saveDatabaseSchema(client, database, next));
         }
 
         for (const cells of dataRows) {
@@ -843,15 +846,20 @@ export function useDatabase(
           await once.createRow(database.id, {name: cells[0]?.trim() || null, properties});
         }
       });
-      await client.listRows(database.id).then(setRows, () => undefined);
+      await client.listRows(database.id).then((fresh) => { if (isShown()) setRows(fresh); }, () => undefined);
       return dataRows.length;
     },
     [client, database, persistSchema],
   );
   // Whoever tries again later means the table as it is by then, with the columns that were added.
-  const latestImport = useRef(importRows);
-  useEffect(() => { latestImport.current = importRows; }, [importRows]);
-  const importCsv = useCallback((text: string) => latestImport.current(text), []);
+  // It stays that table, also if another one is shown here by now.
+  const tableId = database?.id;
+  const imports = useRef(new Map<string | undefined, typeof importRows>());
+  useEffect(() => {
+    shownTable.current = tableId;
+    imports.current.set(tableId, importRows);
+  }, [tableId, importRows]);
+  const importCsv = useCallback(async (text: string) => imports.current.get(tableId)?.(text) ?? 0, [tableId]);
 
   // Refused, not failed: trying again doesn't help, so what was put in stays, and says so.
   const isKept = useCallback((error: unknown): boolean => {

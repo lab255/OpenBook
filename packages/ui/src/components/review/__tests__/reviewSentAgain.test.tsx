@@ -141,6 +141,27 @@ it('two windows with the same comment send it once', async () => {
   expect(texts()).toEqual(['Nice']);
 });
 
+it('also if the other window has sent it and goes on writing', async () => {
+  setReviewTarget('p', {blockId: 'b'});
+  const one = within(show(<ReviewPaneBody />).container);
+  write('Nice');
+  client = {...client};
+  const two = within(show(<ReviewPaneBody />).container);
+  const post = async (view: typeof one) => {
+    const button = view.getByRole<HTMLButtonElement>('button', {name: 'Comment'});
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await act(async () => { fireEvent.click(button); });
+  };
+  next = ['lost'];
+  await post(two);
+  await says('review.notSent');
+  fireEvent.change(two.getByRole('textbox'), {target: {value: 'Nicer'}});
+  await post(one);
+  expect(texts()).toEqual(['Nice']);
+  await post(two);
+  expect(texts()).toEqual(['Nice', 'Nicer']);
+});
+
 it('nothing stays on the device of a text that was changed', async () => {
   setReviewTarget('p', {blockId: 'b'});
   show(<ReviewPaneBody />);
@@ -148,7 +169,11 @@ it('nothing stays on the device of a text that was changed', async () => {
   write('A secret');
   await press('Comment');
   await says('review.notSent');
+  const kept = () => Object.entries(localStorage).find(([key]) => key.endsWith('.sending'))?.[1] as string;
+  const {id, of} = JSON.parse(kept()) as {id: string; of: string};
   write('Nice');
+  expect(kept()).not.toContain(id);
+  expect(kept()).not.toContain(of);
   expect(JSON.stringify({...localStorage})).not.toContain('secret');
   expect(screen.queryByRole('alert')).toBeNull();
 });
