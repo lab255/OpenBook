@@ -1,8 +1,10 @@
 import * as Y from 'yjs';
 import {Awareness, applyAwarenessUpdate, encodeAwarenessUpdate} from 'y-protocols/awareness';
 import type {Principal, VisitorMark} from '@book.dev/sdk';
-import {colorForIdentity, isBlank, plainName, principalId} from '@book.dev/sdk';
+import {colorForIdentity, isBlank, plainName, principalId, UNNAMED_AUTHOR} from '@book.dev/sdk';
 import {namedAs} from './authorship';
+import {withoutDevice} from './devices';
+import {randomUUID} from './uuid';
 
 /**
  * Ephemeral awareness/presence relay (Collab T4) — the server side of live
@@ -38,17 +40,30 @@ export interface AwarenessUser extends VisitorMark {
   /** Display name from the verified principal (falls back to a generic label), with the mark of
    *  somebody who isn't signed in. */
   name: string;
+  /** On a computer that connects directly. Its name is then {@link UNNAMED_AUTHOR} if whoever
+   *  uses it has none, which apps say in the reader's language. */
+  via?: 'device';
   /** Stable presence colour derived from the principal's subject. */
   color: string;
   /** The principal id (subject) — a stable, non-spoofable peer key for the UI. */
   id: string;
 }
 
+/** Tells two computers on a page apart, and says nothing about them: another one each run. */
+const standIns = new Map<string, string>();
+const standIn = (id: string): string => {
+  if (withoutDevice(id) === id) return id;
+  if (!standIns.has(id)) standIns.set(id, `device-${randomUUID()}`);
+  return standIns.get(id)!;
+};
+
 /** The identity facet to stamp for a principal (display name + stable colour). */
 export function awarenessUser(principal: Principal): AwarenessUser {
   const {authorName, visitor} = namedAs(principal.name, principal.verifiedVia, principal.subject);
-  const name = visitor !== undefined ? authorName : isBlank(authorName) ? 'Member' : plainName(authorName);
-  return {name, ...(visitor === undefined ? {} : {visitor}), color: colorForIdentity(principalId(principal)), id: principalId(principal)};
+  const device = principal.verifiedVia === 'device';
+  const name = visitor !== undefined ? authorName : isBlank(authorName) ? device ? UNNAMED_AUTHOR : 'Member' : plainName(authorName);
+  const id = standIn(principalId(principal));
+  return {name, ...(visitor === undefined ? {} : {visitor}), ...(device && {via: 'device' as const}), color: colorForIdentity(id), id};
 }
 
 /** What a client says of itself: where it is, and nothing about who it is. Its apps show what

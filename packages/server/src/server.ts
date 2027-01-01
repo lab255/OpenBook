@@ -18,6 +18,7 @@ import {LedgerAutoExporter} from './ledgerAutoExport';
 import {RosterSyncer, httpRosterFetcher, type RosterAssertionProvider} from './rosterSync';
 import {isLoopbackHostname} from './hostGuard';
 import {listeners} from './listeners';
+import {takesMarks} from './deviceRequest';
 import {networkView} from './networkView';
 import {requireKey} from './portKey';
 import {readFileSync, writeFileSync, rmSync, unlinkSync, mkdirSync} from 'node:fs';
@@ -207,6 +208,9 @@ export interface StartOptions {
    * Unset ⇒ the hatch is inert (headless/server mode, tests).
    */
   localOwnerSecret?: string;
+  /** The secret that the desktop app gave at this start, for its door for other computers
+   *  (`doorMark.ts`). Its marks count only on the listener that the app itself uses. */
+  doorSecret?: Uint8Array;
   /**
    * STAB-7 (LAN-hosted web UI): absolute path to a pre-built, client-only OpenBook
    * web bundle. When set, the sidecar ALSO serves that UI (see {@link AppOptions.uiDir})
@@ -655,6 +659,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Loopback-owner hatch: the spawning host (the desktop app) shares its per-run
     // secret via env; a dev setup can export the same value to both processes.
     localOwnerSecret: opts.localOwnerSecret ?? process.env.OPENBOOK_LOCAL_OWNER_SECRET,
+    doorSecret: opts.doorSecret,
     // STAB-7: serve the LAN web UI from this dir when set (option or env). Unset ⇒
     // API-only. The desktop passes its bundled resource dir while sharing is on.
     uiDir: opts.uiDir ?? process.env.OPENBOOK_UI_DIR,
@@ -663,7 +668,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // The server can listen on a Unix domain socket (the desktop's portless IPC
   // default), a TCP port (headless, or the LAN bind added when publishing), or
   // both at once — the request handler is identical on every listener.
-  const listener = getRequestListener(app.fetch);
+  const listener = getRequestListener(opts.doorSecret ? takesMarks(app.fetch, 'socket') : app.fetch);
   const listening = listeners();
   let url = '';
   let address = '';
@@ -695,6 +700,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     let tcpServer!: NodeServer;
     let fetch = opts.tcpKeyRequired ? requireKey(app.fetch) : app.fetch;
     if (opts.networkViewOnly) fetch = networkView(fetch);
+    // Where the app has no private socket (Windows), it uses this one.
+    if (opts.doorSecret && !opts.socketPath) fetch = takesMarks(fetch, 'port');
     const info = await new Promise<{port: number}>((resolve, reject) => {
       tcpServer = serve({fetch, hostname: host, port}, (addr) => {
         tcpServer.removeAllListeners('error');

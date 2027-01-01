@@ -15,7 +15,7 @@
 
 import {Hono, type Context} from 'hono';
 import {isSavingWebPagesOff} from '@book.dev/mcp';
-import {API, DEFAULT_ACCOUNT_URL, type AgentTokenScope, type InstanceConfig, type Principal} from '@book.dev/sdk';
+import {API, DEFAULT_ACCOUNT_URL, type AgentTokenScope, type InstanceConfig} from '@book.dev/sdk';
 import type {AppEnv} from './appEnv';
 import type {PageStore} from './store';
 import {requireInstanceAdmin} from './access';
@@ -33,7 +33,7 @@ import {
   type AgentApiSetting,
 } from './agentTokens';
 
-type LogEdit = (c: {get(k: 'principal'): Principal}, pageId: string | null, kind: string, summary?: string) => void;
+type LogEdit = (c: Context<AppEnv>, pageId: string | null, kind: string, summary?: string) => void;
 
 const MAX_NAME_LEN = 120;
 

@@ -255,6 +255,7 @@ describe('migration 0011 — existing database with data', () => {
     // later migrations (0015's partial name index) reference the column. Same
     // for properties (0002; 0041's trigger), database_id (0002) and position (0005): 0023's composite row-append
     // index is built over both.
+    await db.query('CREATE TABLE settings (key TEXT PRIMARY KEY, value JSONB NOT NULL)'); // 0048's trigger
     await db.query(`CREATE TABLE pages (
       id UUID PRIMARY KEY, name TEXT, data JSONB NOT NULL DEFAULT '{}'::jsonb,
       properties JSONB NOT NULL DEFAULT '{}'::jsonb,

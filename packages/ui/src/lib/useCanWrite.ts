@@ -104,6 +104,7 @@ function pageAnswer(client: DataClient, pageId: string | null, own: boolean): Wr
 /** Whether what the server says of somebody already settles it for every page. */
 function mayWriteEveryPage(info: InstanceInfo): boolean {
   if (info.networkViewOnly) return false;
+  if (info.device) return info.device.everyPage;
   if (info.youRole === 'owner' || info.youRole === 'admin' || info.you?.verifiedVia === 'local') return true;
   return info.claimed === false && info.guestAccess === 'write';
 }
@@ -348,6 +349,7 @@ function useAnswer(client: DataClient, own: boolean): WriteAccess {
 /** The write decision (see {@link useCanWrite}). Pure, so it's unit-testable. */
 export function canWriteFromInstance(info: InstanceInfo): boolean {
   if (info.networkViewOnly) return false;
+  if (info.device) return info.device.everyPage;
   // Server-stamped effective role (P1-8) is the exact viewer/admin/owner decision.
   // `null`/absent (guest, stranger, or a pre-P1-8 server) falls through to coarse.
   const {youRole} = info;

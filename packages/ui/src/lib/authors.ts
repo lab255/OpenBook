@@ -24,7 +24,7 @@ export const needsMark = (who: Someone): boolean => !!visitorName(who);
 export function bareName(t: Translate, who: Someone): string {
   const visitor = visitorName(who);
   if (visitor !== undefined) return visitor ? shownName(visitor) : t('review.visitor');
-  if (isBlank(who.name) || (who.via === 'jws' && who.name === UNNAMED_AUTHOR)) return t('review.unnamed');
+  if (isBlank(who.name) || ((who.via === 'jws' || who.via === 'device') && who.name === UNNAMED_AUTHOR)) return t('review.unnamed');
   return shownName(who.name);
 }
 

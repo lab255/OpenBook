@@ -1,6 +1,6 @@
 import {Fragment, useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {ChevronRight, FileInput, Globe, Laptop, Library, Link2, Loader2, LogIn, Mail, Trash2, UserCheck, UserPlus, UserRound} from 'lucide-react';
-import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type MemberRole, type ServerInfo} from '@book.dev/sdk';
+import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type LibraryDevice, type MemberRole, type ServerInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useConfirm, useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
 import {HereOnly} from '@/components/AddressWaits';
@@ -46,6 +46,8 @@ const AUDIENCE: Record<AudienceRow['who'], {name: TKey; icon: ReactNode}> = {
   formLink: {name: 'access.anyoneFormLink', icon: <FileInput />},
   formPage: {name: 'access.anyoneFormPage', icon: <FileInput />},
 };
+
+const SETTINGS_SECTION_COMPUTERS = 'settings-access-computers';
 
 /** The least time between two reads because the window came to the front. */
 const FOCUS_READ_MS = 30_000;
@@ -231,7 +233,7 @@ export default function AccessSettings() {
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{of: 'people' | 'computers'; why: string} | null>(null);
   const [failure, setFailure] = useState<'signedOut' | 'forbidden' | 'outdated' | 'failed' | null>(null);
   const [allPeople, setAllPeople] = useState(false);
   const [allApps, setAllApps] = useState(false);
@@ -382,7 +384,9 @@ export default function AccessSettings() {
   const lanText = (some: TKey, none: TKey) =>
     opensNothing(lanAudience) ? t(none) : t(some, {pages: networkPages(t, lanAudience)});
   const open = people.filter(hasAccess);
-  const {agents} = summary;
+  const {agents, devices = []} = summary;
+  /** Those that can open the library now. */
+  const connected = devices.filter((d) => d.refused === null).length;
   const apps = agents.enabled ? agents.tokens : [];
   const online = webOn && status === 'online';
   const signInOnly = siteVisibility !== 'public' && siteVisibility !== 'published';
@@ -412,7 +416,8 @@ export default function AccessSettings() {
 
   const strip = ((): {dot: string | null; title: string; hint: string} => {
     const off = 'bg-muted-foreground/40';
-    const lanHint = lan === 'on' ? !opensNothing(lanAudience) && lanText('access.lanToo', 'access.lanNone') : lan === 'unknown' && t('access.lanUnknownHint');
+    const lanOnly = lan === 'on' ? !opensNothing(lanAudience) && lanText('access.lanToo', 'access.lanNone') : lan === 'unknown' && t('access.lanUnknownHint');
+    const lanHint = hints(lanOnly, connected > 0 && t('computers.too'));
     if (browserLocalLibrary) return {dot: off, title: t('access.browser'), hint: t('access.browserHint')};
     if (summary.ownerSubject === null && reachable) {
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.openTo', {who: openTo(false)}), hint: hints(t('access.noOwner'), lan === 'unknown' && t('access.lanUnknownHint'))};
@@ -447,9 +452,9 @@ export default function AccessSettings() {
     if (lan === 'unknown') return {dot: STATUS_DOT_CLASS.warn, title: t('access.webIsOffTitle'), hint: t('access.lanUnknownHint')};
     return {
       dot: off,
-      title: t('access.private', {device}),
+      title: connected > 0 ? t(connected === 1 ? 'computers.withOne' : 'computers.withMany', {device, n: connected}) : t('access.private', {device}),
       hint: hints(
-        apps.length > 0 ? count(apps.length, 'access.privateOneApp', 'access.privateApps') : t('access.privateNone'),
+        connected > 0 ? '' : apps.length > 0 ? count(apps.length, 'access.privateOneApp', 'access.privateApps') : t('access.privateNone'),
         open.length + audiences.length > 0 && t('access.privateShared'),
       ),
     };
@@ -457,14 +462,14 @@ export default function AccessSettings() {
 
   // ── Members ───────────────────────────────────────────────────────────────
   /** Somebody can have several entries. All of them have to follow, or the highest still counts. */
-  const change = async (one: () => Promise<unknown>) => {
+  const change = async (one: () => Promise<unknown>, of: 'people' | 'computers' = 'people') => {
     setChanging(true);
     setRefused(null);
     setAdded(null);
     const problem = await attempt(one).then(() => null, (e: unknown) => cleanError(e, t('visitors.failed')));
     await load();
     setChanging(false);
-    setRefused(problem);
+    setRefused(problem === null ? null : {of, why: problem});
   };
   const setRole = (person: PersonRow, role: MemberRole) => change(async () => {
     for (const member of person.members) if (member.role !== role && member.status !== 'suspended') await client.updateMember(member.id, {role});
@@ -483,6 +488,12 @@ export default function AccessSettings() {
     // Their row is gone.
     document.getElementById(SETTINGS_SECTION_PEOPLE)?.focus({preventScroll: true});
   };
+  const removeComputer = async ({id, name}: LibraryDevice) => {
+    const sure = await confirm({title: t('members.removeTitle', {name}), description: t('computers.removeBody'), confirmText: t('members.removeConfirm'), destructive: true});
+    if (!sure) return;
+    await change(() => client.removeDevice(id), 'computers');
+    (document.getElementById(SETTINGS_SECTION_COMPUTERS) ?? document.getElementById(SETTINGS_SECTION_PEOPLE))?.focus({preventScroll: true});
+  };
   /** Where people open this library. */
   const address = here ? publishedHost && `https://${publishedHost}` : browserLocalLibrary ? null : client.connectionBaseUrl || (serverControls ? null : window.location.origin);
 
@@ -498,9 +509,13 @@ export default function AccessSettings() {
     const n = pages.filter((p) => p.page.trashed).length;
     return n > 0 && t('access.someInTrash', {n});
   };
+  /** Somebody who has nothing here but a computer is called what the owner called them. */
+  const guestName = (person: PersonRow) => devices.find((d) => d.use === 'new' && d.subject === person.subject)?.personName;
+  const personName = (person: PersonRow) => guestName(person) ?? (person.emails.length === 0
+    ? t(person.library || person.suspended ? 'access.memberNoEmail' : 'access.personNoEmail') : person.emails.join(comma));
   const personRow = (person: PersonRow) => {
-    const nameless = person.emails.length === 0;
-    const name = nameless ? t(person.library || person.suspended ? 'access.memberNoEmail' : 'access.personNoEmail') : person.emails.join(comma);
+    const nameless = person.emails.length === 0 && !guestName(person);
+    const name = personName(person);
     const usable = person.pages.some((p) => !p.invalid);
     // An admin already has every page; for the others, name what comes on top.
     const pages = person.library === 'manage' ? [] : person.pages;
@@ -552,6 +567,36 @@ export default function AccessSettings() {
               </IconButton>
             )}
           </span>
+        )}
+      />
+    );
+  };
+  const computerRow = (computer: LibraryDevice) => {
+    const {id, name, use, subject, email, refused: away} = computer;
+    const person = people.find((p) => p.subject === subject || (email !== null && p.emails.includes(email.toLowerCase())));
+    const pages = person && person.library !== 'manage' ? person.pages.filter((p) => !p.invalid) : [];
+    const editable = pages.filter((p) => p.level === 'edit').length;
+    const may = use === 'me' ? [t('computers.yours'), t('computers.every')] : [
+      use === 'new' ? computer.personName : person && personName(person),
+      person?.library && t(person.library === 'manage' ? 'access.wholeLibrary' : 'access.memberPages'),
+      pages.length > 0 && (editable > 0 ? count(editable, 'access.canEditOnePage', 'access.canEditPages') : countPages(pages.length)),
+      use === 'new' && pages.length === 0 && t('computers.publicOnly'),
+    ];
+    return (
+      <Row
+        key={id}
+        icon={<Glyph><Laptop /></Glyph>}
+        name={name}
+        dim={away !== null}
+        detail={dots(
+          ...may.map((part) => part || null),
+          away === 'device-owner-signed-out' ? t('computers.ownerAway') : computer.active ? t('computers.active')
+            : computer.lastSeenAt ? t('computers.last', {when: timeAgo(computer.lastSeenAt, locale, t('access.justNow'))}) : t('computers.never'),
+        )}
+        action={(
+          <IconButton size="sm" aria-label={t('members.remove', {name})} title={t('members.remove', {name})} disabled={changing} onClick={() => void removeComputer(computer)}>
+            <Trash2 className="h-4 w-4" />
+          </IconButton>
         )}
       />
     );
@@ -657,7 +702,7 @@ export default function AccessSettings() {
                 </div>
               )}
             </div>
-            {refused && <p role="alert" className="text-sm">{t('members.actionError', {error: refused})}</p>}
+            {refused?.of === 'people' && <p role="alert" className="text-sm">{t('members.actionError', {error: refused.why})}</p>}
           </>
         )}
       >
@@ -685,6 +730,16 @@ export default function AccessSettings() {
           <Row icon={<Glyph><Library /></Glyph>} name={t('access.linkedLibrary')} detail={t('access.linkedLibraryHint')} />
         )}
       </Group>
+
+      {(devices.length > 0 || refused?.of === 'computers') && (
+        <Group
+          id={SETTINGS_SECTION_COMPUTERS}
+          title={t('computers.title')}
+          above={refused?.of === 'computers' && <p role="alert" className="text-sm">{t('members.actionError', {error: refused.why})}</p>}
+        >
+          {devices.map(computerRow)}
+        </Group>
+      )}
 
       {is === 'roster' ? null : is === 'partial' ? <p className="text-xs text-muted-foreground">{t('access.restElsewhere')}</p> : <Group title={t('access.appsTitle')} onManage={browserLocalLibrary ? undefined : manage('agents')}>
         {agents.tokens.length === 0 && <Row name={t('access.noApps')} />}

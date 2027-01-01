@@ -7,6 +7,7 @@
  * and the account.
  */
 
+import type {LibraryDevice} from './devices.js';
 import type {AgentTokenMeta} from './identity.js';
 import type {GuestAccess} from './provenance.js';
 import type {EffectiveVisibility} from './authorize.js';
@@ -215,6 +216,8 @@ export interface AccessSummary {
   accessVersion?: string;
   /** How many pages and rows a visitor who isn't signed in can't open, whatever {@link defaultVisibility} says. */
   closedPages: number;
+  /** Other computers that may connect directly, newest first. Absent where that isn't possible. */
+  devices?: LibraryDevice[];
   forms: AccessForm[];
   agents: {
     /** Whether tokens work at all. */

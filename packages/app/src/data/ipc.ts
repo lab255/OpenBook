@@ -89,7 +89,16 @@ const safeError = (c: ReadableStreamDefaultController<Uint8Array> | null, err: u
  * `api_request_abort`, keyed by a UUID `streamId` unique across windows, which
  * shuts the Rust socket down.
  */
-export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
+export const tauriStreamFetch: FetchLike = (input, init) => streamFrom({start: 'api_request_stream', stop: 'api_request_abort'}, input, init);
+
+/** The commands of the host that start and stop a request, and what else the first one is told. */
+interface StreamHost {
+  start: string;
+  stop: string;
+  with?: Record<string, string>;
+}
+
+export const streamFrom = async (host: StreamHost, input: string, init: RequestInit = {}): Promise<Response> => {
   const method = init.method ?? 'GET';
   // Normalise the body to a string, draining a ReadableStream (the tunnel sends
   // request bodies as streams) — same as the single-shot path.
@@ -119,7 +128,7 @@ export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
   // Abort the Rust stream (idempotent): close its socket + drop the task.
   const abortRust = (): void => {
     cancelForwarded();
-    void invoke('api_request_abort', {streamId}).catch(() => undefined);
+    void invoke(host.stop, {streamId}).catch(() => undefined);
   };
 
   return await new Promise<Response>((resolve, reject) => {
@@ -178,7 +187,7 @@ export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
     }
 
     // The response arrives over the channel.
-    void invoke('api_request_stream', {streamId, method, path: input, headers, body, channel}).catch((err) => {
+    void invoke(host.start, {...host.with, streamId, method, path: input, headers, body, channel}).catch((err) => {
       if (!settled && !closed) reject(err instanceof Error ? err : new Error(String(err)));
     });
   });

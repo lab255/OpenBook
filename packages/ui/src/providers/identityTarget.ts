@@ -1,4 +1,4 @@
-import {getForwardingAudience} from '@book.dev/sdk';
+import {directLibrary, getForwardingAudience} from '@book.dev/sdk';
 import {isThisComputersLibrary} from '@/lib/networkAudience';
 
 /** Web addresses. People sign in to a library there on the address itself. */
@@ -25,6 +25,7 @@ export function audienceOf(server: string | null): string | undefined {
 /** Whether the library on `server` is sent an identity at all. */
 export function takesIdentity(server: string | null): boolean {
   if (keepsThisLibrary(server)) return true;
+  if (directLibrary(server)) return false;
   const url = server && parse(server);
   return !url || (!ON_THE_WEB.test(url.hostname) && url.host !== getForwardingAudience());
 }

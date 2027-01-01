@@ -758,5 +758,29 @@
       "owner": 409,
       "writer": 409
     }
+  },
+  "POST /api/door/start": {
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Only which computers may connect is at stake; no page target is mutated.",
+    "status": {
+      "owner": 401,
+      "writer": 401
+    }
+  },
+  "POST /api/devices": {
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Only which computers may connect is at stake; no page target is mutated.",
+    "status": {
+      "owner": 401,
+      "writer": 401
+    }
+  },
+  "DELETE /api/devices/:id": {
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Only which computers may connect is at stake; no page target is mutated.",
+    "status": {
+      "owner": 403,
+      "writer": 403
+    }
   }
 }

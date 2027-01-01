@@ -11,6 +11,7 @@ import {registerPageDocActions} from '@/lib/pageDocActions';
 import {matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
 import GlobalShortcuts from '../GlobalShortcuts';
 import {HistoryPaneBody} from '../history/HistoryPaneBody';
+import HomeScreen from '@/screens/HomeScreen';
 import LibraryNavigationTree from '../LibraryNavigationTree';
 import PageActionsCluster from '../PageActionsCluster';
 import {PageMenu, PageMenuItems} from '../PageContextMenu';
@@ -37,18 +38,18 @@ vi.mock('@/components/SidebarSections', () => ({SuggestedNav: () => null}));
 vi.mock('@/components/FavoritesNav', () => ({default: () => null}));
 vi.mock('@/lib/useOpenAddress', () => ({useOpenAddress: () => ({publishedHost: null, siteVisibility: null})}));
 
-// Seven people one after another take a while on a busy machine.
+// Eight people one after another take a while on a busy machine.
 vi.setConfig({testTimeout: 30_000});
 
 const PAGE = {id: 'p1', name: 'Garden plan', parentId: null, listed: true, properties: {}} as unknown as PageMeta;
-type Person = 'visitor' | 'stranger' | 'stranger who edits this page' | 'reader' | 'reader who edits this page' | 'admin' | 'owner';
-const PEOPLE: Person[] = ['visitor', 'stranger', 'stranger who edits this page', 'reader', 'reader who edits this page', 'admin', 'owner'];
-const ROLE = {visitor: null, stranger: null, 'stranger who edits this page': null, reader: 'viewer', 'reader who edits this page': 'viewer', admin: 'admin', owner: 'owner'} as const;
-const edits = (who: Person) => who.endsWith('who edits this page') || who === 'admin' || who === 'owner';
+type Person = 'visitor' | 'stranger' | 'stranger who edits this page' | 'reader' | 'reader who edits this page' | 'connected computer' | 'admin' | 'owner';
+const PEOPLE: Person[] = ['visitor', 'stranger', 'stranger who edits this page', 'reader', 'reader who edits this page', 'connected computer', 'admin', 'owner'];
+const ROLE = {visitor: null, stranger: null, 'stranger who edits this page': null, reader: 'viewer', 'reader who edits this page': 'viewer', 'connected computer': null, admin: 'admin', owner: 'owner'} as const;
+const edits = (who: Person) => who.endsWith('who edits this page') || who === 'connected computer' || who === 'admin' || who === 'owner';
 
 const token = (sub: string) => `${btoa('{"alg":"EdDSA"}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`;
 
-function library(who: Person, {versions = [] as object[], suggestions = [] as object[], comments = [] as object[]} = {}): DataClient {
+function library(who: Person, {versions = [] as object[], suggestions = [] as object[], comments = [] as object[], trash = [] as object[]} = {}): DataClient {
   // A page's public isn't shown what others say about it, except by an older server.
   const review = (all: object[]) => async () => {
     if ((who === 'visitor' || who === 'stranger') && !suggestions.length) throw new Error('OpenBook request failed (403 Forbidden)');
@@ -58,7 +59,9 @@ function library(who: Person, {versions = [] as object[], suggestions = [] as ob
     connectionBaseUrl: 'https://books.example',
     getInstanceInfo: async () => ({
       claimed: true, ownerSubject: who === 'visitor' ? null : 'i#owner', guestAccess: 'read', youRole: ROLE[who],
-      you: who === 'visitor' ? {kind: 'guest', verifiedVia: 'guest'} : {kind: 'user', verifiedVia: 'jws', subject: `i#${who}`},
+      // One of the owner's: it changes every page, and manages nothing.
+      ...(who === 'connected computer' && {device: {everyPage: true, member: true}}),
+      you: who === 'connected computer' ? {kind: 'user', verifiedVia: 'device', subject: 'i#owner'} : who === 'visitor' ? {kind: 'guest', verifiedVia: 'guest'} : {kind: 'user', verifiedVia: 'jws', subject: `i#${who}`},
     }) as unknown as InstanceInfo,
     getMyPageAccess: async () => ({edit: edits(who)}),
     getPage: async () => ({...PAGE, data: {}, properties: {'sys:owner': 'Mira'}}),
@@ -67,7 +70,7 @@ function library(who: Person, {versions = [] as object[], suggestions = [] as ob
     listSuggestions: review(suggestions),
     listComments: review(comments),
     listBacklinks: async () => [],
-    listTrash: async () => [],
+    listTrash: async () => trash,
   };
   // Whatever else is asked is about something that no list here shows.
   return new Proxy(known, {get: (_, name) => name in known ? known[name as string]
@@ -78,7 +81,7 @@ const app = (client: DataClient, children: React.ReactNode) => (
   <PlatformCapabilitiesProvider value={{}}><I18nProvider><DataProvider client={client}><HudProvider><PreferencesProvider><ConfirmProvider><TooltipProvider>{children}</TooltipProvider></ConfirmProvider></PreferencesProvider></HudProvider></DataProvider></I18nProvider></PlatformCapabilitiesProvider>
 );
 async function show(who: Person, children: React.ReactNode, has: Parameters<typeof library>[1] = {}) {
-  setIdentityToken(who === 'visitor' ? null : token(who));
+  setIdentityToken(who === 'visitor' || who === 'connected computer' ? null : token(who));
   const view = render(app(library(who, has), children));
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   return view;
@@ -124,6 +127,7 @@ describe('each kind of person is offered what they can do', () => {
     expect(await everybody(async (who) => buttons((await show(who, <SideNav />)).container))).toMatchInlineSnapshot(`
       {
         "admin": "Home · SearchCtrlK · SettingsCtrl, · Trash · Templates · New database · New page · Add subpage · More actions",
+        "connected computer": "Home · SearchCtrlK · SettingsCtrl, · Trash · Templates · New database · New page · Add subpage · More actions",
         "owner": "Home · SearchCtrlK · SettingsCtrl, · Trash · Templates · New database · New page · Add subpage · More actions",
         "reader": "Home · SearchCtrlK · SettingsCtrl, · Trash · More actions",
         "reader who edits this page": "Home · SearchCtrlK · SettingsCtrl, · Trash · More actions",
@@ -138,6 +142,7 @@ describe('each kind of person is offered what they can do', () => {
     expect(await everybody((who) => menu(who, <PageMenuItems pageId="p1" />))).toMatchInlineSnapshot(`
       {
         "admin": "Add to favorites · Rename · Duplicate · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Add subpage · Add database · Move to trash",
+        "connected computer": "Add to favorites · Rename · Duplicate · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Add subpage · Add database · Move to trash",
         "owner": "Add to favorites · Rename · Duplicate · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Add subpage · Add database · Move to trash",
         "reader": "Add to favorites · Copy link · Open in new tab · Open in new window · Open in split view",
         "reader who edits this page": "Add to favorites · Rename · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Move to trash",
@@ -152,6 +157,7 @@ describe('each kind of person is offered what they can do', () => {
     expect(await everybody((who) => menu(who, <PageMenu pageId="p1" menu="context" />))).toMatchInlineSnapshot(`
       {
         "admin": "Add to favorites · Rename · Duplicate · Move to… · Share · Open in new tab · Open in new window · Open in split view · Add subpage · Add database · Full widthCtrl. · Customise page · Dataflow view · Review suggestions & comments · Version history · Present · Export · Move to trash",
+        "connected computer": "Add to favorites · Rename · Duplicate · Move to… · Share · Open in new tab · Open in new window · Open in split view · Add subpage · Add database · Full widthCtrl. · Customise page · Dataflow view · Review suggestions & comments · Version history · Present · Export · Move to trash",
         "owner": "Add to favorites · Rename · Duplicate · Move to… · Share · Open in new tab · Open in new window · Open in split view · Add subpage · Add database · Full widthCtrl. · Customise page · Dataflow view · Review suggestions & comments · Version history · Present · Export · Move to trash",
         "reader": "Add to favorites · Share · Open in new tab · Open in new window · Open in split view · Dataflow view · Review suggestions & comments · Version history · Present · Export",
         "reader who edits this page": "Add to favorites · Rename · Move to… · Share · Open in new tab · Open in new window · Open in split view · Full widthCtrl. · Customise page · Dataflow view · Review suggestions & comments · Version history · Present · Export · Move to trash",
@@ -166,6 +172,7 @@ describe('each kind of person is offered what they can do', () => {
     expect(await everybody(async (who) => buttons((await show(who, <PageActionsCluster pageId="p1" />)).container))).toMatchInlineSnapshot(`
       {
         "admin": "Present · Share · Copy link · Add to favorites · Page actions",
+        "connected computer": "Present · Share · Copy link · Add to favorites · Page actions",
         "owner": "Present · Share · Copy link · Add to favorites · Page actions",
         "reader": "Present · Share · Copy link · Add to favorites · Page actions",
         "reader who edits this page": "Present · Share · Copy link · Add to favorites · Page actions",
@@ -177,6 +184,7 @@ describe('each kind of person is offered what they can do', () => {
     expect(await everybody(async (who) => buttons((await show(who, <PageHeaderControls pageId="p1" />)).container))).toMatchInlineSnapshot(`
       {
         "admin": "Customise page · Review suggestions & comments · Set owner · Verify · Linked references — No backlinks · Add cover · More actions · More actions",
+        "connected computer": "Customise page · Review suggestions & comments · Set owner · Verify · Linked references — No backlinks · Add cover · More actions · More actions",
         "owner": "Customise page · Review suggestions & comments · Set owner · Verify · Linked references — No backlinks · Add cover · More actions · More actions",
         "reader": "Review suggestions & comments · Linked references — No backlinks · More actions",
         "reader who edits this page": "Customise page · Review suggestions & comments · Set owner · Verify · Linked references — No backlinks · Add cover · More actions · More actions",
@@ -187,12 +195,62 @@ describe('each kind of person is offered what they can do', () => {
     `);
   });
 
+  it('at Home, in an empty library and in one with pages', async () => {
+    const home = async (who: Person) => buttons((await show(who, <HomeScreen />)).container).replace(/ · 📄.*/, '');
+    expect(await everybody(home)).toMatchInlineSnapshot(`
+      {
+        "admin": "Customize Home · New page · New database · Bring your content · Search",
+        "connected computer": "Customize Home · New page · New database · Search",
+        "owner": "Customize Home · New page · New database · Bring your content · Search",
+        "reader": "Customize Home · Search",
+        "reader who edits this page": "Customize Home · Search",
+        "stranger": "Customize Home · Search",
+        "stranger who edits this page": "Customize Home · Search",
+        "visitor": "Customize Home · Search",
+      }
+    `);
+    h.nav.pages = [];
+    expect(await everybody(home)).toMatchInlineSnapshot(`
+      {
+        "admin": "Customize Home · New page · Start from a template · Explore the sample document · Bring your content",
+        "connected computer": "Customize Home · New page · Start from a template · Explore the sample document",
+        "owner": "Customize Home · New page · Start from a template · Explore the sample document · Bring your content",
+        "reader": "Customize Home",
+        "reader who edits this page": "Customize Home",
+        "stranger": "Customize Home",
+        "stranger who edits this page": "Customize Home",
+        "visitor": "Customize Home",
+      }
+    `);
+  });
+
+  it('in the trash', async () => {
+    expect(await everybody(async (who) => {
+      await show(who, <TrashDialog />, {trash: [{...PAGE, deletedAt: '2026-01-01T00:00:00Z'}]});
+      if (!screen.queryByRole('button', {name: 'Trash'})) return '';
+      await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Trash'})); });
+      return buttons(screen.getByRole('dialog'));
+    })).toMatchInlineSnapshot(`
+      {
+        "admin": "Restore Garden plan · Delete Garden plan forever · Empty trash · Close",
+        "connected computer": "Restore Garden plan · Close",
+        "owner": "Restore Garden plan · Delete Garden plan forever · Empty trash · Close",
+        "reader": "Close",
+        "reader who edits this page": "Restore Garden plan · Delete Garden plan forever · Close",
+        "stranger": "Close",
+        "stranger who edits this page": "Restore Garden plan · Delete Garden plan forever · Close",
+        "visitor": "Close",
+      }
+    `);
+  });
+
   it('in the command palette', async () => {
     let commands: string[] = [];
     function Palette() { commands = useAppCommands().filter(({searchOnly}) => !searchOnly).map(({title}) => title); return null; }
     expect(await everybody(async (who) => { await show(who, <Palette />); return commands.join(' · '); })).toMatchInlineSnapshot(`
       {
         "admin": "New page · New database · New from template · Import content · Ask the assistant · Explore the sample document · Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
+        "connected computer": "New page · New database · New from template · Explore the sample document · Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
         "owner": "New page · New database · New from template · Import content · Ask the assistant · Explore the sample document · Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
         "reader": "Toggle sidebar · Switch to dark mode · Dataflow view · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
         "reader who edits this page": "Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
@@ -220,6 +278,7 @@ describe('each kind of person is offered what they can do', () => {
     expect(tabs).toMatchInlineSnapshot(`
       {
         "admin": "General · Appearance · Shortcuts · Profile · Account · Access · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
+        "connected computer": "General · Appearance · Shortcuts · Profile · Account · AI · Libraries & servers · Diagnostics",
         "owner": "General · Appearance · Shortcuts · Profile · Account · Access · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
         "reader": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
         "reader who edits this page": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
@@ -325,6 +384,7 @@ describe('a shortcut for what somebody can’t do', () => {
     expect(await everybody(press)).toMatchInlineSnapshot(`
       {
         "admin": "newPage: done · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
+        "connected computer": "newPage: done · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
         "owner": "newPage: done · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
         "reader": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: You can only read this page. · openTrash: done · openSettings: done · trash open, settings open",
         "reader who edits this page": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
@@ -352,6 +412,7 @@ describe('beside the page', () => {
     expect(await everybody(async (who) => (await show(who, <HistoryPaneBody />)).container.querySelector('[role="listbox"]')!.textContent!)).toMatchInlineSnapshot(`
       {
         "admin": "No saved versions yet.Versions are captured automatically as you edit and save this page.",
+        "connected computer": "No saved versions yet.Versions are captured automatically as you edit and save this page.",
         "owner": "No saved versions yet.Versions are captured automatically as you edit and save this page.",
         "reader": "No earlier versions.",
         "reader who edits this page": "No saved versions yet.Versions are captured automatically as you edit and save this page.",
@@ -371,6 +432,7 @@ describe('beside the page', () => {
     })).toMatchInlineSnapshot(`
       {
         "admin": "Compare with current · Restore this version | Preview · Compare · Restore this version",
+        "connected computer": "Compare with current · Restore this version | Preview · Compare · Restore this version",
         "owner": "Compare with current · Restore this version | Preview · Compare · Restore this version",
         "reader": "Compare with current | Preview · Compare",
         "reader who edits this page": "Compare with current · Restore this version | Preview · Compare · Restore this version",
@@ -386,6 +448,7 @@ describe('beside the page', () => {
     expect(await everybody(async (who) => (await show(who, <ReviewPaneBody />)).container.textContent!)).toMatchInlineSnapshot(`
       {
         "admin": "ReviewGarden planNo suggestions or comments yet.Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.",
+        "connected computer": "ReviewGarden planNo suggestions or comments yet.Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.",
         "owner": "ReviewGarden planNo suggestions or comments yet.Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.",
         "reader": "ReviewGarden planNo suggestions or comments yet.",
         "reader who edits this page": "ReviewGarden planNo suggestions or comments yet.Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.",
@@ -399,6 +462,7 @@ describe('beside the page', () => {
     expect(await everybody(async (who) => buttons((await show(who, <ReviewPaneBody />, {suggestions: [suggestion], comments: [comment]})).container))).toMatchInlineSnapshot(`
       {
         "admin": "Accept · Reject · Discuss · Delete comment · bold · italic · underline · link · Comment",
+        "connected computer": "Accept · Reject · Discuss · Delete comment · bold · italic · underline · link · Comment",
         "owner": "Accept · Reject · Discuss · Delete comment · bold · italic · underline · link · Comment",
         "reader": "Discuss · bold · italic · underline · link · Comment",
         "reader who edits this page": "Accept · Reject · Discuss · Delete comment · bold · italic · underline · link · Comment",

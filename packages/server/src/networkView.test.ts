@@ -16,7 +16,7 @@ const PHONE = {remoteAddress: '192.168.1.77', localAddress: MAC};
 const HERE = {remoteAddress: '127.0.0.1', localAddress: '127.0.0.1'};
 const JSON_CLIENT = {'Content-Type': 'application/json', 'X-OpenBook-Client': '1'};
 
-const inventory = (JSON.parse(readFileSync(new URL('./access-route-inventory.json', import.meta.url), 'utf8')) as Array<{method: string; path: string}>);
+const inventory = (JSON.parse(readFileSync(new URL('./access-route-inventory.json', import.meta.url), 'utf8')) as Array<{method: string; path: string; gate: string}>);
 
 type Fixture = Awaited<ReturnType<typeof accessFixture>>;
 
@@ -167,8 +167,8 @@ describe('another device on the network', () => {
   });
 
   it.each(['guest', 'writer', 'owner', 'local', 'write-pat'] as const)('changes nothing, as %s', async (who) => {
-    for (const {method, path} of inventory) {
-      if (isViewable(method, path)) continue;
+    for (const {method, path, gate} of inventory) {
+      if (isViewable(method, path) || gate === 'door') continue; // those are refused before all else
       const res = await phone(path.replace(/:\w+/g, open.id), f.headers[who], method === 'ALL' ? 'POST' : method, method === 'GET' ? undefined : {name: 'changed'});
       expect([res.status, await res.json()], `${method} ${path}`).toEqual([403, NETWORK_VIEW_ERROR]);
     }

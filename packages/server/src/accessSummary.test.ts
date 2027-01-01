@@ -300,7 +300,7 @@ describe('who may read it', () => {
 
 it('every table is either in the summary or grants nothing', async () => {
   // A new table fails here: decide whether it lets anyone in before adding it below.
-  const summarised = ['agent_tokens', 'database_form_capabilities', 'databases', 'members', 'page_acl', 'pages', 'settings'];
+  const summarised = ['agent_tokens', 'database_form_capabilities', 'databases', 'devices', 'members', 'page_acl', 'pages', 'settings'];
   const grantNothing = [
     '_migrations', 'asset_refs', 'assets', 'comments', 'edit_log', 'form_uploads', 'idempotency_responses', 'import_log',
     'ledger_audit', 'page_revision_watermarks', 'page_versions', 'plugins', 'proposals', 'purged_database_revisions', 'suggestions', 'write_keys',

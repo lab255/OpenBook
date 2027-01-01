@@ -24,8 +24,12 @@ export type Need =
   | 'open'
   /** Changing this page, its settings and its place, and putting it in the trash. */
   | 'edit'
-  /** Adding pages, and what belongs to the whole library: its trash, settings and backups. */
+  /** Adding pages. */
   | 'change'
+  /** What belongs to the whole library: emptying its trash, importing, settings and backups. */
+  | 'manage'
+  /** Asking the assistant, which works for nobody on a computer that connects directly. */
+  | 'ask'
   /** Being one of the library's people. */
   | 'member'
   /** Having something in the trash: whoever is signed in can have put a page there. */
@@ -38,6 +42,12 @@ export interface LibraryRights {
   settled: boolean;
   open: boolean;
   change: boolean;
+  /** Changing the library itself, which a computer that connects directly never does. */
+  manage: boolean;
+  /** Deleting a page for good, which a computer that connects directly never does either. */
+  erase: boolean;
+  /** Asking the assistant, where the library has one. */
+  ask: boolean;
   member: boolean;
   person: boolean;
   /** Whether this is the library's owner. Null until that is known, or when it can't be told. */
@@ -52,11 +62,14 @@ export function useLibraryRights(): LibraryRights {
   const {refusal} = useLibraryClosed();
   const open = !viewOnly && refusal === null;
   const change = open && access === 'yes';
-  const member = open && (change || info?.youRole === 'viewer');
-  const person = open && (change || info?.you?.verifiedVia === 'jws');
+  const erase = open && !info?.device;
+  const ask = erase;
+  const manage = change && erase;
+  const member = open && (change || info?.youRole === 'viewer' || !!info?.device?.member);
+  const person = open && (change || info?.you?.verifiedVia === 'jws' || !!info?.device);
   const owner = own ? true : info && isInstanceOwner(info);
   const settled = !open || access !== 'waiting';
-  return useMemo(() => ({settled, open, change, member, person, owner}), [settled, open, change, member, person, owner]);
+  return useMemo(() => ({settled, open, change, manage, erase, ask, member, person, owner}), [settled, open, change, manage, erase, ask, member, person, owner]);
 }
 
 export interface Rights {
@@ -96,7 +109,7 @@ const TABS: Record<SettingsTab, 'anybody' | 'person' | 'signed in' | 'library' |
 
 /** Whether a settings screen can do anything for whoever is here. */
 export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
-  const {change, person} = useLibraryRights();
+  const {manage, person} = useLibraryRights();
   const viewOnly = useNetworkViewOnly();
   const {serverControls, updates} = usePlatformCapabilities();
   const inApp = !!serverControls;
@@ -104,7 +117,7 @@ export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
   return useCallback((tab) => {
     const about = TABS[tab];
     if (about === 'updates') return canUpdate;
-    return about === 'anybody' || (about === 'library' ? change : about === 'signed in' ? person : about === 'person' ? inApp || !viewOnly : inApp || change);
-  }, [change, person, viewOnly, inApp, canUpdate]);
+    return about === 'anybody' || (about === 'library' ? manage : about === 'signed in' ? person : about === 'person' ? inApp || !viewOnly : inApp || manage);
+  }, [manage, person, viewOnly, inApp, canUpdate]);
 }
 

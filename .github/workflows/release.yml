@@ -537,6 +537,12 @@ jobs:
         # signing diagnostics. macOS legs evaluate to ''.
         run: pnpm --filter @book.dev/app run tauri build --target ${{ matrix.target }}${{ (matrix.platform == 'ubuntu-22.04' || matrix.platform == 'windows-latest') && ' --verbose' || '' }}
 
+      # Opening a library on another computer directly is still being built. It must not be in
+      # what people get, not even switched off.
+      - name: Guard — no door for other computers in a release
+        shell: bash
+        run: bash .github/workflows/no-direct-door.sh packages/app/src-tauri/target/${{ matrix.target }}/release packages/app/dist
+
       - name: Remove Azure signing credentials
         if: always() && matrix.platform == 'windows-latest'
         shell: pwsh

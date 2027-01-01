@@ -37,7 +37,7 @@ export function reviewAuthor(
   if (!author) return {authorKind: said.authorKind ?? 'human', authorName: given(said.authorName) || UNNAMED_AUTHOR};
   const name = given(author.name);
   if (author.verifiedVia === 'pat') return {authorKind: 'ai', authorName: name || 'Agent token'};
-  if (author.verifiedVia === 'jws') return {authorKind: 'human', authorName: name || UNNAMED_AUTHOR};
+  if (author.verifiedVia === 'jws' || author.verifiedVia === 'device') return {authorKind: 'human', authorName: name || UNNAMED_AUTHOR};
   if (author.verifiedVia === 'local') return {authorKind: 'human', authorName: given(said.authorName) || name || UNNAMED_AUTHOR};
   return {authorKind: 'human', authorName: name || VISITOR_NAME};
 }
@@ -76,6 +76,6 @@ export async function emailKeyOf(email: string, issuer: string): Promise<string>
 
 /** {@link Account.emailKey} for whoever is asking now. */
 export async function emailKeyFor(principal: Principal): Promise<string | null> {
-  if (principal.verifiedVia !== 'jws') return null;
+  if (principal.verifiedVia !== 'jws' && principal.verifiedVia !== 'device') return null;
   return principal.email ? emailKeyOf(principal.email, principal.issuer) : '';
 }

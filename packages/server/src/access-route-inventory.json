@@ -3,6 +3,7 @@
     "method": "GET",
     "path": "/api/ai/status",
     "gate": "authenticated",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -10,6 +11,7 @@
     "method": "PUT",
     "path": "/api/ai/config",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -17,6 +19,7 @@
     "method": "POST",
     "path": "/api/ai/index",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -24,6 +27,7 @@
     "method": "POST",
     "path": "/api/ai/search",
     "gate": "enumeration",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -41,6 +45,7 @@
     "method": "POST",
     "path": "/api/ai/tasks",
     "gate": "inference",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
@@ -49,6 +54,7 @@
     "method": "POST",
     "path": "/api/ai/generate",
     "gate": "inference",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
@@ -57,6 +63,7 @@
     "method": "POST",
     "path": "/api/ai/complete",
     "gate": "inference",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
@@ -65,6 +72,7 @@
     "method": "POST",
     "path": "/api/ai/transcribe",
     "gate": "asset-read+paid-inference",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
@@ -73,6 +81,7 @@
     "method": "POST",
     "path": "/api/ai/models/download",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "No configured model download payload; downloads are deliberately stubbed to prevent network activity."
@@ -81,6 +90,7 @@
     "method": "POST",
     "path": "/api/agent/chat",
     "gate": "inference",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
@@ -89,6 +99,7 @@
     "method": "GET",
     "path": "/api/ai/skills",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -96,6 +107,7 @@
     "method": "PUT",
     "path": "/api/ai/skills",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Fixture lacks a valid skill definition; owner reaches input validation, not successful installation."
@@ -104,6 +116,7 @@
     "method": "DELETE",
     "path": "/api/ai/skills/:name",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -111,6 +124,7 @@
     "method": "GET",
     "path": "/api/ai/pricing",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -118,6 +132,7 @@
     "method": "PUT",
     "path": "/api/ai/pricing",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "AI usage/pricing service is absent; authorized mutation requests stop at 503 unavailable."
@@ -126,6 +141,7 @@
     "method": "GET",
     "path": "/api/ai/usage",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -133,6 +149,7 @@
     "method": "PUT",
     "path": "/api/ai/usage/retention",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "AI usage/pricing service is absent; authorized mutation requests stop at 503 unavailable."
@@ -141,6 +158,7 @@
     "method": "GET",
     "path": "/api/ai/mcp",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -148,6 +166,7 @@
     "method": "PUT",
     "path": "/api/ai/mcp",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "MCP configuration service is absent; authorized mutation stops at 503 unavailable."
@@ -156,6 +175,7 @@
     "method": "POST",
     "path": "/api/ai/mcp/test",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -163,6 +183,7 @@
     "method": "ALL",
     "path": "/api/mcp",
     "gate": "PAT-only",
+    "device": "no",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -181,6 +202,7 @@
     "method": "GET",
     "path": "/api/plugins",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -188,6 +210,7 @@
     "method": "POST",
     "path": "/api/plugins",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "No plugin is installed and no valid plugin bundle is supplied; install/update/delete admission is unexercised."
@@ -196,6 +219,7 @@
     "method": "PATCH",
     "path": "/api/plugins/:id",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "No plugin is installed and no valid plugin bundle is supplied; install/update/delete admission is unexercised."
@@ -204,6 +228,7 @@
     "method": "DELETE",
     "path": "/api/plugins/:id",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "No plugin is installed and no valid plugin bundle is supplied; install/update/delete admission is unexercised."
@@ -212,6 +237,7 @@
     "method": "GET",
     "path": "/api/agent-proof",
     "gate": "public",
+    "device": "no",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -219,9 +245,63 @@
     ]
   },
   {
+    "method": "POST",
+    "path": "/api/door/start",
+    "gate": "door",
+    "device": "no",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Only the door of the desktop app gets here, with a call it signed; devices.test.ts covers it."
+  },
+  {
+    "method": "GET",
+    "path": "/api/door",
+    "gate": "door",
+    "device": "no",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Only the door of the desktop app gets here, with a call it signed; devices.test.ts covers it."
+  },
+  {
+    "method": "GET",
+    "path": "/api/door/devices/:key",
+    "gate": "door",
+    "device": "no",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Only the door of the desktop app gets here, with a call it signed; devices.test.ts covers it."
+  },
+  {
+    "method": "POST",
+    "path": "/api/devices",
+    "gate": "door",
+    "device": "no",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Only the door of the desktop app gets here, with a call it signed; devices.test.ts covers it."
+  },
+  {
+    "method": "GET",
+    "path": "/api/devices",
+    "gate": "owner-here",
+    "device": "no",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/devices/:id",
+    "gate": "owner-here",
+    "device": "no",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Answers 404 for a computer that is not in the list; devices.test.ts covers removing one."
+  },
+  {
     "method": "GET",
     "path": "/api/agent-tokens",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -229,6 +309,7 @@
     "method": "PUT",
     "path": "/api/agent-tokens",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -236,6 +317,7 @@
     "method": "POST",
     "path": "/api/agent-tokens",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -243,6 +325,7 @@
     "method": "GET",
     "path": "/api/agent-tokens/web-pages",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -250,6 +333,7 @@
     "method": "PATCH",
     "path": "/api/agent-tokens/:id",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "The path uses a non-token UUID; who may change a token is checked here, and changing one in agentWebPages.test.ts."
@@ -258,6 +342,7 @@
     "method": "DELETE",
     "path": "/api/agent-tokens/:id",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Delete path uses a non-token UUID; token-scope denial is checked but successful revocation is not exercised here."
@@ -266,6 +351,7 @@
     "method": "GET",
     "path": "/api/auth/oauth2/authorize/able",
     "gate": "public-oidc",
+    "device": "no",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -276,6 +362,7 @@
     "method": "GET",
     "path": "/api/auth/oauth2/callback/able",
     "gate": "public-oidc",
+    "device": "no",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -287,6 +374,7 @@
     "method": "POST",
     "path": "/api/auth/oauth2/refresh/able",
     "gate": "public-oidc",
+    "device": "no",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -298,6 +386,7 @@
     "method": "DELETE",
     "path": "/api/auth/oauth2/refresh/able",
     "gate": "public-oidc",
+    "device": "no",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -309,6 +398,7 @@
     "method": "GET",
     "path": "/health",
     "gate": "public",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -319,6 +409,7 @@
     "method": "GET",
     "path": "/api/pages",
     "gate": "enumeration",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -329,6 +420,7 @@
     "method": "POST",
     "path": "/api/pages",
     "gate": "create",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -350,6 +442,7 @@
     "method": "POST",
     "path": "/api/pages/:pageId/forms/:formId/submissions",
     "gate": "capability",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -367,6 +460,7 @@
     "method": "GET",
     "path": "/api/pages/:id",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -377,6 +471,7 @@
     "method": "PUT",
     "path": "/api/pages/:id",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -393,6 +488,7 @@
     "method": "PATCH",
     "path": "/api/pages/:id",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -409,6 +505,7 @@
     "method": "PATCH",
     "path": "/api/pages/:id/properties",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -425,6 +522,7 @@
     "method": "POST",
     "path": "/api/pages/:pageId/forms/:formId/uploads",
     "gate": "capability",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -442,6 +540,7 @@
     "method": "POST",
     "path": "/api/assets",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -458,6 +557,7 @@
     "method": "GET",
     "path": "/api/assets/:id",
     "gate": "asset-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -468,6 +568,7 @@
     "method": "POST",
     "path": "/api/pages/:id/updates",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -484,6 +585,7 @@
     "method": "POST",
     "path": "/api/pages/:id/updates/apply",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -501,6 +603,7 @@
     "method": "POST",
     "path": "/api/pages/:id/sync",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -517,6 +620,7 @@
     "method": "POST",
     "path": "/api/pages/:id/awareness",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -534,6 +638,7 @@
     "method": "GET",
     "path": "/api/pages/:id/awareness",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -544,6 +649,7 @@
     "method": "GET",
     "path": "/api/pages/:id/backlinks",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -554,6 +660,7 @@
     "method": "GET",
     "path": "/api/page-graph",
     "gate": "enumeration",
+    "device": "yes",
     "enumeration": true,
     "patScopes": []
   },
@@ -561,6 +668,7 @@
     "method": "GET",
     "path": "/api/pages/:id/versions",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -571,6 +679,7 @@
     "method": "GET",
     "path": "/api/pages/:id/versions/:vid",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -581,6 +690,7 @@
     "method": "POST",
     "path": "/api/pages/:id/versions/:vid/restore",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -597,6 +707,7 @@
     "method": "PUT",
     "path": "/api/pages/:id/move",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -623,6 +734,7 @@
     "method": "GET",
     "path": "/api/pages/:id/move-access",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -630,6 +742,7 @@
     "method": "DELETE",
     "path": "/api/pages/:id",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -656,6 +769,7 @@
     "method": "POST",
     "path": "/api/maintenance/compact",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "App is not configured as embedded; compaction refuses with 409 after the create gate."
@@ -664,6 +778,7 @@
     "method": "GET",
     "path": "/api/export",
     "gate": "admin",
+    "device": "no",
     "enumeration": true,
     "patScopes": []
   },
@@ -671,6 +786,7 @@
     "method": "POST",
     "path": "/api/import",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -678,6 +794,7 @@
     "method": "GET",
     "path": "/api/instance",
     "gate": "public",
+    "device": "yes",
     "enumeration": false,
     "patScopes": []
   },
@@ -685,6 +802,7 @@
     "method": "PUT",
     "path": "/api/instance",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -692,6 +810,7 @@
     "method": "GET",
     "path": "/api/access",
     "gate": "roster",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -699,6 +818,7 @@
     "method": "GET",
     "path": "/api/members",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -706,6 +826,7 @@
     "method": "POST",
     "path": "/api/members",
     "gate": "roster",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "No valid roster mutation target/input is supplied; authorized requests reach validation or missing-member lookup."
@@ -714,6 +835,7 @@
     "method": "PATCH",
     "path": "/api/members/:id",
     "gate": "roster",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "No valid roster mutation target/input is supplied; authorized requests reach validation or missing-member lookup."
@@ -722,6 +844,7 @@
     "method": "DELETE",
     "path": "/api/members/:id",
     "gate": "roster",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "No valid roster mutation target/input is supplied; authorized requests reach validation or missing-member lookup."
@@ -730,6 +853,7 @@
     "method": "GET",
     "path": "/api/library/sync",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -737,6 +861,7 @@
     "method": "POST",
     "path": "/api/library/sync",
     "gate": "roster",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Roster controller is absent; authorized sync requests stop at 501 unavailable."
@@ -745,6 +870,7 @@
     "method": "GET",
     "path": "/api/workspace/sync",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -752,6 +878,7 @@
     "method": "POST",
     "path": "/api/workspace/sync",
     "gate": "roster",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Roster controller is absent; authorized sync requests stop at 501 unavailable."
@@ -760,6 +887,7 @@
     "method": "GET",
     "path": "/api/pages/:id/acl",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -767,6 +895,7 @@
     "method": "POST",
     "path": "/api/pages/:id/acl",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
@@ -775,6 +904,7 @@
     "method": "DELETE",
     "path": "/api/pages/:id/acl",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
@@ -783,6 +913,7 @@
     "method": "GET",
     "path": "/api/pages/:id/sharing",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -790,6 +921,7 @@
     "method": "POST",
     "path": "/api/pages/:id/sharing/stop",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -797,6 +929,7 @@
     "method": "GET",
     "path": "/api/pages/:id/access",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -807,6 +940,7 @@
     "method": "GET",
     "path": "/api/pages/:id/visibility",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": []
   },
@@ -814,6 +948,7 @@
     "method": "PUT",
     "path": "/api/pages/:id/visibility",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -821,6 +956,7 @@
     "method": "GET",
     "path": "/api/pages/:id/agent-edits",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -831,6 +967,7 @@
     "method": "PUT",
     "path": "/api/pages/:id/agent-edits",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -838,6 +975,7 @@
     "method": "GET",
     "path": "/api/pages/:id/edits",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -848,6 +986,7 @@
     "method": "GET",
     "path": "/api/backups",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Backup controller is absent; authorized requests stop at the explicit 501 unavailable response."
@@ -856,6 +995,7 @@
     "method": "PUT",
     "path": "/api/backups",
     "gate": "owner",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Backup controller is absent; authorized requests stop at the explicit 501 unavailable response."
@@ -864,6 +1004,7 @@
     "method": "POST",
     "path": "/api/backups/run",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Backup controller is absent; authorized requests stop at the explicit 501 unavailable response."
@@ -872,6 +1013,7 @@
     "method": "GET",
     "path": "/api/trash",
     "gate": "enumeration",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -882,6 +1024,7 @@
     "method": "POST",
     "path": "/api/pages/:id/restore",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -908,6 +1051,7 @@
     "method": "DELETE",
     "path": "/api/trash/:id",
     "gate": "page-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -915,6 +1059,7 @@
     "method": "DELETE",
     "path": "/api/trash",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -922,6 +1067,7 @@
     "method": "POST",
     "path": "/api/databases",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Fixture host already owns a database; creation conflicts with 409 after the page-write gate."
@@ -930,6 +1076,7 @@
     "method": "GET",
     "path": "/api/databases/:id",
     "gate": "database-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -940,6 +1087,7 @@
     "method": "PATCH",
     "path": "/api/databases/:id",
     "gate": "database-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": []
   },
@@ -947,6 +1095,7 @@
     "method": "GET",
     "path": "/api/databases/:databaseId/views/:viewId/capability",
     "gate": "database-read",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -954,6 +1103,7 @@
     "method": "POST",
     "path": "/api/databases/:databaseId/views/:viewId/capability",
     "gate": "database-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -961,6 +1111,7 @@
     "method": "DELETE",
     "path": "/api/databases/:databaseId/views/:viewId/capability",
     "gate": "database-write",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Fresh form view has no issued capability to revoke; authorized deletion returns 404 after the write gate."
@@ -969,6 +1120,7 @@
     "method": "POST",
     "path": "/api/databases/:databaseId/views/:viewId/form",
     "gate": "capability",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
@@ -977,6 +1129,7 @@
     "method": "POST",
     "path": "/api/databases/:databaseId/views/:viewId/uploads",
     "gate": "capability",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
@@ -985,6 +1138,7 @@
     "method": "POST",
     "path": "/api/databases/:databaseId/views/:viewId/submissions",
     "gate": "capability",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
@@ -993,6 +1147,7 @@
     "method": "DELETE",
     "path": "/api/databases/:id",
     "gate": "database-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": []
   },
@@ -1000,6 +1155,7 @@
     "method": "GET",
     "path": "/api/pages/:id/database",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -1010,6 +1166,7 @@
     "method": "GET",
     "path": "/api/databases/:id/rows",
     "gate": "database-read",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -1020,6 +1177,7 @@
     "method": "POST",
     "path": "/api/databases/:id/rows",
     "gate": "database-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1036,6 +1194,7 @@
     "method": "PUT",
     "path": "/api/databases/:id/rows/order",
     "gate": "database-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1052,6 +1211,7 @@
     "method": "PATCH",
     "path": "/api/databases/:id/rows/:rowId",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1068,6 +1228,7 @@
     "method": "POST",
     "path": "/api/databases/:id/rows/:rowId/links",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1084,6 +1245,7 @@
     "method": "GET",
     "path": "/api/ledger",
     "gate": "enumeration",
+    "device": "no",
     "enumeration": true,
     "patScopes": []
   },
@@ -1091,6 +1253,7 @@
     "method": "POST",
     "path": "/api/ledger",
     "gate": "create",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1098,6 +1261,7 @@
     "method": "POST",
     "path": "/api/ledger/restore-section",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Fixture does not supply a valid empty-target ledger restore section; admin denial remains checked."
@@ -1106,6 +1270,7 @@
     "method": "GET",
     "path": "/api/ledger/accounts",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1113,6 +1278,7 @@
     "method": "POST",
     "path": "/api/ledger/accounts",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "A real account is seeded; generic body lacks valid account creation/update fields."
@@ -1121,6 +1287,7 @@
     "method": "GET",
     "path": "/api/ledger/accounts/:id",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1128,6 +1295,7 @@
     "method": "PATCH",
     "path": "/api/ledger/accounts/:id",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "A real account is seeded; generic body lacks valid account creation/update fields."
@@ -1136,6 +1304,7 @@
     "method": "GET",
     "path": "/api/ledger/transactions",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1143,6 +1312,7 @@
     "method": "POST",
     "path": "/api/ledger/transactions",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
@@ -1151,6 +1321,7 @@
     "method": "GET",
     "path": "/api/ledger/transactions/:id",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
@@ -1159,6 +1330,7 @@
     "method": "PATCH",
     "path": "/api/ledger/transactions/:id",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
@@ -1167,6 +1339,7 @@
     "method": "DELETE",
     "path": "/api/ledger/transactions/:id",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
@@ -1175,6 +1348,7 @@
     "method": "POST",
     "path": "/api/ledger/transactions/:id/post",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
@@ -1183,6 +1357,7 @@
     "method": "POST",
     "path": "/api/ledger/transactions/:id/reverse",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
@@ -1191,6 +1366,7 @@
     "method": "PUT",
     "path": "/api/ledger/postings/:id/cleared",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no posting target or valid cleared-state payload is seeded."
@@ -1199,6 +1375,7 @@
     "method": "GET",
     "path": "/api/ledger/reconciliations",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1206,6 +1383,7 @@
     "method": "POST",
     "path": "/api/ledger/reconciliations",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
@@ -1214,6 +1392,7 @@
     "method": "GET",
     "path": "/api/ledger/reconciliations/:id",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
@@ -1222,6 +1401,7 @@
     "method": "PATCH",
     "path": "/api/ledger/reconciliations/:id",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
@@ -1230,6 +1410,7 @@
     "method": "PUT",
     "path": "/api/ledger/reconciliations/:id/postings/:postingId",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
@@ -1238,6 +1419,7 @@
     "method": "POST",
     "path": "/api/ledger/reconciliations/:id/finish",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
@@ -1246,6 +1428,7 @@
     "method": "POST",
     "path": "/api/ledger/reconciliations/:id/reopen",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
@@ -1254,6 +1437,7 @@
     "method": "POST",
     "path": "/api/ledger/reconciliations/:id/abandon",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
@@ -1262,6 +1446,7 @@
     "method": "GET",
     "path": "/api/ledger/periods",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1269,6 +1454,7 @@
     "method": "POST",
     "path": "/api/ledger/periods",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no closed period or valid close-period input is seeded."
@@ -1277,6 +1463,7 @@
     "method": "POST",
     "path": "/api/ledger/periods/:id/reopen",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Ledger is initialized but no closed period or valid close-period input is seeded."
@@ -1285,6 +1472,7 @@
     "method": "GET",
     "path": "/api/ledger/export.csv",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1292,6 +1480,7 @@
     "method": "GET",
     "path": "/api/ledger/export.beancount",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1299,6 +1488,7 @@
     "method": "GET",
     "path": "/api/ledger/verify",
     "gate": "admin",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1306,6 +1496,7 @@
     "method": "GET",
     "path": "/api/ledger/audit",
     "gate": "ledger",
+    "device": "no",
     "enumeration": false,
     "patScopes": []
   },
@@ -1313,6 +1504,7 @@
     "method": "GET",
     "path": "/api/pages/:id/proposals",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -1323,6 +1515,7 @@
     "method": "POST",
     "path": "/api/pages/:id/proposals",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1339,6 +1532,7 @@
     "method": "GET",
     "path": "/api/proposals/:id",
     "gate": "proposal",
+    "device": "yes",
     "enumeration": false,
     "patScopes": []
   },
@@ -1346,6 +1540,7 @@
     "method": "POST",
     "path": "/api/proposals/:id/accept",
     "gate": "proposal",
+    "device": "yes",
     "enumeration": false,
     "patScopes": []
   },
@@ -1353,6 +1548,7 @@
     "method": "POST",
     "path": "/api/proposals/:id/reject",
     "gate": "proposal",
+    "device": "yes",
     "enumeration": false,
     "patScopes": []
   },
@@ -1360,6 +1556,7 @@
     "method": "GET",
     "path": "/api/pages/:id/suggestions",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -1370,6 +1567,7 @@
     "method": "POST",
     "path": "/api/pages/:id/suggestions",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1386,6 +1584,7 @@
     "method": "PATCH",
     "path": "/api/suggestions/:id",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1402,6 +1601,7 @@
     "method": "DELETE",
     "path": "/api/suggestions/:id",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1418,6 +1618,7 @@
     "method": "GET",
     "path": "/api/pages/:id/comments",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -1428,6 +1629,7 @@
     "method": "POST",
     "path": "/api/pages/:id/comments",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1444,6 +1646,7 @@
     "method": "DELETE",
     "path": "/api/comments/:id",
     "gate": "page-write",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "write"
@@ -1460,6 +1663,7 @@
     "method": "GET",
     "path": "/api/live",
     "gate": "enumeration",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -1470,6 +1674,7 @@
     "method": "GET",
     "path": "/api/stream",
     "gate": "enumeration",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -1480,6 +1685,7 @@
     "method": "GET",
     "path": "/api/pages/:id/stream",
     "gate": "page-read",
+    "device": "yes",
     "enumeration": false,
     "patScopes": [
       "read",
@@ -1490,6 +1696,7 @@
     "method": "GET",
     "path": "/api/databases/:id/stream",
     "gate": "database-read",
+    "device": "yes",
     "enumeration": true,
     "patScopes": [
       "read",
@@ -1500,6 +1707,7 @@
     "method": "GET",
     "path": "/*",
     "gate": "public",
+    "device": "no",
     "enumeration": false,
     "patScopes": [
       "read",

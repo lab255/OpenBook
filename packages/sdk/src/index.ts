@@ -339,7 +339,7 @@ export {
   type DatabaseFormSubmissionMarker,
   type VerificationValue,
 } from './pageProperties.js';
-export {getServerUrlOverride, setServerUrlOverride, getServerToken, setServerToken, getServerTokenOverride, setServerTokenOverride, isSameServer, getIdentityCredential, getIdentityServer, identityFor, isChosenServer, onLibraryOpen, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked} from './connection.js';
+export {getServerUrlOverride, setServerUrlOverride, getServerToken, setServerToken, getServerTokenOverride, setServerTokenOverride, isSameServer, getIdentityCredential, getIdentityServer, identityFor, isChosenServer, onLibraryOpen, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked, directAddress, directLibrary} from './connection.js';
 export {
   AccountClient,
   AccountError,
@@ -405,6 +405,7 @@ export {
   type LibraryRoster,
   type LibraryRosterEntry,
 } from './provenance.js';
+export {DEVICE_MARK_HEADER, DEVICE_USES, DOOR_CALL_HEADER, type DeviceRefusal, type DeviceUse, type LibraryDevice, type LibraryDevices} from './devices.js';
 export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary, MyPageAccess, PageMoveAccess, PageMoveOpens, PageSharing, SharingLeftOut, SharingStop, SharingPage, SharingKept, SharingUnder, SharingUnderAfter} from './access.js';
 export {
   authorize,
