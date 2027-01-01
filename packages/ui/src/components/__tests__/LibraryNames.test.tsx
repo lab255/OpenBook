@@ -14,6 +14,9 @@ vi.mock('@/providers/ForwardingProvider', async (original) => ({
   useForwarding: () => ({host, publishedHost: host}),
 }));
 
+let person: string | null = null;
+vi.mock('@/lib/person', async (original) => ({...await original<typeof import('@/lib/person')>(), useLastPerson: () => person}));
+
 let info: () => Promise<unknown>;
 const client = {getInstanceInfo: () => info()} as unknown as DataClient;
 const wrapper = ({children}: {children: React.ReactNode}) => (
@@ -36,6 +39,7 @@ afterEach(() => {
   setHereName(null, false);
   localStorage.clear();
   host = null;
+  person = null;
 });
 
 it('lists the library on this computer once, and gives its name to the entry other devices see', async () => {
@@ -61,4 +65,38 @@ it('keeps the name other devices see until the library has said that it has none
   cleanup();
   info = async () => ({youRole: 'owner', localOwner: true, name: null});
   expect(await entry()).toBeUndefined();
+});
+
+it.each([['elsewhere', false, 'My Library'], ['on the computer that has the library', true, 'Recipes']])('keeps the name after a sign-out only on the computer that has the library (%s)', async (_where, localOwner, expected) => {
+  person = 'mira';
+  info = async () => ({youRole: 'owner', localOwner, name: 'Recipes'});
+  const {result, rerender} = renderHook(() => useLibraryLabel()(useLibrary().libraries[0]), {wrapper});
+  await act(async () => undefined);
+  expect(result.current).toBe('Recipes');
+  person = null;
+  info = async () => { throw new Error('401'); };
+  rerender();
+  await act(async () => undefined);
+  expect(result.current).toBe(expected);
+});
+
+it('hides only what has the address of this computer’s library', async () => {
+  host = 'recipes.book.cloud';
+  localStorage.setItem(LIBRARIES_KEY, JSON.stringify([
+    {id: 'local', icon: '', name: 'My Library', serverUrl: null}, {id: 'web-recipes', icon: '', name: 'Mine', serverUrl: 'https://my.example'},
+  ]));
+  expect((await see()).listed.map((lib) => lib.name)).toEqual(['My Library', 'Mine']);
+  cleanup();
+  host = 'recipes.example';
+  localStorage.setItem(LIBRARIES_KEY, JSON.stringify([
+    {id: 'local', icon: '', name: 'My Library', serverUrl: null}, {id: 'x', icon: '', name: 'Ada’s', serverUrl: 'https://recipes.book.cloud'},
+  ]));
+  expect((await see()).listed.map((lib) => lib.name)).toEqual(['My Library', 'Ada’s']);
+});
+
+it('shows no name that nobody can see', () => {
+  const {result} = renderHook(() => useLibraryLabel());
+  const entry = {id: 'a', icon: '', name: 'a.example', serverUrl: 'https://a.example'};
+  for (const ownName of ['\u200b', '\ufe0f', '\u2800 \u3164']) expect(result.current({...entry, ownName})).toBe('a.example');
+  expect(result.current({...entry, ownName: 'Recipes'})).toBe('Recipes');
 });

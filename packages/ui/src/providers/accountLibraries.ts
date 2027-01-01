@@ -1,6 +1,6 @@
 import type {OwnSite} from '@book.dev/sdk';
-import {isAutomatic, isSameLibrary, isSite, notedIn, SITE_ICON, siteId} from '@/lib/ownSite';
-import {isLibrary, isSafeServerUrl, LOCAL_LIBRARY, type Library} from './LibraryProvider';
+import {isAutomatic, isHost, isSameLibrary, isSite, notedIn, SITE_ICON, siteId} from '@/lib/ownSite';
+import {isLibrary, LOCAL_LIBRARY, type Library} from './LibraryProvider';
 
 /**
  * Each account has a library list of its own on this device, stored in its row of the
@@ -70,13 +70,13 @@ export function withOwnSites(record: LibraryRecord, sites: OwnSite[]): LibraryRe
   const {libraries, heardLibraries = [], ownAddresses = []} = record;
   if (!libraries) return record;
   const noted = [...new Set([...ownAddresses, ...notedIn(heardLibraries), ...notedIn(libraries)])];
-  const fresh = sites.filter((site) => !noted.includes(site.prefix));
+  const fresh = sites.filter((site) => isHost(site.host) && !noted.includes(site.prefix));
   const all = [...noted, ...fresh.map((site) => site.prefix)];
   const local = libraries.find(isLocal);
   const isComplete = all.every((prefix) => local?.ownAddresses?.includes(prefix));
   if (isComplete && all.length === ownAddresses.length) return record;
   const marked = {...(local ?? LOCAL_LIBRARY), ownAddresses: all};
-  const missing = fresh.filter((site) => isSafeServerUrl(`https://${site.host}`) && !libraries.some((lib) => isSite(lib, site)));
+  const missing = fresh.filter((site) => !libraries.some((lib) => lib.id === siteId(site) || isSite(lib, site)));
   return {...record, ownAddresses: all, libraries: isComplete ? libraries : [
     ...(local ? libraries.map((lib) => (lib === local ? marked : lib)) : [marked, ...libraries]),
     ...missing.map((site): Library => ({id: siteId(site), icon: SITE_ICON, name: site.host, serverUrl: `https://${site.host}`})),

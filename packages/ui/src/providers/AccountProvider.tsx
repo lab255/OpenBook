@@ -1005,6 +1005,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const row = indexRef.current.find((other) => other.id === activeIdRef.current);
         return row ? personOf(row) : null;
       },
+      answersAs: () => indexRef.current.find((other) => other.id === activeIdRef.current)?.subject ?? null,
     };
   }
 

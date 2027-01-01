@@ -14,22 +14,32 @@ const hostOf = (serverUrl: string | null): string | null => {
   }
 };
 
-/** Whether an entry of the list is the library at this web address, under any of its names:
- *  it may have been typed by hand. */
-export const isSite = (library: Pick<Library, 'id' | 'serverUrl'>, site: OwnSite): boolean => {
-  const host = hostOf(library.serverUrl);
-  return host !== null && (library.id === siteId(site) || [site.host, `${site.prefix}.book.cloud`, `${site.prefix}.book.pub`].includes(host));
-};
+/** The prefix of a host of ours. A person's own domain has none. */
+const prefixOf = (host: string | null): string | undefined => /^([^.]+)\.book\.(?:cloud|pub)$/.exec(host ?? '')?.[1];
 
-/** By what a library with a web address is known, under each of its names. */
-const siteIds = ({id, serverUrl}: Pick<Library, 'id' | 'serverUrl'>): string[] => {
-  const prefix = /^([^.]+)\.book\.(?:cloud|pub)$/.exec(hostOf(serverUrl) ?? '')?.[1];
-  return [...(prefix ? [siteId({prefix})] : []), ...(id.startsWith('web-') ? [id] : [])];
+/** Whether a host is no more than that, so that an address with it goes nowhere else. */
+export const isHost = (host: string): boolean => hostOf(`https://${host}`) === host;
+
+/** These web addresses are always encrypted, whatever somebody typed. */
+export function withHttps(serverUrl: string): string {
+  if (!/^http:/i.test(serverUrl) || !prefixOf(hostOf(serverUrl))) return serverUrl;
+  const url = new URL(serverUrl);
+  url.protocol = 'https:';
+  return url.href.replace(/\/$/, '');
+}
+
+/** Whether an entry of the list is the library at this web address, under any of its names:
+ *  it may have been typed by hand. Only its address says so, as that can be changed. */
+export const isSite = ({serverUrl}: Pick<Library, 'serverUrl'>, site: OwnSite): boolean => {
+  const host = hostOf(serverUrl);
+  return host !== null && (host === site.host || (site.prefix !== '' && prefixOf(host) === site.prefix));
 };
 
 /** Whether two entries are one library: they have the same address, or both are one web address. */
-export const isSameLibrary = (a: Pick<Library, 'id' | 'serverUrl'>, b: Pick<Library, 'id' | 'serverUrl'>): boolean =>
-  a.serverUrl === b.serverUrl || (a.serverUrl !== null && b.serverUrl !== null && siteIds(a).some((id) => siteIds(b).includes(id)));
+export const isSameLibrary = (a: Pick<Library, 'serverUrl'>, b: Pick<Library, 'serverUrl'>): boolean => {
+  const prefix = prefixOf(hostOf(a.serverUrl));
+  return a.serverUrl === b.serverUrl || (prefix !== undefined && prefix === prefixOf(hostOf(b.serverUrl)));
+};
 
 /** Whether the entry came on the list by itself, and nobody has changed it since. */
 export const isAutomatic = (library: Library): boolean =>
@@ -40,10 +50,8 @@ export const notedIn = (libraries: Array<Partial<Library>>): string[] =>
   [...new Set(libraries.flatMap(({ownAddresses}) => (Array.isArray(ownAddresses) ? ownAddresses.filter((one) => typeof one === 'string') : [])))];
 
 /** Whether this is one of the person's own libraries, as noted in their list. */
-export const isOwnSite = (library: Library, libraries: Library[]): boolean => {
-  const noted = notedIn(libraries).map((prefix) => siteId({prefix}));
-  return siteIds(library).some((id) => noted.includes(id));
-};
+export const isOwnSite = ({serverUrl}: Library, libraries: Library[]): boolean =>
+  notedIn(libraries).includes(prefixOf(hostOf(serverUrl)) ?? '');
 
 /** The web address with this host. */
-export const siteAt = (host: string): OwnSite => ({host, prefix: host.split('.')[0]});
+export const siteAt = (host: string): OwnSite => ({host, prefix: prefixOf(host) ?? ''});

@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {getForwardingAudience, type InstanceInfo} from '@book.dev/sdk';
 import {useOptionalData} from '@/data/DataProvider';
-import {setHereName, shownName, useHeardHereName, useHereName} from '@/lib/libraryName';
+import {forgetHereName, setHereName, shownName, useHeardHereName, useHereName} from '@/lib/libraryName';
 import {isSite, siteAt} from '@/lib/ownSite';
 import {useLastPerson} from '@/lib/person';
 import {useRemovedLibraries} from '@/lib/removedLibraries';
@@ -68,8 +68,11 @@ export default function LibraryNames(): null {
   const data = useOptionalData();
   const person = useLastPerson();
   const hear = useHearName();
+  const askedAs = useRef(person);
   useEffect(() => {
     let gone = false;
+    if (!person || askedAs.current !== person) forgetHereName();
+    askedAs.current = person;
     void data?.getInstanceInfo().then((info) => { if (!gone) hear(info); }, () => undefined);
     return () => { gone = true; };
   }, [data, person, hear]);

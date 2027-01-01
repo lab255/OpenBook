@@ -35,6 +35,12 @@ export function setHereName(said: string | null | undefined, keep: boolean): voi
   listeners.forEach((listener) => listener());
 }
 
+/** Somebody else uses the app now, or nobody. The library is asked again, and until it answers only
+ *  the computer that has it knows its name. */
+export function forgetHereName(): void {
+  if (readKept() === null) setHereName(undefined, false);
+}
+
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -44,7 +50,7 @@ export const useHeardHereName = (): boolean => useSyncExternalStore(subscribe, (
 
 /** The name a library gave for itself, as it may be shown: any server can answer anything. */
 export const shownName = (name: unknown): string | null =>
-  (typeof name === 'string' && [...plainLibraryName(name)].slice(0, LIBRARY_NAME_MAX).join('')) || null;
+  (typeof name === 'string' && plainLibraryName(name, LIBRARY_NAME_MAX)) || null;
 
 /** What a library is called here: the name somebody gave its entry, else its own one, else as
  *  the entry was named by itself. */

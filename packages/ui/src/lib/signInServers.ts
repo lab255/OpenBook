@@ -72,11 +72,10 @@ export function forgetServersAnswers(server: string): void {
   write(Object.fromEntries(Object.entries(read()).map(([who, servers]) => [who, without(servers, (origin) => isSameServer(origin, server))])));
 }
 
-/** What people said about this server, and a way to have it count again. */
-export function answersAbout(server: string): () => void {
-  const said = Object.entries(read()).flatMap(([who, servers]) =>
-    Object.entries(servers).filter(([origin]) => isSameServer(origin, server)).map(([origin, yes]) => ({who, origin, yes})));
-  return () => said.forEach(({who, origin, yes}) => { if (signInAnswer(who, origin) === undefined) answerSignIn(who, origin, yes); });
+/** What `who` said about this server, and a way to have it count again. */
+export function answerAbout(who: string | null, server: string | null): () => void {
+  const yes = who && server ? signInAnswer(who, server) : undefined;
+  return () => { if (who && server && yes !== undefined && signInAnswer(who, server) === undefined) answerSignIn(who, server, yes); };
 }
 
 /** Of what `who` said, only what is about the libraries on their list still counts. */

@@ -92,8 +92,12 @@ describe('the person’s own web addresses', () => {
     const [one, two] = [LOCAL, LOCAL].map((local) => withOwnSites(heard([local]), [recipes]));
     expect(addresses(hear(one, two.libraries!, at(2)))).toEqual([null, 'https://recipes.book.cloud']);
   });
-  it('are no reason to open anything but a web page', () => {
-    expect(addresses(withOwnSites(heard([LOCAL]), [{prefix: 'x', host: ''}]))).toEqual([null]);
+  it.each(['', 'a.book.cloud@evil.example', 'evil.example/a.book.cloud', 'evil.example?', 'evil.example#', ' a.book.cloud'])('have nothing but a host (%s)', (host) => {
+    expect(withOwnSites(heard([LOCAL]), [{prefix: 'a', host}])).toEqual(heard([LOCAL]));
+  });
+  it('don’t come a second time under an id that is on the list', () => {
+    const moved = {...lib('my'), id: 'web-recipes'};
+    expect(addresses(withOwnSites(heard([LOCAL, moved]), [recipes]))).toEqual([null, moved.serverUrl]);
   });
 });
 

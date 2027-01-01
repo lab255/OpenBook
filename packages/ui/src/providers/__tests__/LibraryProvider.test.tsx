@@ -3,7 +3,7 @@ import {describe, it, expect, beforeEach, afterEach} from 'vitest';
 import {act, renderHook, cleanup} from '@testing-library/react';
 import {getServerToken, setServerToken, setServerUrlOverride} from '@book.dev/sdk';
 import {answerSignIn, signInAnswer} from '@/lib/signInServers';
-import {LibraryProvider, useLibrary, LIBRARIES_KEY, LEGACY_LIBRARIES_KEY} from '../LibraryProvider';
+import {LibraryProvider, useLibrary, LIBRARIES_KEY, LEGACY_LIBRARIES_KEY, type ListKeeper} from '../LibraryProvider';
 
 const wrapper = ({children}: {children: React.ReactNode}) => <LibraryProvider>{children}</LibraryProvider>;
 
@@ -99,9 +99,17 @@ describe('the access key of a library, and whether people sign in there', () => 
     expect(keys()).toEqual([null, null]);
     expect(getServerToken('https://three.example')).toBeNull();
   });
+  /** The list with somebody signed in, as the account provider keeps it. */
+  const openAs = (who: string | null) => {
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    let list = result.current.libraries;
+    const keeper = (result.current as unknown as {keeper: {current: ListKeeper | null}}).keeper;
+    keeper.current = {read: () => list, write: (next) => { list = next; localStorage.setItem(LIBRARIES_KEY, JSON.stringify(next)); }, addresses: () => [], person: () => who, answersAs: () => who};
+    return result;
+  };
 
   it('come back with the library, in its place, and are only in memory until then', () => {
-    const {result} = renderHook(() => useLibrary(), {wrapper});
+    const result = openAs('mira');
     const before = result.current.libraries;
     let removed: ReturnType<typeof result.current.removeLibrary>;
     act(() => { removed = result.current.removeLibrary('one'); });
@@ -109,7 +117,48 @@ describe('the access key of a library, and whether people sign in there', () => 
     act(() => result.current.restoreLibrary(removed!));
     expect(result.current.libraries).toEqual(before);
     expect(JSON.parse(localStorage.getItem(LIBRARIES_KEY)!)).toEqual(before);
-    expect(keys()).toEqual(['key of one', 'key of two']);
+    expect([getServerToken(one), getServerToken(two)]).toEqual(['key of one', 'key of two']);
+    // Nobody answers for somebody else.
+    expect([signInAnswer('mira', one), signInAnswer('firm', one)]).toEqual([true, undefined]);
+  });
+
+  it('come back only for exactly the address that is on the list then', () => {
+    const [pub, cloud] = ['https://recipes.book.pub', 'https://recipes.book.cloud'];
+    const result = openAs('mira');
+    act(() => void result.current.addLibrary({name: 'Recipes', serverUrl: pub}));
+    setServerToken(pub, 'key of pub');
+    answerSignIn('mira', pub, true);
+    let removed: ReturnType<typeof result.current.removeLibrary>;
+    act(() => { removed = result.current.removeLibrary(result.current.libraries.find((l) => l.serverUrl === pub)!.id); });
+    act(() => void result.current.addLibrary({name: 'Recipes', serverUrl: cloud}));
+    act(() => result.current.restoreLibrary(removed!));
+    expect(result.current.libraries.map((l) => l.serverUrl)).toEqual([null, one, two, cloud]);
+    expect([pub, cloud].map((server) => [getServerToken(server), signInAnswer('mira', server)])).toEqual([[null, undefined], [null, undefined]]);
+  });
+
+  it('come back also where the library was opened meanwhile', () => {
+    const result = openAs('mira');
+    let removed: ReturnType<typeof result.current.removeLibrary>;
+    act(() => { removed = result.current.removeLibrary('one'); });
+    act(() => setServerUrlOverride(one));
+    act(() => result.current.restoreLibrary(removed!));
+    expect(result.current.libraries.map((l) => l.id)).toEqual(['here', 'one', 'two']);
+    expect([result.current.library.id, getServerToken(one)]).toEqual(['one', 'key of one']);
+    act(() => setServerUrlOverride(null));
+  });
+
+  it('stay with the open library when another name of its web address is added', () => {
+    const [pub, cloud] = ['https://recipes.book.pub', 'https://recipes.book.cloud'];
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    act(() => void result.current.addLibrary({name: '', serverUrl: pub}));
+    setServerToken(pub, 'key of pub');
+    act(() => setServerUrlOverride(pub));
+    act(() => void result.current.addLibrary({name: 'Recipes', serverUrl: cloud}));
+    act(() => setServerUrlOverride(null));
+    expect(result.current.libraries.slice(3).map((l) => [l.name, l.serverUrl])).toEqual([['Recipes', pub]]);
+    const {id} = result.current.libraries[3];
+    act(() => void result.current.removeLibrary(id));
+    expect(getServerToken(pub)).toBeNull();
   });
 
   it.each([[['one', 'two']], [['two', 'one']]])('come back to their places, whichever is first (%s)', (first) => {
@@ -188,6 +237,18 @@ describe('LibraryProvider — adding a library', () => {
     act(() => result.current.updateLibrary('web-recipes', {serverUrl: 'https://nas.example'}));
     act(() => void result.current.addLibrary({name: 'Recipes', serverUrl: 'https://recipes.book.cloud'}));
     expect(result.current.libraries.map((l) => l.name)).toEqual(['Here', 'Grandma', 'Recipes']);
+  });
+
+  it('recognises a web address by the address alone, and keeps it encrypted', () => {
+    const moved = {id: 'web-recipes', icon: '🌐', name: 'recipes.book.cloud', serverUrl: 'https://my.example'};
+    localStorage.setItem(LIBRARIES_KEY, JSON.stringify([{id: 'here', icon: '', name: 'Here', serverUrl: null}, moved]));
+    setServerToken(moved.serverUrl, 'its key');
+    const {result} = renderHook(() => useLibrary(), {wrapper});
+    for (const url of ['https://recipes.book.cloud', 'http://recipes.book.cloud', 'http://recipes.book.cloud:80/']) act(() => void result.current.addLibrary({name: '', serverUrl: url}));
+    expect(result.current.libraries.map((l) => l.serverUrl)).toEqual([null, moved.serverUrl, 'https://recipes.book.cloud']);
+    expect(getServerToken(moved.serverUrl)).toBe('its key');
+    act(() => void result.current.addLibrary({name: '', serverUrl: 'http://nas.local:4319'}));
+    expect(result.current.libraries[3].serverUrl).toBe('http://nas.local:4319');
   });
 
   it('lists an address once, with the latest name', () => {

@@ -31,7 +31,7 @@ import {LibraryStatusDot} from '@/components/LibraryStatusDot';
 import {useListedLibraries} from '@/components/LibraryNames';
 import {useHereName, useLibraryLabel} from '@/lib/libraryName';
 import {useRemoveLibrary} from '@/lib/removedLibraries';
-import {isOwnSite} from '@/lib/ownSite';
+import {isOwnSite, withHttps} from '@/lib/ownSite';
 import {cn} from '@/lib/utils';
 import {
   usePlatformCapabilities,
@@ -149,7 +149,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
 
   // The library is added first: the switch can replace everything here, this menu included.
   const connectTo = async (input: string, meta: {name: string; icon: string}) => {
-    const url = input.trim().replace(/\/+$/, '');
+    const url = withHttps(input.trim().replace(/\/+$/, ''));
     if (!url) {
       setError(t('library.urlRequired'));
       return;
@@ -186,7 +186,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     setServerUrlOverride(url);
   };
 
-  const typed = serverUrl.trim();
+  const typed = withHttps(serverUrl.trim());
   const submit = () => {
     if (!cantTell) return void connectTo(serverUrl, {name, icon});
     openOutside(typed);

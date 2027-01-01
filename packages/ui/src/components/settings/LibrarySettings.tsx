@@ -19,6 +19,7 @@ import {
 } from '@/providers';
 import {forgetServer} from '@/lib/forgetServer';
 import {useHereName, useLibraryLabel} from '@/lib/libraryName';
+import {withHttps} from '@/lib/ownSite';
 import {useRemoveLibrary} from '@/lib/removedLibraries';
 import {useListedLibraries, useNaming, type Naming} from '@/components/LibraryNames';
 import {useReloadAfterSaving} from '@/lib/leaveBrowserPage';
@@ -86,7 +87,7 @@ function LibraryRow({library, active, naming}: {library: Library; active: boolea
   // active library on its own — that's the explicit Reconnect button below — so a
   // stray edit-and-click-away never yanks the whole app into a reload.
   const commitUrl = () => {
-    const trimmed = urlDraft.trim();
+    const trimmed = withHttps(urlDraft.trim());
     if (trimmed === (library.serverUrl ?? '')) {
       setUrlError(null);
       return;
@@ -101,7 +102,7 @@ function LibraryRow({library, active, naming}: {library: Library; active: boolea
 
   // An https page can't reach a plain http:// LAN server — the browser blocks it
   // as mixed content before CORS. Warn and guard rather than fail opaquely.
-  const trimmedUrl = urlDraft.trim();
+  const trimmedUrl = withHttps(urlDraft.trim());
   const urlBlocked = isMixedContentBlocked(trimmedUrl);
   // The key stored for the server in the field above, so another address doesn't get it.
   const tokenDraft = typedToken ?? getServerToken(trimmedUrl) ?? '';

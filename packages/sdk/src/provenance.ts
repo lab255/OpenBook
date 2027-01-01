@@ -7,6 +7,7 @@
  */
 
 import {DEFAULT_ACCOUNT_URL} from './account.js';
+import {isBlank, plainName} from './names.js';
 import type {Jwks, Principal, RevocationSet, VerifiedVia} from './identity.js';
 import type {
   AgentEditsMode,
@@ -53,10 +54,9 @@ export interface TrustedIssuerConfig {
 /** How many characters the name of a library may have. */
 export const LIBRARY_NAME_MAX = 60;
 
-/** The name of a library as one line of plain text: without control characters and those that
- *  turn the direction of the text around it. */
-export const plainLibraryName = (raw: string): string =>
-  raw.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+/** The name of a library as one line in which everything can be seen, or '' if nothing can. */
+export const plainLibraryName = (raw: string, longest = Infinity): string =>
+  (isBlank(raw.replace(/\p{DI}/gu, '')) ? '' : plainName(raw, longest).trim());
 
 /** The instance's multi-user policy, persisted in the `settings` table. */
 export interface InstanceConfig {

@@ -44,7 +44,7 @@ afterAll(async () => {
 it('is only for the person at the computer while nobody owns the library', async () => {
   expect(await ask(here)).toHaveProperty('name', null);
   expect(await call('Recipes', {})).toBe(403);
-  expect(await call('  Recipes\n\u202efor two ')).toBe(200);
+  expect(await call('  Recipes\n for two ')).toBe(200);
   expect(await ask(here)).toHaveProperty('name', 'Recipes for two');
   for (const visitor of [{}, web, await as('stranger')]) expect(await ask(visitor)).not.toHaveProperty('name');
 });
@@ -65,6 +65,12 @@ it('is set by its owner alone, and has to fit on a line', async () => {
   expect(await call('Cooking', await as('owner'))).toBe(200);
   for (const wrong of [7, {}, 'x'.repeat(61)]) expect(await call(wrong)).toBe(400);
   expect(await ask(here)).toHaveProperty('name', 'Cooking');
+  for (const blank of ['\u200b\u2060', '\ufe0f', '\u{e0100} \u2800', '\u202e']) {
+    expect(await call(blank)).toBe(200);
+    expect(await ask(here)).toHaveProperty('name', null);
+  }
+  expect(await call('Recipes\u202efor two')).toBe(200);
+  expect(await ask(here)).toHaveProperty('name', 'Recipes\ufffdfor two');
   expect(await call(' ')).toBe(200);
   expect(await ask(here)).toHaveProperty('name', null);
 });
