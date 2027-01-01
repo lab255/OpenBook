@@ -118,6 +118,8 @@ struct Parts {
 
 impl Direct {
     pub fn new(conn: ConnInfo, key: CurrentKey) -> Self {
+        // Windows' linker leaves out what nothing uses, and CI has to find this in the built app.
+        std::hint::black_box(&door::PRESENT);
         Self { store: Arc::new(SystemStore), conn, key, parts: AsyncMutex::default(), may_open: watch::channel(false).0, door: Mutex::default(), requests: Arc::default() }
     }
 

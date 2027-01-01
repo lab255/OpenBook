@@ -25,6 +25,8 @@ export function registerRound10Tests(make:()=>Promise<{db:Db;destroy:()=>Promise
     const {createApp}=await import('../app');
     for(const [variant,Store] of [['main',MainStore],['head',PageStore]] as const){
       const store=new Store(db),doc=new Y.Doc();doc.clientID=31;
+      // The app asks for the store on behalf of whoever it is. The earlier one doesn't know devices.
+      if(!('as' in store))Object.assign(store,{as:()=>store});
       const node=new Y.Map<unknown>();node.set('id','p');node.set('type','paragraph');node.set('text',new Y.Text('base'));doc.getArray('blocks').push([node]);
       const snapshot=()=>({...emptyPageSnapshot(),editor:'blocks' as const,blockdoc:encodeServerBlockDoc(doc)});
       let page=await store.upsertPage({data:snapshot()});
