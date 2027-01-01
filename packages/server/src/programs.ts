@@ -27,12 +27,21 @@ const MORE = {
 };
 export type ProgramKind = keyof typeof MORE;
 
+/** The runtime handles these itself, and doesn't always list them with the others (Bun on Windows). */
+const PROXIES = ['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'];
+
 /** Names are compared as Windows does, and as proxies are often set: in any case. */
 export function programEnv(kind: ProgramKind, from: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  return Object.fromEntries(Object.entries(from).filter((one): one is [string, string] => {
+  const env = Object.fromEntries(Object.entries(from).filter((one): one is [string, string] => {
     const name = one[0].toUpperCase();
     return one[1] !== undefined && (BASICS.has(name) || name.startsWith('LC_') || MORE[kind].test(name));
   }));
+  const listed = new Set(Object.keys(env).map((name) => name.toUpperCase()));
+  for (const name of PROXIES) {
+    const value = listed.has(name.toUpperCase()) ? undefined : from[name] ?? from[name.toUpperCase()];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
 }
 
 export const startProgram = (kind: ProgramKind, command: string, args: string[], options: Omit<SpawnOptions, 'env' | 'shell'> = {}): ChildProcess =>

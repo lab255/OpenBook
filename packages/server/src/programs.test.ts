@@ -55,6 +55,14 @@ it('starts programs in one place only, which says what they get', () => {
   expect(readFileSync(join('src', 'ai', 'mcpClients.ts'), 'utf8')).toMatch(/new StdioClientTransport\(\{[^}]*\benv,/);
 });
 
+it('passes on a proxy that the runtime knows but doesn’t list', () => {
+  const unlisted = (env: NodeJS.ProcessEnv) => Object.defineProperties({PATH: '/bin'}, Object.fromEntries(Object.entries(env).map(([name, value]) => [name, {value, enumerable: false}]))) as NodeJS.ProcessEnv;
+  expect(programEnv('localAi', unlisted({https_proxy: 'http://a', OPENBOOK_ACCESS_TOKEN: 'x'}))).toEqual({PATH: '/bin', https_proxy: 'http://a'});
+  expect(programEnv('speech', unlisted({NO_PROXY: 'localhost'}))).toEqual({PATH: '/bin', no_proxy: 'localhost'});
+  // One that is listed stays as it is, and isn't there twice.
+  expect(programEnv('speech', {HTTPS_PROXY: 'http://b'})).toEqual({HTTPS_PROXY: 'http://b'});
+});
+
 it('gives a program what it needs, and nothing of the library’s own', () => {
   const needed = {PATH: '/bin', HOME: '/home/me', TMPDIR: '/tmp', LANG: 'de_DE.UTF-8', LC_ALL: 'C', https_proxy: 'http://proxy', NO_PROXY: 'localhost', SSL_CERT_FILE: '/ca.pem', NIX_SSL_CERT_FILE: '/nix.pem'};
   const windows = {Path: 'C:\\bin', SystemRoot: 'C:\\Windows', PATHEXT: '.EXE', TEMP: 'C:\\Temp', UserProfile: 'C:\\me', 'ProgramFiles(x86)': 'C:\\x86'};
