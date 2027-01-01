@@ -37,7 +37,7 @@ const normal = {
   routes: ['accessReorder.conformance', 'accessRoutes.conformance',
     'accessInventory.conformance', 'accessTrash.conformance', 'accessSummary'],
   agents: ['agentProof', 'portKey', 'networkView',
-    'agentRowVisibility', 'suggestionTargets', 'createDatabaseWithPage',
+    'agentRowVisibility', 'suggestionTargets', 'sentAgain', 'createDatabaseWithPage',
     'managedPages', 'ledgerStoredIds', 'rowLinks', 'proposals', 'proposalTools',
     'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',

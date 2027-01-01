@@ -49,6 +49,7 @@ import {
 import {registerCustomBlock, type CustomBlockDef} from '../blockeditor/registry';
 import {registerPluginCommand, type PluginCommand} from './commandRegistry';
 import {getPageIdForDoc} from '../lib/aiBridge';
+import {saveOnce} from '../lib/saveOnce';
 
 /**
  * The API handed to a plugin's `activate(api)` — the whole contract between
@@ -265,7 +266,7 @@ export function buildPluginApi(
       create: (name, text) =>
         // Emit a block-native `blockdoc` from birth (never a legacy no-blockdoc
         // page); the block editor loads it without the migrate-on-open path.
-        client.savePage({name, data: textSnapshot(text ?? '', 'pl')}),
+        saveOnce(client, `plugin ${manifest.id} ${JSON.stringify([name, text])}`, (once) => once.savePage({name, data: textSnapshot(text ?? '', 'pl')})),
     },
     databases: {
       get: (databaseId) => client.getDatabase(databaseId),

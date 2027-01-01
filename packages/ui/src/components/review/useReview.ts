@@ -1,11 +1,17 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import type {CommentInput, StoredComment, StoredSuggestion} from '@book.dev/sdk';
+import {isIdTaken, type CommentInput, type StoredComment, type StoredSuggestion} from '@book.dev/sdk';
 import {useData} from '@/data';
-import {isForbidden} from '@/components/settings/adminGate';
+import {isForbidden, isRefused} from '@/components/settings/adminGate';
 import {aiBridge} from '@/lib/aiBridge';
 import {lastPerson} from '@/lib/person';
 import {noteReviewShown} from '@/lib/reviewAccess';
 import {pingReviewData, subscribeReviewData} from '@/lib/reviewPane';
+import {saveOnce} from '@/lib/saveOnce';
+import type {TKey} from '@/i18n';
+
+/** What to say about a comment or a suggestion that wasn't sent. */
+export const notSent = (error: unknown): TKey =>
+  isIdTaken(error) ? 'review.unsure' : isRefused(error) ? 'rights.refused' : 'review.notSent';
 
 /**
  * Loads and mutates a page's review layer (suggestions + comments) and keeps it
@@ -115,7 +121,7 @@ export function useReview(pageId: string | null): UseReview {
 
   const postComment = useCallback(
     async (input: CommentInput): Promise<void> => {
-      await client.createComment(input);
+      await saveOnce(client, JSON.stringify(input), (once) => once.createComment(input));
       pingReviewData();
     },
     [client],

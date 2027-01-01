@@ -33,6 +33,7 @@ import {removeFavorite} from '@/lib/favorites';
 import {askMoveAccess} from '@/lib/pageActions';
 import {readCrashedPages} from '@/lib/crashRecovery';
 import {dismissToast, showToast} from '@/components/ui/toast';
+import {saveOnce} from '@/lib/saveOnce';
 import {sayRefused} from '@/lib/sayRefused';
 import {usePlatformCapabilities, type NewViewTarget} from './PlatformCapabilitiesProvider';
 import * as W from './windowModel';
@@ -854,12 +855,14 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
 
   const createSubpage = useMemo(
     () => sayRefusal(async (parentId: string, kind: 'page' | 'database' = 'page'): Promise<string> => {
-      const page = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
-      if (kind === 'database') {
-        await client.createDatabase({pageId: page.id, name: null, schema: defaultDatabaseSchema()});
-      }
-      await reload();
-      return page.id;
+      return saveOnce(client, `under ${parentId} ${kind}`, async (once, repeat) => {
+        const page = await once.savePage({name: null, data: emptyPageSnapshot(), parentId});
+        if (kind === 'database') {
+          await once.createDatabase({pageId: page.id, name: null, schema: await repeat.keep(defaultDatabaseSchema)});
+        }
+        await reload().catch(() => undefined); // the list comes by itself, too
+        return page.id;
+      });
     }),
     [client, reload],
   );
@@ -867,9 +870,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const newPageIn = useMemo(
     () => sayRefusal(async (target: NewViewTarget): Promise<void> => {
       if (target === 'tab' && platform.tabs?.inWindow) return void openNewPage(W.addTab);
-      const page = await client.savePage({name: null, data: emptyPageSnapshot()});
-      await reload();
-      openInNew(page.id, target);
+      const id = await saveOnce(client, 'new', async (once) => {
+        const page = await once.savePage({name: null, data: emptyPageSnapshot()});
+        await reload().catch(() => undefined); // the list comes by itself, too
+        return page.id;
+      });
+      openInNew(id, target);
     }),
     [client, platform, reload, openInNew, openNewPage],
   );
@@ -878,61 +884,65 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     () => sayRefusal(async (id: string): Promise<void> => {
       const src = await client.getPage(id);
       if (!src) return;
-      const name = src.name && src.name.trim().length > 0 ? `${src.name} (copy)` : null;
-      const page = await client.savePage({name, data: src.data, parentId: src.parentId, copyOf: id});
-      // A database is 1:1 with its host page, so duplicating the host must
-      // clone the database too (schema + rows + sub-item nesting) — a copy
-      // that silently drops its table isn't a copy.
-      if (src.hostedDatabaseId) {
-        const db = await client.getDatabase(src.hostedDatabaseId);
-        if (db) {
-          const copy = await client.createDatabase({pageId: page.id, name: db.name, schema: db.schema});
-          const rows = await client.listRows(db.id);
-          // Parents before children so sub-item nesting can point at the
-          // already-created copy of the parent row.
-          const created = new Set<string>();
-          const idMap = new Map<string, string>();
-          const pending = [...rows];
-          while (pending.length > 0) {
-            const readyIndex = pending.findIndex((r) => !r.parentId || created.has(r.parentId));
-            // An orphaned parentId (parent row deleted mid-flight): fall back
-            // to importing the remainder un-nested rather than spinning.
-            const index = readyIndex === -1 ? 0 : readyIndex;
-            const row = pending.splice(index, 1)[0];
-            const rowPage = await client.getPage(row.id);
-            const copied = await client.createRow(copy.id, {
-              name: row.name,
-              properties: row.properties,
-              data: rowPage?.data,
-              parentId: row.parentId ? (idMap.get(row.parentId) ?? null) : null,
-              copyOf: row.id,
-            });
-            created.add(row.id);
-            idMap.set(row.id, copied.id);
-          }
-          // Second pass: dependency (and same-db relation) values captured row
-          // ids of the ORIGINAL database — remap any value matching a copied
-          // row id so the copy links within itself, not back at the source.
-          const remapValue = (v: unknown): unknown =>
-            typeof v === 'string' && idMap.has(v)
-              ? idMap.get(v)
-              : Array.isArray(v)
-                ? v.map(remapValue)
-                : v;
-          for (const row of rows) {
-            const next = Object.fromEntries(
-              Object.entries(row.properties).map(([k, v]) => [k, remapValue(v)]),
-            );
-            if (JSON.stringify(next) !== JSON.stringify(row.properties)) {
-              await client.updateRow(copy.id, idMap.get(row.id)!, {properties: next});
+      // If it stops halfway, the next try goes on with the same copy.
+      const copyId = await saveOnce(client, `copy ${id} ${src.rev}`, async (once, repeat) => {
+        const name = src.name && src.name.trim().length > 0 ? `${src.name} (copy)` : null;
+        const page = await once.savePage({name, data: src.data, parentId: src.parentId, copyOf: id});
+        // A database is 1:1 with its host page, so duplicating the host must
+        // clone the database too (schema + rows + sub-item nesting) — a copy
+        // that silently drops its table isn't a copy.
+        if (src.hostedDatabaseId) {
+          const db = await repeat.keep(() => client.getDatabase(src.hostedDatabaseId!));
+          if (db) {
+            const copy = await once.createDatabase({pageId: page.id, name: db.name, schema: db.schema});
+            const rows = await repeat.keep(() => client.listRows(db.id));
+            // Parents before children so sub-item nesting can point at the
+            // already-created copy of the parent row.
+            const created = new Set<string>();
+            const idMap = new Map<string, string>();
+            const pending = [...rows];
+            while (pending.length > 0) {
+              const readyIndex = pending.findIndex((r) => !r.parentId || created.has(r.parentId));
+              // An orphaned parentId (parent row deleted mid-flight): fall back
+              // to importing the remainder un-nested rather than spinning.
+              const index = readyIndex === -1 ? 0 : readyIndex;
+              const row = pending.splice(index, 1)[0];
+              const rowPage = await repeat.keep(() => client.getPage(row.id));
+              const copied = await once.createRow(copy.id, {
+                name: row.name,
+                properties: row.properties,
+                data: rowPage?.data,
+                parentId: row.parentId ? (idMap.get(row.parentId) ?? null) : null,
+                copyOf: row.id,
+              });
+              created.add(row.id);
+              idMap.set(row.id, copied.id);
+            }
+            // Second pass: dependency (and same-db relation) values captured row
+            // ids of the ORIGINAL database — remap any value matching a copied
+            // row id so the copy links within itself, not back at the source.
+            const remapValue = (v: unknown): unknown =>
+              typeof v === 'string' && idMap.has(v)
+                ? idMap.get(v)
+                : Array.isArray(v)
+                  ? v.map(remapValue)
+                  : v;
+            for (const row of rows) {
+              const next = Object.fromEntries(
+                Object.entries(row.properties).map(([k, v]) => [k, remapValue(v)]),
+              );
+              if (JSON.stringify(next) !== JSON.stringify(row.properties)) {
+                await client.updateRow(copy.id, idMap.get(row.id)!, {properties: next});
+              }
             }
           }
         }
-      }
-      const icon = readStoredPageIcon(id);
-      if (icon) writePageIcon(page.id, icon);
-      await reload();
-      selectPage(page.id);
+        const icon = readStoredPageIcon(id);
+        if (icon) writePageIcon(page.id, icon);
+        await reload().catch(() => undefined); // the list comes by itself, too
+        return page.id;
+      });
+      selectPage(copyId);
     }),
     [client, reload, selectPage],
   );
@@ -1080,9 +1090,11 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       // that already exists still creates a fresh child page when the user picks
       // the explicit Create row, so no dedupe here.
       const parent = isNewPage(parentId) ? await whenMade(parentId!) : parentId;
-      const page = await client.savePage({name: name.trim() || null, data: emptyPageSnapshot(), parentId: parent});
-      await reload();
-      return page.id;
+      return saveOnce(client, `named ${parent} ${name.trim()}`, async (once) => {
+        const page = await once.savePage({name: name.trim() || null, data: emptyPageSnapshot(), parentId: parent});
+        await reload().catch(() => undefined); // the list comes by itself, too
+        return page.id;
+      });
     }),
     [client, reload],
   );

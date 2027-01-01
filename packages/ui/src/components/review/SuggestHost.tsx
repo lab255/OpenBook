@@ -1,4 +1,4 @@
-import {t} from '@/i18n';
+import {t, type TKey} from '@/i18n';
 import {useEffect, useState} from 'react';
 import type {SuggestionInput} from '@book.dev/sdk';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
@@ -7,9 +7,10 @@ import {useData} from '@/data';
 import {useNavigation} from '@/providers';
 import {REVIEW_PANE_ID} from '@/lib/homePage';
 import {pingReviewData, setReviewTarget} from '@/lib/reviewPane';
+import {saveOnce} from '@/lib/saveOnce';
 import {registerSuggestHost, type SuggestEditRequest} from '@/lib/suggestBridge';
 import {useAuthorName} from './ReviewPaneBody';
-import {useReview} from './useReview';
+import {notSent, useReview} from './useReview';
 
 /**
  * Bridges the (provider-less) block editor's inline "Suggest edit" / "Comment"
@@ -31,6 +32,7 @@ export function SuggestHost() {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
+  const [failed, setFailed] = useState<TKey | null>(null);
   const {hidden} = useReview(editReq?.pageId ?? null);
 
   useEffect(
@@ -40,6 +42,7 @@ export function SuggestHost() {
           setEditReq(req);
           setDraft(req.before);
           setSent(false);
+          setFailed(null);
         },
         onComment: (req) => {
           setReviewTarget(req.pageId, {blockId: req.blockId});
@@ -52,6 +55,7 @@ export function SuggestHost() {
   const submit = async (): Promise<void> => {
     if (!editReq || busy || hidden === null) return;
     setBusy(true);
+    setFailed(null);
     try {
       const input: SuggestionInput = {
         pageId: editReq.pageId,
@@ -74,7 +78,7 @@ export function SuggestHost() {
           summary: 'Suggested edit',
         },
       };
-      const created = await client.createSuggestion(input);
+      const created = await saveOnce(client, JSON.stringify(input), (once) => once.createSuggestion(input));
       if (hidden) {
         setSent(true);
         return;
@@ -83,6 +87,8 @@ export function SuggestHost() {
       setEditReq(null);
       setReviewTarget(created.pageId, {suggestionId: created.id});
       openInSplit(REVIEW_PANE_ID);
+    } catch (error) {
+      setFailed(notSent(error));
     } finally {
       setBusy(false);
     }
@@ -110,11 +116,12 @@ export function SuggestHost() {
               autoFocus
               rows={4}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => { setDraft(e.target.value); setFailed(null); }}
               className="w-full resize-none rounded-md border border-border bg-card px-2.5 py-1.5 text-sm outline-hidden focus:border-ring"
               aria-label={t('review.text')}
             />
           </label>
+          {failed && <p role="alert" className="text-xs text-destructive">{t(failed)}</p>}
         </div>}
         <DialogFooter>
           <Button variant="outline" onClick={() => setEditReq(null)}>

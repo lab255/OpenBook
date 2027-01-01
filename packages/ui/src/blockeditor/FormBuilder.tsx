@@ -8,6 +8,7 @@ import {
   FORM_PATTERN_MAX_LENGTH,
   planColumnCreation,
   type DataClient,
+  type DatabaseInput,
   type FormField,
   type FormFieldKind,
   type FormFieldValidation,
@@ -20,6 +21,7 @@ import {Select} from '@/components/ui/select';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {useConfirm, useOptionalNavigation} from '@/providers';
 import {getPageIdForDoc} from '@/lib/aiBridge';
+import {saveOnce} from '@/lib/saveOnce';
 import {t, type TKey} from '@/i18n';
 import {blockProp, setBlockProp, type BlockMap} from './model';
 import type {BlockEditorController} from './useBlockEditor';
@@ -746,7 +748,10 @@ export const FormSettings: React.FC<{
     setCreating(true);
     setCreateError(false);
     try {
-      const database = await client.createDatabase({
+      const library = __OB_SAFE_EXPORT_VIEWER__ ? client : {
+        createDatabase: (input: DatabaseInput) => saveOnce(client, `responses ${hostPageId}`, async (once, repeat) => once.createDatabase(await repeat.keep(() => input))),
+      };
+      const database = await library.createDatabase({
         pageId: hostPageId,
         name: t('formBlock.settings.responsesDatabaseName'),
         schema: defaultDatabaseSchema(),

@@ -15,6 +15,7 @@ import {registerCustomBlock, type CustomBlockProps} from '@/blockeditor/registry
 import {PageIcon} from '@/components/PageIcon';
 import {useOptionalData} from '@/data';
 import {pageLinks, type PageLinkResult} from '@/lib/pageLinks';
+import {submissionOf} from '@/lib/saveOnce';
 import {useTranslation} from '@/providers';
 import {DatabaseForm} from './databaseForm';
 import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
@@ -295,10 +296,10 @@ export const DatabaseFormBlock: React.FC<CustomBlockProps> = ({block, editor, pa
           ...fields,
           [FORM_SUBMISSION_PROPERTY_ID]: {
             submittedViaViewId: reference.viewId,
-            submittedAt: new Date().toISOString(),
+            submittedAt: __OB_SAFE_EXPORT_VIEWER__ ? new Date().toISOString() : submissionOf(fields).at,
           },
         },
-      })).id}
+      }, ...(__OB_SAFE_EXPORT_VIEWER__ ? [] : [{idempotencyKey: submissionOf(fields).key}]))).id}
     />
   );
 };

@@ -28,6 +28,7 @@ import {
   type ImportedBlock,
   type PageSnapshot,
   type RehydrateStoredClient,
+  type Repeat,
 } from '@book.dev/sdk';
 import {MAX_ASSET_BYTES} from '@/blockeditor/imageBlock';
 import {titleFromFileName} from './importContent';
@@ -109,13 +110,13 @@ export type ArtifactImportClient = ImportWriteClient & RehydrateStoredClient;
  * page (and the file pick) is never silently lost. An over-cap file fails fast
  * with a friendly error BEFORE anything lands.
  */
-export async function runArtifactImport(client: ArtifactImportClient, choice: ArtifactImportChoice): Promise<ImportWriteResult> {
+export async function runArtifactImport(client: ArtifactImportClient, choice: ArtifactImportChoice, repeat?: Repeat): Promise<ImportWriteResult> {
   const bytes = new TextEncoder().encode(choice.html);
   if (bytes.byteLength > MAX_ASSET_BYTES) {
     throw new Error('That HTML file is over 10 MB — the maximum size for an uploaded artifact.');
   }
   const title = choice.title.trim() || 'HTML artifact';
-  const result = await importDoc(client, {pages: [{title, blocks: [htmlArtifactPendingBlock(title)]}]});
+  const result = await importDoc(client, {pages: [{title, blocks: [htmlArtifactPendingBlock(title)]}]}, {repeat});
 
   for (const pageId of result.pageIds) {
     try {

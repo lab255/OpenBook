@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {LedgerError} from '@book.dev/sdk';
+import {LedgerError, Repeat} from '@book.dev/sdk';
 import type {
   DatabaseSchema,
   ImportRequest,
@@ -521,4 +521,21 @@ describe('asset byte helpers', () => {
     const legacy: PageSnapshot = {editorjs: {blocks: [{type: 'image', data: {assetId: 'ed-1'}}]}, values: [], names: []};
     expect(snapshotAssetIds(legacy)).toEqual(['ed-1']);
   });
+});
+
+it('an exported file that is imported again after a failure lands as it was sent first', async () => {
+  const form = {type: 'form', props: {form: {fields: []}}} as unknown as NewBlock;
+  const island = {kind: 'page', record: {id: 'p', name: 'Plan', data: blockSnapshot([form]), updatedAt: ''}} as unknown as Parameters<typeof runIslandImport>[1];
+  const {client} = mockClient();
+  const sent: PageInput[] = [];
+  const {savePage} = client;
+  client.savePage = async (input) => {
+    sent.push(structuredClone(input));
+    if (sent.length === 1) throw new Error('OpenBook request failed (413 Payload Too Large): x');
+    return savePage(input);
+  };
+  const repeat = new Repeat();
+  await runIslandImport(client, island, new Map(), {repeat}).catch(() => undefined);
+  await runIslandImport(client, island, new Map(), {repeat: repeat.again()});
+  expect(new Set(sent.map(({data}) => JSON.stringify(data))).size).toBe(1);
 });
