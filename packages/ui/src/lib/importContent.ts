@@ -38,6 +38,7 @@ import {
   type ImportWriteResult,
   type PageMeta,
   type RehydrateStoredClient,
+  type Repeat,
 } from '@book.dev/sdk';
 
 /** The source formats the dialog can ingest. */
@@ -161,6 +162,8 @@ export interface RunImportAssetOptions {
   downloadUrls?: boolean;
   /** Per-asset byte cap (default 10 MiB); an over-cap image stays a placeholder. */
   maxAssetBytes?: number;
+  /** That of a try that failed, to go on with what it made. */
+  repeat?: Repeat;
   /** Progress over the upload pass (pages processed / total). */
   onAssetProgress?: (done: number, total: number) => void;
 }
@@ -190,7 +193,7 @@ export async function runImport(
     preserveHttpUrls: !opts.downloadUrls,
     maxDataBytes: opts.maxAssetBytes,
   });
-  const result = await importDoc(client, prepared);
+  const result = await importDoc(client, prepared, {repeat: opts.repeat});
   if (opts.resolveAssetBytes && result.placeholderPageIds.length > 0) {
     await rehydrateStoredImages(
       client as unknown as RehydrateStoredClient,

@@ -267,6 +267,27 @@ describe('form database binding and gates', () => {
     unregister();
   });
 
+  it('binds the responses database it has already made if only the answer got lost', async () => {
+    const {block, editor, schema, read} = harness();
+    const made: StoredDatabase[] = [];
+    const client = {
+      getPageDatabase: async () => made[0] ?? null,
+      createDatabase: vi.fn(async (input: StoredDatabase) => {
+        if (made.length) throw new Error('OpenBook request failed (409 Conflict): a conflicting record already exists');
+        made.push(input);
+        throw new TypeError('Failed to fetch');
+      }),
+    } as unknown as DataClient;
+    const unregister = registerBlockEditorDoc('page-contact', editor.doc);
+    render(<DataProvider client={client}><ConfirmProvider><FormSettings schema={schema} block={block} editor={editor} /></ConfirmProvider></DataProvider>);
+    fireEvent.click(screen.getByRole('button', {name: 'Create a new database'}));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Create a new database'}));
+    await waitFor(() => expect(read().databaseId).toBe(made[0]?.id));
+    expect(made).toHaveLength(1);
+    unregister();
+  });
+
   it('marks an imported cross-page database binding as unavailable', () => {
     const schema = {...schemaFixture(), databaseId: 'legacy-cross-page'};
     const {block, editor} = harness(schema);

@@ -3817,8 +3817,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       const now = new Date().toISOString();
       return c.json({...receipt, authorKind: 'ai', authorName: '', kind: 'database-op', target: {}, before: '', after: '', status: 'open', payload: {}, createdAt: now, updatedAt: now} satisfies StoredSuggestion, 201);
     }
+    const again = !!input.id && !!(await store.getSuggestion(input.id));
     const suggestion = await store.createSuggestion({...input, pageId: c.req.param('id')}, c.get('principal'));
-    logEdit(c, reviewedPage(suggestion), 'suggestion.create', suggestion.authorName);
+    if (!again) logEdit(c, reviewedPage(suggestion), 'suggestion.create', suggestion.authorName);
     return c.json(suggestion, 201);
   });
 
@@ -3871,8 +3872,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (input.suggestionId && (suggestion?.pageId !== pageId || !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) {
       return c.json({error: 'suggestion not found'}, 404);
     }
+    const again = !!input.id && !!(await store.getComment(input.id));
     const comment = await store.createComment({...input, pageId}, c.get('principal'));
-    logEdit(c, suggestion ? reviewedPage(suggestion) : pageId, 'comment.create', comment.authorName);
+    if (!again) logEdit(c, suggestion ? reviewedPage(suggestion) : pageId, 'comment.create', comment.authorName);
     return c.json(comment, 201);
   });
 

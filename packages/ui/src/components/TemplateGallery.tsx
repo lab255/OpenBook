@@ -6,6 +6,7 @@ import {useData} from '@/data';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {writePageIcon} from '@/lib/pageIcon';
 import {selectTitleOf} from '@/lib/pageActions';
+import {saveOnce} from '@/lib/saveOnce';
 import {forgetCursor} from '@/components/ui/cursor-return';
 import type {TKey} from '@/i18n';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
@@ -52,11 +53,8 @@ export function TemplateGallery() {
     try {
       // Templates with a guidance callout get the user's locale text; the SDK's
       // canonical English is only the fallback for non-gallery instantiation.
-      const page = await instantiateTemplate(
-        client,
-        template,
-        template.guidance === undefined ? undefined : {guidance: t(keyOf(template.id, 'guidance'))},
-      );
+      const guidance = template.guidance === undefined ? undefined : t(keyOf(template.id, 'guidance'));
+      const page = await saveOnce(client, `template ${template.id}`, (_, repeat) => instantiateTemplate(client, template, {guidance, repeat}));
       writePageIcon(page.id, template.icon);
       forgetCursor(); // the new page is where to go on
       selectTitleOf(page.id);

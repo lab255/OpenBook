@@ -43,8 +43,10 @@ import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
 import {dropUnsavedCell, keepUnsavedCell, SentChanges, unsavedCell} from './unsavedCells';
 import {rowNames} from './rowNames';
+import {dismissToast, showToast} from '@/components/ui/toast';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
+import {saveOnce, submissionOf} from '@/lib/saveOnce';
 import {sayRefused} from '@/lib/sayRefused';
 import {t as bareT} from '@/i18n';
 import {inTurn, otherEndOf, saveChanged, saveLinks} from './rowLinks';
@@ -718,14 +720,15 @@ export function useDatabase(
   const submitFormRow = useCallback(
     async (initial: Record<string, unknown>, name?: string): Promise<string | undefined> => {
       if (!database || activeView?.type !== 'form') return undefined;
+      const {key, at} = submissionOf(initial);
       const marker: DatabaseFormSubmissionMarker = {
         submittedViaViewId: activeView.id,
-        submittedAt: new Date().toISOString(),
+        submittedAt: at,
       };
       const page = await client.createRow(database.id, {
         name: name ?? null,
         properties: {...initial, [FORM_SUBMISSION_PROPERTY_ID]: marker},
-      });
+      }, {idempotencyKey: key});
       return page.id;
     },
     [activeView, client, database],
@@ -761,77 +764,102 @@ export function useDatabase(
     [database],
   );
 
+  /** Rows whose copy couldn't be made, and the one message about them. */
+  const uncopied = useRef<{names: Map<string, string>; toast?: number}>({names: new Map()});
   const duplicateRow = useCallback(
-    async (rowId: string): Promise<void> => {
+    async (rowId: string, again = false): Promise<void> => {
       if (!database) return;
-      const copy = async (): Promise<void> => {
+      const {names} = uncopied.current;
+      const shown = new Set(rowsRef.current.map((r) => r.id));
+      let name: string | null = null;
+      const copy = (): Promise<string | undefined> => saveOnce(client, `copy ${rowId}`, async (_, repeat) => {
         const src = await client.getPage(rowId);
-        if (!src) return;
-        // Copy the title, manual properties, and document, keeping the nesting
-        // level. Page names are workspace-unique, so a named row's copy is suffixed
-        // " (copy)" — retrying " (copy N)" on collision, then falling back to
-        // untitled — rather than failing.
-        const base = src.name?.trim();
-        const rest = {properties: stripAutoIds(src.properties), data: src.data, parentId: src.parentId ?? undefined, copyOf: rowId};
-        const tryName = async (name: string | null): Promise<boolean> => {
-          try {
-            await client.createRow(database.id, {name, ...rest});
-            return true;
-          } catch (error) {
-            if (isRefused(error)) throw error; // whatever its name
-            return false;
-          }
-        };
-        let done = false;
-        for (let n = 1; base && n <= 5 && !done; n += 1) {
-          done = await tryName(n === 1 ? `${base} (copy)` : `${base} (copy ${n})`);
-        }
-        if (!done) await tryName(null); // no name, or give up on a unique one; copy the content
+        if (!src) return undefined;
+        // Copy the title, manual properties, and document, keeping the nesting level.
+        name = src.name?.trim() ? `${src.name.trim()} (copy)` : null;
+        const once = repeat.through(client, true);
+        return (await once.createRow(database.id, {name, properties: stripAutoIds(src.properties), data: src.data, parentId: src.parentId ?? undefined, copyOf: rowId})).id;
+      });
+      const tell = (): void => {
+        if (uncopied.current.toast !== undefined) dismissToast(uncopied.current.toast);
+        uncopied.current.toast = names.size === 0 ? undefined : showToast({
+          message: names.size === 1 ? bareT('unsaved.row', {name: [...names.values()][0]}) : bareT('unsaved.pages', {count: names.size}),
+          actionLabel: bareT('unsaved.tryAgain'),
+          onAction: () => { for (const id of [...names.keys()]) void duplicateRow(id, true); },
+        });
       };
-      if (await unlessRefused(rowId, copy)) setRows(await client.listRows(database.id));
+      try {
+        const copied = await unlessRefused(rowId, async () => {
+          const id = await copy();
+          // The copy from before was on screen already, so this is meant to be another one.
+          if (!again && id && shown.has(id)) await copy();
+        });
+        if (names.delete(rowId)) tell();
+        if (copied) await client.listRows(database.id).then(setRows, () => undefined); // the live rows come by themselves
+      } catch {
+        names.set(rowId, name ?? bareT('common.untitled'));
+        tell();
+      }
     },
     [client, database, stripAutoIds, unlessRefused],
   );
 
-  const importCsv = useCallback(
+  const shownTable = useRef(database?.id);
+  const importRows = useCallback(
     async (text: string): Promise<number> => {
       if (!database) return 0;
       const grid = parseCsv(text);
       if (grid.length < 2) return 0; // need a header + at least one row
       const [header, ...dataRows] = grid;
+      const isShown = (): boolean => shownTable.current === database.id;
 
-      // Map each non-title header to an existing column (by name) or a fresh text
-      // column; collect any new columns to add in one schema write.
-      const byName = new Map(database.schema.properties.map((p) => [p.name.toLowerCase(), p]));
-      const newProps: DatabaseProperty[] = [];
-      const colProp = header.map((h, i) => {
-        const name = h.trim();
-        if (i === 0 || !name) return null; // first column is the title
-        const existing = byName.get(name.toLowerCase());
-        if (existing) return existing;
-        const created: DatabaseProperty = {id: shortId('prop'), name, type: 'text'};
-        newProps.push(created);
-        byName.set(name.toLowerCase(), created);
-        return created;
-      });
-      if (newProps.length > 0) {
-        await persistSchema({...database.schema, properties: [...database.schema.properties, ...newProps]});
-      }
-
-      for (const cells of dataRows) {
-        const properties: Record<string, unknown> = {};
-        colProp.forEach((prop, i) => {
-          const raw = (cells[i] ?? '').trim();
-          if (!prop || raw === '') return;
-          properties[prop.id] = prop.type === 'number' ? Number(raw) : raw;
+      // If it stops halfway, importing the same again goes on from there.
+      await saveOnce(client, `csv ${database.id} ${text}`, async (once, repeat) => {
+        // Map each non-title header to an existing column (by name) or a fresh text
+        // column; collect any new columns to add in one schema write.
+        const colProp = await repeat.keep(() => {
+          const byName = new Map(database.schema.properties.map((p) => [p.name.toLowerCase(), p]));
+          return header.map((h, i) => {
+            const name = h.trim();
+            if (i === 0 || !name) return null; // first column is the title
+            const existing = byName.get(name.toLowerCase());
+            if (existing) return existing;
+            const created: DatabaseProperty = {id: shortId('prop'), name, type: 'text'};
+            byName.set(name.toLowerCase(), created);
+            return created;
+          });
         });
-        await client.createRow(database.id, {name: cells[0]?.trim() || null, properties});
-      }
-      setRows(await client.listRows(database.id));
+        const known = new Set(database.schema.properties.map((p) => p.id));
+        const newProps = [...new Set(colProp)].filter((p): p is DatabaseProperty => !!p && !known.has(p.id));
+        if (newProps.length > 0) {
+          const next = {...database.schema, properties: [...database.schema.properties, ...newProps]};
+          await (isShown() ? persistSchema(next) : saveDatabaseSchema(client, database, next));
+        }
+
+        for (const cells of dataRows) {
+          const properties: Record<string, unknown> = {};
+          colProp.forEach((prop, i) => {
+            const raw = (cells[i] ?? '').trim();
+            if (!prop || raw === '') return;
+            properties[prop.id] = prop.type === 'number' ? Number(raw) : raw;
+          });
+          await once.createRow(database.id, {name: cells[0]?.trim() || null, properties});
+        }
+      });
+      await client.listRows(database.id).then((fresh) => { if (isShown()) setRows(fresh); }, () => undefined);
       return dataRows.length;
     },
     [client, database, persistSchema],
   );
+  // Whoever tries again later means the table as it is by then, with the columns that were added.
+  // It stays that table, also if another one is shown here by now.
+  const tableId = database?.id;
+  const imports = useRef(new Map<string | undefined, typeof importRows>());
+  useEffect(() => {
+    shownTable.current = tableId;
+    imports.current.set(tableId, importRows);
+  }, [tableId, importRows]);
+  const importCsv = useCallback(async (text: string) => imports.current.get(tableId)?.(text) ?? 0, [tableId]);
 
   // Refused, not failed: trying again doesn't help, so what was put in stays, and says so.
   const isKept = useCallback((error: unknown): boolean => {

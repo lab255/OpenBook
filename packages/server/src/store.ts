@@ -5101,6 +5101,7 @@ export class PageStore {
            (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
             author_subject, author_issuer, author_verified, author_email_key, asked_by, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'open', $9::jsonb, $10, $11, $12, $13, $14::jsonb, now())
+         ON CONFLICT (id) DO NOTHING
          RETURNING ${SUGGESTION_COLS}`,
         [
           id,
@@ -5119,7 +5120,18 @@ export class PageStore {
           asker ? JSON.stringify(asker) : null,
         ],
       );
-      return suggestionFromRow(rows[0]);
+      // Sent again, because the answer got lost: it is the same one, whatever became of it since.
+      const [sent] = rows.length ? rows : await tx.query<SuggestionRow>(
+        `SELECT ${SUGGESTION_COLS} FROM suggestions
+         WHERE id = $1 AND page_id = $2 AND kind = $3 AND target = $4::jsonb AND before_text = $5 AND after_text = $6 AND payload = $7::jsonb
+           AND author_subject IS NOT DISTINCT FROM $8 AND author_issuer IS NOT DISTINCT FROM $9 AND author_verified IS NOT DISTINCT FROM $10`,
+        [
+          id, input.pageId, input.kind, JSON.stringify(input.target ?? {}), input.before ?? '', input.after ?? '', JSON.stringify(input.payload ?? {}),
+          author?.subject ?? null, author?.issuer ?? null, author?.verifiedVia ?? null,
+        ],
+      );
+      if (!sent) throw new HTTPException(409, {message: 'a conflicting record already exists'});
+      return suggestionFromRow(sent);
     });
   }
 
@@ -5188,6 +5200,7 @@ export class PageStore {
            (id, page_id, suggestion_id, block_id, parent_id, author_name, body,
             author_subject, author_issuer, author_verified, author_email_key)
          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
+         ON CONFLICT (id) DO NOTHING
          RETURNING ${COMMENT_COLS}`,
         [
           id,
@@ -5203,7 +5216,19 @@ export class PageStore {
           emailKey,
         ],
       );
-      return commentFromRow(rows[0]);
+      // Sent again, because the answer got lost. From anybody else, or with another text, it isn't.
+      const [sent] = rows.length ? rows : await tx.query<CommentRowRecord>(
+        `SELECT ${COMMENT_COLS} FROM comments
+         WHERE id = $1 AND page_id = $2 AND suggestion_id IS NOT DISTINCT FROM $3 AND block_id IS NOT DISTINCT FROM $4
+           AND parent_id IS NOT DISTINCT FROM $5 AND body = $6::jsonb
+           AND author_subject IS NOT DISTINCT FROM $7 AND author_issuer IS NOT DISTINCT FROM $8 AND author_verified IS NOT DISTINCT FROM $9`,
+        [
+          id, input.pageId, input.suggestionId ?? null, input.blockId ?? null, input.parentId ?? null, JSON.stringify(input.body ?? []),
+          author?.subject ?? null, author?.issuer ?? null, author?.verifiedVia ?? null,
+        ],
+      );
+      if (!sent) throw new HTTPException(409, {message: 'a conflicting record already exists'});
+      return commentFromRow(sent);
     });
   }
 

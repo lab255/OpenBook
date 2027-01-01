@@ -1,5 +1,6 @@
 import {inputVariants} from '@/components/ui/input';
 import {chipBgVar, chipFgVar} from '@/lib/dataColorVars';
+import {submissionOf} from '@/lib/saveOnce';
 import React, {useEffect, useState} from 'react';
 import {AlertTriangle, Check, Copy, Globe2, GripVertical, Plus, RotateCw, Trash2, Unlink, X} from 'lucide-react';
 import {
@@ -139,6 +140,7 @@ export interface DatabaseFormProps {
     opts?: AddPropertyForViewListOptions,
   ) => Promise<string | undefined>;
   onAddOption: (propertyId: string, label: string) => Promise<DatabaseSelectOption | null>;
+  /** `submissionOf(fields)` is what to send them with. */
   onSubmit: (fields: Record<string, unknown>, name?: string) => Promise<string | undefined>;
   /** Read-only publication seam also consumed by F-3 reference blocks. */
   getPublication?: () => Promise<DatabaseFormPublication>;
@@ -369,6 +371,7 @@ const DatabaseFormFill: React.FC<Pick<DatabaseFormProps, 'view' | 'properties' |
     setSubmitError(false);
     setSubmitting(true);
     try {
+      if (!__OB_SAFE_EXPORT_VIEWER__) submissionOf(values, result.fields);
       const rowId = await onSubmit(result.fields, result.name);
       if (!rowId) {
         setSubmitError(true);
