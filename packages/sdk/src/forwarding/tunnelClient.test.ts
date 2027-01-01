@@ -234,6 +234,8 @@ describe('TunnelClient request forwarding — identity + forwarded marker', () =
       method: 'POST',
       path: '/api/pages/p1/awareness',
       headers: [
+        ['x-openbook-device', 'v1.made-up'],
+        ['X-OpenBook-Door', 'v1.made-up'],
         ['content-type', 'application/json'],
         ['X-OpenBook-Identity', 'jws.header.sig'],
         ['X-OpenBook-Guest-Name', 'Ada'],
@@ -249,6 +251,9 @@ describe('TunnelClient request forwarding — identity + forwarded marker', () =
     // The forwarded marker is asserted by us (=1), overriding the inbound spoof, so the
     // unclaimed-exposure backstop can fail closed on the tunnelled path.
     expect(captured!.headers.get('X-OpenBook-Forwarded')).toBe('1');
+    // Nobody at the web address passes for a computer that connects directly.
+    expect(captured!.headers.has('X-OpenBook-Device')).toBe(false);
+    expect(captured!.headers.has('X-OpenBook-Door')).toBe(false);
   });
 });
 

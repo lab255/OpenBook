@@ -35,6 +35,23 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
   for(const kind of ['page','database'] as const)for(const first of [true,false])test(`import ${kind}/trash concurrent, trash first=${first}`,async()=>{
     const [writer]=await fixture.participants(1);await importTrashRace(fixture.db,writer!,kind,first);
   });
+  test('what is added to a page while it is deleted for good finds no page', async () => {
+    const [purging, adding] = await fixture.participants(2);
+    const page = await new PageStore(fixture.db).upsertPage({data: emptyPageSnapshot()});
+    await new PageStore(fixture.db).deletePage(page.id);
+    const store = new PageStore(adding!);
+    let added!: Promise<PromiseSettledResult<unknown>[]>;
+    await purging!.begin(async (tx) => {
+      expect(await new PageStore(tx).purgePage(page.id)).toBe(true);
+      added = Promise.allSettled([
+        store.createComment({pageId: page.id, authorName: 'x', body: []}),
+        store.upsertPage({parentId: page.id, data: emptyPageSnapshot()}),
+        store.createSuggestion({pageId: page.id, authorKind: 'human', authorName: 'x', kind: 'replace-text', target: {}, before: '', after: '', payload: {}}),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    for (const one of await added) expect(one).toMatchObject({status: 'rejected', reason: {status: 404, message: 'page not found'}});
+  });
   test('import mixed boundary flags use a portable wire parameter and prefer page refusal', async () => {
     const store = new PageStore(fixture.db);
     const host = await store.upsertPage({data: emptyPageSnapshot()});

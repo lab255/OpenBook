@@ -2,6 +2,7 @@ import {existsSync} from 'node:fs';
 import {delimiter, join, resolve} from 'node:path';
 import type {PGliteOptions} from '@electric-sql/pglite';
 import {BackgroundDrainTimeout, PortTakenError, startServer} from './server';
+import {readDoorLine} from './doorMark';
 import {installSidecarParentDeath} from './parentDeath';
 import {createPgliteDb, PostgresDb, type Db} from './db';
 import {isLedgerVerifyAdvisory, verifyLedger} from './ledgerVerify';
@@ -22,6 +23,8 @@ import {PageStore} from './store';
  *   --network-view-only                      other devices can only view the public pages
  *                                            on the TCP port (the desktop app's local
  *                                            network access)
+ *   --door-stdin                             the first line of standard input holds the secret
+ *                                            of the desktop app's door for other computers
  *   --book-dir <path>   | OPENBOOK_BOOK_DIR        on-disk book-file mirror folder
  *   --access-token <t>  | OPENBOOK_ACCESS_TOKEN    require this token on /api/*
  *   ABLE_OAUTH_CLIENT_ID / ABLE_OAUTH_CLIENT_SECRET
@@ -219,6 +222,14 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     }
   }
 
+  let doorSecret: Uint8Array | undefined;
+  if (process.argv.includes('--door-stdin')) {
+    const read = await readDoorLine(process.stdin);
+    if (read === 'gone') process.exit(0);
+    if (read === null) console.error('OpenBook: other computers can\'t connect to the library in this run.');
+    else doorSecret = read;
+  }
+
   // Bind TCP when a host/port/bind was explicitly requested, or when there is no
   // socket to serve over. A `--socket` with no explicit TCP flags is portless
   // (the desktop default); the LAN bind is added later by passing `--host`/`--port`.
@@ -259,6 +270,7 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     port: wantTcp ? port ?? 4319 : undefined,
     tcpKeyRequired: process.argv.includes('--tcp-key-required'),
     networkViewOnly: process.argv.includes('--network-view-only'),
+    doorSecret,
     // LGR-7 S2: extra directories the ledger auto-export may write into. Only
     // the operator can widen this (flag/env) — never a request.
     ledgerExportRoots: pathListFlag('ledger-export-root'),

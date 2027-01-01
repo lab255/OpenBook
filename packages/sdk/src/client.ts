@@ -658,6 +658,8 @@ export interface DataClient {
   createAgentToken(input: CreateAgentTokenInput): Promise<CreatedAgentToken>;
   /** Revoke a token by id. `true` if one was removed. */
   revokeAgentToken(id: string): Promise<boolean>;
+  /** End the access of another computer that connects directly (owner only). `true` if it had any. */
+  removeDevice(id: string): Promise<boolean>;
   /** Let an app that connects over the web save web pages, or stop it. Fails unless the
    *  server confirms the new state. */
   setAgentTokenWebPages(id: string, on: boolean): Promise<AgentTokenMeta>;
@@ -2319,6 +2321,13 @@ export class HttpDataClient implements DataClient {
 
   async revokeAgentToken(id: string): Promise<boolean> {
     const res = await this.authFetch(`${this.baseUrl}${API.agentToken(id)}`, {method: 'DELETE'});
+    if (res.status === 404) return false;
+    await throwIfNotOk(res);
+    return true;
+  }
+
+  async removeDevice(id: string): Promise<boolean> {
+    const res = await this.authFetch(`${this.baseUrl}${API.device(id)}`, {method: 'DELETE'});
     if (res.status === 404) return false;
     await throwIfNotOk(res);
     return true;

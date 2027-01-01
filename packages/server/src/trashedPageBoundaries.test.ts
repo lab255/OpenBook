@@ -1,4 +1,4 @@
-import {afterAll, beforeAll, expect, test} from 'vitest';
+import {afterAll, beforeAll, expect, test, vi} from 'vitest';
 import {accessFixture, snapshot, type AccessFixture} from './testUtils/accessFixture';
 import {PageStore} from './store';
 let f: AccessFixture;
@@ -61,6 +61,23 @@ test('R3 authenticated asset upload cannot attach to trash', async () => {
   });
   expect(response.status, await response.text()).toBe(409);
   expect(await f.db.query('SELECT * FROM asset_refs WHERE page_id = $1', [page.id])).toEqual([]);
+});
+test('a comment, a suggestion or a page for a page that has just been deleted for good finds no page', async () => {
+  const app = f.app();
+  const writes: Array<[string, (id: string) => [string, object]]> = [
+    ['comment', (id) => [`/api/pages/${id}/comments`, {body: []}]],
+    ['suggestion', (id) => [`/api/pages/${id}/suggestions`, {authorKind: 'human', authorName: 'x', kind: 'replace-text', target: {}, before: '', after: '', payload: {}}]],
+    ['subpage', (id) => ['/api/pages', {name: 'late', parentId: id, data: snapshot}]],
+  ];
+  for (const [what, call] of writes) {
+    const page = await f.page();
+    const [path, body] = call(page.id);
+    // Every check has passed, and the page goes before the change.
+    const going = vi.spyOn(f.store, 'as').mockImplementation(() => { void f.db.query('DELETE FROM pages WHERE id = $1', [page.id]); return f.store; });
+    const response = await app.request(path, {method: 'POST', headers: {'Content-Type': 'application/json', ...f.headers.owner}, body: JSON.stringify(body)});
+    expect([what, going.mock.calls.length, response.status, await response.json()]).toEqual([what, 1, 404, {error: 'page not found'}]);
+    going.mockRestore();
+  }
 });
 test('R3 direct asset ref cannot attach to trash', async () => {
   const page = await f.page();

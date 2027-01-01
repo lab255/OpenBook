@@ -56,6 +56,8 @@ export interface PeerPresence {
   name: string;
   /** What a visitor calls themselves: see `VisitorMark` in the sdk. */
   visitor?: string;
+  /** They are on a computer that connects directly. */
+  via?: 'device';
   /** Presence colour (hex from {@link IDENTITY_COLORS}). */
   color: string;
   /** The peer's live selection, or null when they have no caret here. */
@@ -92,6 +94,7 @@ export function presencePeers(
       id: user.id,
       name: (user.name || '').trim() || 'Someone',
       ...(typeof user.visitor === 'string' ? {visitor: user.visitor} : {}),
+      ...(user.via === 'device' ? {via: user.via} : {}),
       color: user.color || IDENTITY_COLORS[0],
       selection: state.selection ?? null,
     });

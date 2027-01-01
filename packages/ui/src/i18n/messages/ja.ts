@@ -1322,6 +1322,21 @@ export const ja: PartialMessages = {
   },
   // Settings → Access. {device} is `mac` or `computer`.
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    // Settings → Access → Computers: other computers that connect to this library directly.
+    computers: {
+      title: 'パソコン',
+      yours: 'あなたのパソコン',
+      every: 'すべてのページを開いて編集できる',
+      publicOnly: '公開ページのみ',
+      active: '接続中',
+      last: '最終接続: {when}',
+      never: 'まだ接続していません',
+      ownerAway: '所有者がサインアウトしている間は接続できません',
+      removeBody: 'このライブラリを開けなくなります。もう一度使えるようにするには、接続し直してください。',
+      withOne: 'この{device}と接続済みのパソコン1台',
+      withMany: 'この{device}と接続済みのパソコン{n}台',
+      too: '接続済みのパソコンからも開けます。',
+    },
     access: {
       title: 'アクセス',
       description: 'このライブラリを開ける人とアプリ。',

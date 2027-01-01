@@ -348,6 +348,13 @@ export interface InstanceInfo {
    * (a pre-hatch server / a test fixture) is treated as `false`.
    */
   localOwner?: boolean;
+  /**
+   * Only for a computer that connects directly (see `devices.ts`). `youRole` is null for it, as
+   * it manages nothing, not even the owner's own. `everyPage`: whoever uses it may change every
+   * page and add new ones. Otherwise each page says so itself ({@link MyPageAccess}). `member`:
+   * they are one of the library's people.
+   */
+  device?: {everyPage: boolean; member: boolean};
 }
 
 /** Set by the server on whatever somebody did who isn't signed in. */

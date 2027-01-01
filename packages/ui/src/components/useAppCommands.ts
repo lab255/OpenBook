@@ -181,7 +181,7 @@ export function useAllAppCommands(): AppCommand[] {
       },
       {
         id: 'import-content',
-        needs: 'change',
+        needs: 'manage',
         group: 'create',
         title: t('command.importContent'),
         keywords: 'import notion markdown bring content migrate upload zip',
@@ -190,7 +190,7 @@ export function useAllAppCommands(): AppCommand[] {
       },
       {
         id: 'ask-assistant',
-        needs: 'open',
+        needs: 'ask',
         group: 'navigation',
         title: t('command.askAssistant'),
         keywords: 'ai assistant agent chat ask help library',

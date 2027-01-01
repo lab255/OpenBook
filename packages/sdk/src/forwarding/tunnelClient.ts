@@ -9,6 +9,7 @@
 // local server without opening a TCP port.
 
 import {globalFetch, type FetchLike} from '../client.js';
+import {DEVICE_MARK_HEADER, DOOR_CALL_HEADER} from '../devices.js';
 import {LOCAL_OWNER_HEADER} from '../identity.js';
 import {buildRelayAttachMessage} from './challenge.js';
 import {signWithSiteKey} from './siteKey.js';
@@ -304,6 +305,7 @@ export class TunnelClient {
     const headers = new Headers();
     const forwardedLk = FORWARDED_HEADER.toLowerCase();
     const localOwnerLk = LOCAL_OWNER_HEADER.toLowerCase();
+    const doorLks = [DEVICE_MARK_HEADER, DOOR_CALL_HEADER].map((name) => name.toLowerCase());
     for (const [k, v] of frame.headers) {
       const lk = k.toLowerCase();
       if (lk === 'host' || lk === 'connection' || lk === 'content-length') continue;
@@ -316,6 +318,8 @@ export class TunnelClient {
       // one through the tunnel (belt-and-braces — the origin also ignores it on any
       // request carrying the forwarded marker).
       if (lk === localOwnerLk) continue;
+      // And what stands for a computer that connects directly: only the app's own door says that.
+      if (doorLks.includes(lk)) continue;
       headers.append(k, v);
     }
     // Mark every forwarded request as exposed. Set unconditionally (after the strip

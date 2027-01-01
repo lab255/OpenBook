@@ -51,6 +51,11 @@ const LOCAL_OWNER_HEADER: &str = "x-openbook-local";
 /// is no private socket (Windows). It grants nothing, so relayed requests carry it too, and
 /// its value is made for this one purpose ([`host_bridge_proof`]).
 const HOST_BRIDGE_HEADER: &str = "x-openbook-host";
+/// What the door for other computers puts on its requests (`DEVICE_MARK_HEADER` and
+/// `DOOR_CALL_HEADER` in the SDK). It has a connection of its own, so nothing that comes
+/// through this bridge carries them, whoever sent it.
+const DEVICE_MARK_HEADER: &str = "x-openbook-device";
+const DOOR_CALL_HEADER: &str = "x-openbook-door";
 
 impl ConnInfo {
     pub fn from_state(state: &AppState) -> Self {
@@ -125,6 +130,7 @@ fn push_headers(request: &mut String, headers: &[(String, String)], local_secret
             // one in is dropped here; the server also ignores it on the forwarded
             // path — defence in depth).
             LOCAL_OWNER_HEADER | HOST_BRIDGE_HEADER => continue,
+            DEVICE_MARK_HEADER | DOOR_CALL_HEADER => continue,
             "content-type" => has_content_type = true,
             _ => {}
         }
@@ -834,6 +840,17 @@ mod request_tests {
         ]);
         assert!(!sent.contains("guess"));
         assert_eq!(sent.matches("X-OpenBook-Host").count(), 1);
+    }
+
+    #[test]
+    fn nothing_through_the_bridge_passes_for_another_computer() {
+        for forwarded in [&[][..], &[("X-OpenBook-Forwarded", "1")][..]] {
+            let marks = [("X-OpenBook-Device", "v1.guess"), ("x-openbook-door", "v1.guess")];
+            let sent = head(&[forwarded, &marks[..]].concat()).to_ascii_lowercase();
+            assert!(!sent.contains("x-openbook-device"));
+            assert!(!sent.contains("x-openbook-door"));
+            assert!(!sent.contains("guess"));
+        }
     }
 
     #[test]

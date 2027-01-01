@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type Member, type ServerControls} from '@book.dev/sdk';
+import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type LibraryDevice, type Member, type ServerControls} from '@book.dev/sdk';
 import AccessSettings from '../AccessSettings';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {DataProvider} from '@/data/DataProvider';
@@ -770,5 +770,58 @@ describe('when it can’t be read', () => {
     fireEvent.focus(window);
     await vi.advanceTimersByTimeAsync(0);
     expect(client.getAccessSummary).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('computers', () => {
+  const computer = (d: Partial<LibraryDevice>): LibraryDevice => ({
+    id: d.name ?? 'd', name: 'MacBook', use: 'person', subject: 'x#ben', email: null, personName: '', addedAt: '', lastSeenAt: null, active: false, refused: null, ...d,
+  });
+  const some = summaryOf({
+    members: [member({email: 'ben@example.com', subject: 'x#ben'})],
+    pageGrants: [grant('Plan', {subject: 'x#ben'}, 'write'), grant('Notes', {subject: 'device:d-ann'})],
+    devices: [
+      computer({name: 'Ana’s Studio', use: 'me', subject: OWNER, active: true}),
+      computer({name: 'Ben’s MacBook', lastSeenAt: new Date(Date.now() - 2 * 3_600_000).toISOString()}),
+      computer({id: 'd-ann', name: 'PC', use: 'new', subject: 'device:d-ann', personName: 'Ann'}),
+      computer({name: 'New one', use: 'new', subject: 'device:d-new', personName: 'Kim', refused: 'device-owner-signed-out'}),
+    ],
+  });
+
+  it('aren’t mentioned where there are none', async () => {
+    await open(summaryOf());
+    expect(screen.queryByRole('region', {name: 'Computers'})).toBeNull();
+    expect(strip()).toContain('Only on this');
+    cleanup();
+    await open(summaryOf({devices: []}));
+    expect(screen.queryByRole('region', {name: 'Computers'})).toBeNull();
+  });
+
+  it('say whose they are, what they can open and when they were here', async () => {
+    await open(some);
+    expect(row('Ana’s Studio')).toBe('Ana’s StudioYours · Can open and change every page · Active now');
+    expect(row('Ben’s MacBook')).toBe('Ben’s MacBookben@example.com · Pages shared with all members · Can edit 1 page · Last connected 2 hours ago');
+    expect(row('PC')).toBe('PCAnn · 1 page · Not connected yet');
+    expect(row('New one')).toBe('New oneKim · Only public pages · Can’t connect while the owner is signed out');
+    // Somebody with nothing but a computer has the name that the owner gave them.
+    expect(within(screen.getByRole('region', {name: 'People'})).getByText('Ann')).toBeTruthy();
+    expect(strip()).toContain(`On this ${DEVICE} and 3 connected computers`);
+    expect(strip()).not.toContain('Only you can open');
+  });
+
+  it('can be removed after a question, and say so when that fails', async () => {
+    const removeDevice = vi.fn().mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('OpenBook request failed (403 Forbidden): not here'));
+    await open(some, {client: {removeDevice}});
+    const press = async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Remove PC'}));
+      const ask = await screen.findByRole('alertdialog').catch(() => screen.getByRole('dialog'));
+      expect(ask.textContent).toContain('It can no longer open this library.');
+      fireEvent.click(within(ask).getByRole('button', {name: 'Remove'}));
+    };
+    await press();
+    await waitFor(() => expect(removeDevice).toHaveBeenCalledWith('d-ann'));
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-access-computers'));
+    await press();
+    expect((await within(screen.getByRole('region', {name: 'Computers'})).findByRole('alert')).textContent).toContain('not here');
   });
 });

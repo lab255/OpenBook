@@ -51,6 +51,10 @@ describe('canWriteFromInstance (coarse viewer/writer signal)', () => {
     expect(canWriteFromInstance(info({guestAccess: 'off', you: principal('guest'), youRole: 'admin'}))).toBe(true);
     // The owner role always writes, even where the coarse gate would otherwise deny.
     expect(canWriteFromInstance(info({guestAccess: 'off', you: principal('guest'), youRole: 'owner'}))).toBe(true);
+    // A computer that connects directly has no role: it says what whoever uses it may do.
+    for (const everyPage of [true, false]) {
+      expect(canWriteFromInstance(info({claimed: true, you: principal('device', 'iss#o'), youRole: null, device: {everyPage, member: everyPage}}))).toBe(everyPage);
+    }
     // The local owner resolves to `owner` server-side and keeps write.
     expect(canWriteFromInstance(info({you: principal('local'), youRole: 'owner'}))).toBe(true);
   });

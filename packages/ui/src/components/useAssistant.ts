@@ -45,7 +45,7 @@ export function useAssistant(): Assistant | null {
   const current = useSyncExternalStore(chat.subscribe, chat.getActivity, () => 'idle' as const);
   const button = useRef<HTMLButtonElement>(null);
   const rights = useLibraryRights();
-  if (!available || !rights.open) return null;
+  if (!available || !rights.ask) return null;
   const open = splitOpen && panes[1]?.pageId === AGENT_PANE_ID;
   const activity = open ? 'idle' : current;
   const action = t(open ? 'agent.close' : 'command.askAssistant');

@@ -74,7 +74,7 @@ export function LastEditedBy({
   const by = (name: typeof bareName): string =>
     (visitor === '' ? t('provenance.editedByVisitor') : t('provenance.editedBy', {name: visitor || who.name.trim() ? name(t, who) : t('provenance.someone')}));
   // The mark of a visitor says that already.
-  const verified = edit.verifiedVia === 'jws' || visitor !== undefined;
+  const verified = edit.verifiedVia === 'jws' || edit.verifiedVia === 'device' || visitor !== undefined;
   const full = `${by(markedName)} · ${new Date(edit.createdAt).toLocaleString()}${verified ? '' : ` · ${t('provenance.unverified')}`}`;
 
   return (

@@ -1322,6 +1322,21 @@ export const zh: PartialMessages = {
   },
   // Settings → Access. {device} is `mac` or `computer`.
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    // Settings → Access → Computers: other computers that connect to this library directly.
+    computers: {
+      title: '电脑',
+      yours: '你的电脑',
+      every: '可打开和更改所有页面',
+      publicOnly: '仅公开页面',
+      active: '正在使用',
+      last: '上次连接：{when}',
+      never: '尚未连接',
+      ownerAway: '所有者退出登录期间无法连接',
+      removeBody: '它将无法再打开此资料库。要再次允许，请重新连接。',
+      withOne: '在这台 {device} 和 1 台已连接的电脑上',
+      withMany: '在这台 {device} 和 {n} 台已连接的电脑上',
+      too: '已连接的电脑也可以打开。',
+    },
     access: {
       title: '访问权限',
       description: '谁以及哪些应用可以打开此资料库。',

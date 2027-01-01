@@ -42,7 +42,11 @@ export type VerifiedVia =
    * no persona email (never matches an email-ACL), and can never mint verified block
    * authorship (`verifiedSubject` stays jws-only). Its HTTP surface is further
    * confined by a default-deny scope-gate. */
-  | 'pat';
+  | 'pat'
+  /** Another computer that the owner let connect directly (see `devices.ts`). Not signed in:
+   *  the subject says whose page rights it has, and it counts only where a rule names devices.
+   *  `assertion.kid` is the device. */
+  | 'device';
 
 export type PrincipalKind = 'user' | 'guest';
 

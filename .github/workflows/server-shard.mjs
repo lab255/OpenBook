@@ -57,7 +57,7 @@ const normal = {
   ],
   // Who is asking: owners, keys, identities and requests from other origins or hosts.
   callers: [
-    'programs', 'localOwnerHatch', 'ownerSettingsGate', 'forwardedClaim', 'webAddressSignIn', 'multiUser', 'gating',
+    'programs', 'devices', 'doorMark', 'localOwnerHatch', 'ownerSettingsGate', 'forwardedClaim', 'webAddressSignIn', 'multiUser', 'gating',
     'mcpHttp', 'mcpRoutes', 'originHardening', 'hostGuard', 'forwarding', 'lanUi',
     'auth', 'identity', 'revocation', 'defaultIssuer', 'instanceId', 'libraryName', 'authors',
     'clientRedirects', 'clientRefusals', 'noRequireAudienceCli',

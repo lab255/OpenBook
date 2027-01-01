@@ -4,13 +4,15 @@ import {createServer, type AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
-import {API, CLIENT_HEADER, FORWARDED_HEADER, LOCAL_OWNER_HEADER, type StoredPage} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, FORWARDED_HEADER, DOOR_CALL_HEADER, LOCAL_OWNER_HEADER, type StoredPage} from '@book.dev/sdk';
 import {createPgliteDb, PgliteDb} from './db';
 import {createApp} from './app';
 import {PageHub} from './hub';
 import {HOST_BRIDGE_HEADER, hostBridgeProof, PORT_KEY_ERROR, requireKey} from './portKey';
 import {PortTakenError, startServer, type RunningServer} from './server';
+import {doorCall} from './doorMark';
 import {PageStore} from './store';
+import {DOOR, DOOR_SECRET} from './testUtils/deviceFixture';
 
 const SECRET = 'host-secret-for-this-run';
 const CLIENT = {[CLIENT_HEADER]: '1'};
@@ -202,6 +204,25 @@ describe('servers that are not the desktop\'s local port', () => {
       });
       expect(status).toBe(200);
       expect((await fetch(`${server.url}${API.pages}`)).status).toBe(401);
+    } finally {
+      await server.close();
+      rmSync(dataDir, {recursive: true, force: true});
+    }
+  }, 30_000);
+
+  it('the door for other computers is heard on the private socket, and then on no port', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'ob-portkey-door-'));
+    const socketPath = join(dataDir, 'ob.sock');
+    const server = await startServer({dataDir, socketPath, host: '127.0.0.1', port: 0, doorSecret: DOOR_SECRET});
+    try {
+      const path = '/api/door/start';
+      const body = JSON.stringify({door: DOOR, list: null});
+      const headers = {...JSON_CLIENT, [DOOR_CALL_HEADER]: doorCall(DOOR_SECRET, Math.floor(Date.now() / 1000), 'POST', path, body)};
+      expect((await fetch(`${server.url}${path}`, {method: 'POST', headers, body})).status).toBe(401);
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        request({socketPath, path, method: 'POST', headers}, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end(body);
+      });
+      expect(status).toBe(200);
     } finally {
       await server.close();
       rmSync(dataDir, {recursive: true, force: true});

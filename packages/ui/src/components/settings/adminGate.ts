@@ -34,6 +34,7 @@ export function cleanError(e: unknown, generic: string): string {
 /** Best-effort: is the current principal an instance admin (owner/admin/local)? */
 export function isAdminRole(info: InstanceInfo): boolean {
   const you = info.you;
+  if (info.device) return false;
   if (info.localOwner === true) return true;
   if (you.verifiedVia === 'local') return true;
   if (info.ownerSubject && you.verifiedVia === 'jws' && you.subject === info.ownerSubject) return true;
@@ -49,6 +50,7 @@ export function isAdminRole(info: InstanceInfo): boolean {
  * without either signal keeps the old single-user allowance.
  */
 export function isInstanceOwner(info: InstanceInfo): boolean {
+  if (info.device) return false; // not even on the owner's own other computers
   return (
     info.claimed === false ||
     (info.claimed === undefined && !info.ownerSubject) ||
