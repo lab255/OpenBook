@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Copy, Trash2} from 'lucide-react';
-import type {CommentInput, StoredComment} from '@book.dev/sdk';
+import {isIdTaken, type CommentInput, type StoredComment} from '@book.dev/sdk';
 import type {TextRun} from '@/blockeditor/model';
 import {RichTextEditor, RichTextView, runsHaveText} from '@/blockeditor/RichTextEditor';
 import {Button} from '@/components/ui/button';
@@ -16,9 +16,11 @@ import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_SM} from '@/components/ui/menu-compon
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {copyText} from '@/lib/pageActions';
 import {useInstanceAnswer} from '@/lib/useCanWrite';
+import type {TKey} from '@/i18n';
 import {useHud, useTranslation} from '@/providers';
 import {AuthorLabel} from './AuthorLabel';
 import {useCommentDraft} from './useCommentDraft';
+import {notSent} from './useReview';
 
 /**
  * A threaded rich-text discussion: the comments for a target (a suggestion's
@@ -99,9 +101,10 @@ export function CommentList({comments, onDelete}: Pick<CommentThreadProps, 'comm
 
 export function CommentThread({comments, newComment, authorName, onPost, onDelete, hidden = false, compact}: CommentThreadProps) {
   const {t} = useTranslation();
-  const {runs: draft, seed, change, id} = useCommentDraft(newComment);
+  const {runs: draft, seed, change, id, anew} = useCommentDraft(newComment);
   const [posting, setPosting] = useState(false);
   const [sent, setSent] = useState(false);
+  const [failed, setFailed] = useState<TKey | null>(null);
   const viewOnly = useNetworkViewOnly();
   const {setHud} = useHud();
   const {info} = useInstanceAnswer(false);
@@ -113,10 +116,14 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
     if (!runsHaveText(draft) || posting || locked || hidden === null) return;
     setPosting(true);
     setSent(false);
+    setFailed(null);
     try {
       await onPost({...newComment, id: id(), authorName, body: draft});
       change([], true); // re-seed the composer so it clears
       setSent(true);
+    } catch (error) {
+      if (isIdTaken(error)) anew();
+      setFailed(notSent(error));
     } finally {
       setPosting(false);
     }
@@ -136,7 +143,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
       {(!locked || runsHaveText(draft)) && <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
         <RichTextEditor
           value={draft}
-          onChange={(runs) => change(runs)}
+          onChange={(runs) => { change(runs); setFailed(null); }}
           seed={seed}
           placeholder={t('review.add')}
           ariaLabel={t('review.body')}
@@ -144,6 +151,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
         <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting || locked || hidden === null} onClick={() => void post()}>
           {t('review.comment')}
         </Button>
+        {failed && <p role="alert" className="text-xs text-destructive">{t(failed)}</p>}
       </div>}
       {hidden && <p role="status" className="text-xs text-muted-foreground">{sent && !runsHaveText(draft) ? t('review.sent') : ''}</p>}
     </div>

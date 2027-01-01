@@ -860,7 +860,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         if (kind === 'database') {
           await once.createDatabase({pageId: page.id, name: null, schema: await repeat.keep(defaultDatabaseSchema)});
         }
-        await reload();
+        await reload().catch(() => undefined); // the list comes by itself, too
         return page.id;
       });
     }),
@@ -872,7 +872,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       if (target === 'tab' && platform.tabs?.inWindow) return void openNewPage(W.addTab);
       const id = await saveOnce(client, 'new', async (once) => {
         const page = await once.savePage({name: null, data: emptyPageSnapshot()});
-        await reload();
+        await reload().catch(() => undefined); // the list comes by itself, too
         return page.id;
       });
       openInNew(id, target);
@@ -939,7 +939,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         }
         const icon = readStoredPageIcon(id);
         if (icon) writePageIcon(page.id, icon);
-        await reload();
+        await reload().catch(() => undefined); // the list comes by itself, too
         return page.id;
       });
       selectPage(copyId);
@@ -1092,7 +1092,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const parent = isNewPage(parentId) ? await whenMade(parentId!) : parentId;
       return saveOnce(client, `named ${parent} ${name.trim()}`, async (once) => {
         const page = await once.savePage({name: name.trim() || null, data: emptyPageSnapshot(), parentId: parent});
-        await reload();
+        await reload().catch(() => undefined); // the list comes by itself, too
         return page.id;
       });
     }),

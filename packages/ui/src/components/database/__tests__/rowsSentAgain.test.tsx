@@ -5,6 +5,7 @@ import type {DatabaseProperty, DatabaseView, RowInput, StoredDatabase} from '@bo
 import {t} from '@/i18n';
 import {submissionOf} from '@/lib/saveOnce';
 import {DatabaseForm} from '../databaseForm';
+import {importCsvFile} from '../databaseMenus';
 import {useDatabase} from '../useDatabase';
 
 type Row = {id: string; name: string | null; properties: Record<string, unknown>; parentId: null; data: object};
@@ -120,6 +121,38 @@ it.each(['lost', 'failed'] as const)('imports a table that stopped halfway once 
   // Once it is all there, the same file again is meant.
   await act(() => db.current.importCsv(csv));
   expect(rows).toHaveLength(7);
+});
+
+it.each(['lost', 'failed'] as const)('says that a file wasn’t imported, and trying again adds the rest (%s)', async (how) => {
+  const db = await load();
+  const pick = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+    Object.defineProperty(this, 'files', {value: [new File(['Name,Size\nOne,1\nTwo,2'], 'tasks.csv')]});
+    this.onchange?.(new Event('change'));
+  });
+  next = ['ok', how];
+  act(() => importCsvFile(db.current.importCsv));
+  await waitFor(() => expect(toast).toHaveBeenCalledOnce());
+  const {message, actionLabel, onAction} = toast.mock.calls[0][0];
+  expect(message).toBe(t('unsaved.csv', {name: 'tasks.csv'}));
+  expect(actionLabel).toBe(t('unsaved.tryAgain'));
+  act(() => onAction());
+  await waitFor(() => expect(db.current.rows).toHaveLength(3));
+  expect(names()).toEqual(['Plan', 'One', 'Two']);
+  expect(stored.schema.properties.map(({name}) => name)).toEqual(['Notes', 'Size']);
+  expect(toast).toHaveBeenCalledOnce();
+  pick.mockRestore();
+});
+
+it('is no failure if only the list can’t be read afterwards', async () => {
+  const db = await load();
+  const {listRows} = client;
+  client.listRows = async () => { throw new TypeError('Failed to fetch'); };
+  try {
+    await act(() => db.current.duplicateRow('plan'));
+    await act(() => db.current.importCsv('Name\nOne'));
+  } finally { client.listRows = listRows; }
+  expect(toast).not.toHaveBeenCalled();
+  expect(names()).toEqual(['Plan', 'Plan (copy)', 'One']);
 });
 
 it.each(['lost', 'failed'] as const)('takes one answer to a form that is sent again (%s)', async (how) => {

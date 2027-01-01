@@ -333,7 +333,7 @@ export default function ImportDialog() {
                 ? {resolveAssetBytes: urlAssetResolver(), downloadUrls: true}
                 : {};
           return runImport(client, doc!, {...assetOpts, repeat});
-        });
+        }, true);
         // Reload first, then resolve the jump target against the fresh nav list
         // (rows excluded) so "view imported" can only ever land on a real page.
         const pages = await reload();

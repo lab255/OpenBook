@@ -1,4 +1,4 @@
-import {getServerUrlOverride, type CommentInput} from '@book.dev/sdk';
+import {contentHash, getServerUrlOverride, type CommentInput} from '@book.dev/sdk';
 import type {TextRun} from '@/blockeditor/model';
 
 /** A comment that isn't posted yet stays on this device, so that it survives a quit, a reload
@@ -14,8 +14,11 @@ export const draftKey = (person: Person, {pageId, suggestionId, blockId}: Target
 
 export function readDraft(key: string): TextRun[] {
   try {
-    const runs: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-    return Array.isArray(runs) ? runs.filter(run => typeof run?.t === 'string') : [];
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    const runs: TextRun[] = Array.isArray(stored) ? stored.filter(run => typeof run?.t === 'string') : [];
+    // Two windows with the same draft send the same comment.
+    if (hasText(runs)) sendingId(key, runs);
+    return runs;
   } catch { return []; }
 }
 
@@ -31,17 +34,30 @@ export function keepDraft(key: string, runs: TextRun[]): void {
   } catch { /* no storage: the draft lives as long as its field */ }
 }
 
+/** What the text in a field is sent with, also when another window has posted it. */
+const ids = new WeakMap<TextRun[], string>();
+const fingerprint = (id: string, runs: TextRun[]) => contentHash(id + JSON.stringify(runs));
+
 /** The id a draft is sent with. The same text keeps it until it is posted, also through a
- *  reload, so that sending it again doesn't post it twice. */
+ *  reload, so that sending it again doesn't post it twice. Only a fingerprint of the text is
+ *  kept with it, so that nothing stays of a text that was changed. */
 export function sendingId(key: string, runs: TextRun[]): string {
-  const text = JSON.stringify(runs);
+  let id = ids.get(runs);
+  if (id) return id;
   try {
-    const sent = JSON.parse(localStorage.getItem(`${key}.sending`) ?? 'null') as {id: string; text: string} | null;
-    if (sent?.text === text) return sent.id;
+    const sent = JSON.parse(localStorage.getItem(`${key}.sending`) ?? 'null') as {id: string; of: string} | null;
+    if (sent && sent.of === fingerprint(sent.id, runs)) id = sent.id;
   } catch { /* a new one, then */ }
-  const id = crypto.randomUUID();
-  try { localStorage.setItem(`${key}.sending`, JSON.stringify({id, text})); } catch { /* as above */ }
+  id ??= crypto.randomUUID();
+  ids.set(runs, id);
+  try { localStorage.setItem(`${key}.sending`, JSON.stringify({id, of: fingerprint(id, runs)})); } catch { /* as above */ }
   return id;
+}
+
+/** The next time, the text is sent as a new comment. */
+export function forgetSendingId(key: string, runs: TextRun[]): void {
+  ids.delete(runs);
+  try { localStorage.removeItem(`${key}.sending`); } catch { /* as above */ }
 }
 
 /** Forgets what this person hasn't posted, in every library, and what was left without signing in. */

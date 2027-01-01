@@ -795,7 +795,7 @@ export function useDatabase(
           if (!again && id && shown.has(id)) await copy();
         });
         if (names.delete(rowId)) tell();
-        if (copied) setRows(await client.listRows(database.id));
+        if (copied) await client.listRows(database.id).then(setRows, () => undefined); // the live rows come by themselves
       } catch {
         names.set(rowId, name ?? bareT('common.untitled'));
         tell();
@@ -804,7 +804,7 @@ export function useDatabase(
     [client, database, stripAutoIds, unlessRefused],
   );
 
-  const importCsv = useCallback(
+  const importRows = useCallback(
     async (text: string): Promise<number> => {
       if (!database) return 0;
       const grid = parseCsv(text);
@@ -843,11 +843,15 @@ export function useDatabase(
           await once.createRow(database.id, {name: cells[0]?.trim() || null, properties});
         }
       });
-      setRows(await client.listRows(database.id));
+      await client.listRows(database.id).then(setRows, () => undefined);
       return dataRows.length;
     },
     [client, database, persistSchema],
   );
+  // Whoever tries again later means the table as it is by then, with the columns that were added.
+  const latestImport = useRef(importRows);
+  useEffect(() => { latestImport.current = importRows; }, [importRows]);
+  const importCsv = useCallback((text: string) => latestImport.current(text), []);
 
   // Refused, not failed: trying again doesn't help, so what was put in stays, and says so.
   const isKept = useCallback((error: unknown): boolean => {

@@ -95,6 +95,9 @@ import {IconButton, iconButtonVariants} from '@/components/ui/icon-button';
 import {MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {Button} from '@/components/ui/button';
 import {EmptyState} from '@/components/ui/empty-state';
+import {showToast} from '@/components/ui/toast';
+import {isRefused} from '@/components/settings/adminGate';
+import {sayRefused} from '@/lib/sayRefused';
 import {cn} from '@/lib/utils';
 import type {Folds} from '@/lib/printing';
 import {TOOLBAR, UNDER_TOOLBAR} from '@/screens/page-app-classes';
@@ -263,14 +266,19 @@ export const viewIcon = (type: DatabaseViewType): React.ComponentType<{className
   VIEW_TYPES.find((v) => v.value === type)?.Icon ?? Table2;
 
 /** Open a file picker and feed the chosen CSV's text to `importCsv`.
- *  Used by the database context menu ("Import CSV"). */
+ *  Used by the database context menu ("Import CSV"). If it stops, trying again goes on from there. */
 export function importCsvFile(importCsv: (text: string) => Promise<number>): void {
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = '.csv,text/csv';
   input.onchange = () => {
     const file = input.files?.[0];
-    if (file) void file.text().then((text) => importCsv(text));
+    if (!file) return;
+    const run = (): void => void file.text().then((text) => importCsv(text)).catch((error: unknown) => {
+      if (isRefused(error)) return sayRefused(translate('rights.refused'));
+      showToast({message: translate('unsaved.csv', {name: file.name}), actionLabel: translate('unsaved.tryAgain'), onAction: run});
+    });
+    run();
   };
   input.click();
 }

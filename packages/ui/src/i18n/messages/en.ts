@@ -86,6 +86,8 @@ export const en = {
     suggested: string;
     text: string;
     suggest: string;
+    notSent: string;
+    unsure: string;
     add: string;
     body: string;
     comment: string;
@@ -211,6 +213,8 @@ export const en = {
       suggested: 'Suggested',
       text: 'Suggested text',
       suggest: 'Suggest',
+      notSent: 'This couldn’t be sent. Try again.',
+      unsure: 'This may already have been sent, but that can’t be checked. If you send it again, it’s added as a new one.',
       add: 'Add a comment…',
       body: 'Comment body',
       comment: 'Comment',
@@ -1674,7 +1678,7 @@ export const en = {
     trashEmpty: 'Pages you move to the trash appear here.',
     noPages: 'There are no pages here that you can open.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardNewPage: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string; icon: string; page: string; pages: string; aPage: string; others: string; change: string; copy: string; copyText: string; copyMake: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardNewPage: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string; newPage: string; newPageText: string; showNewPage: string; icon: string; page: string; pages: string; aPage: string; others: string; change: string; copy: string; copyText: string; copyMake: string; csv: string}} : {unsaved: {
     newPage: 'A new page couldn’t be saved',
     newPageText: 'This page couldn’t be saved. What you wrote is still here.',
     showNewPage: 'Show',
@@ -1687,6 +1691,7 @@ export const en = {
     copy: 'Some of your text couldn’t be saved',
     copyText: '“{name}” can’t take this any more. What you wrote is still here.',
     copyMake: 'Save as a new page',
+    csv: 'Not everything in “{name}” was imported',
     row: '“{name}” wasn’t saved',
     rows: '{count} names weren’t saved',
     count: '{count} names not saved',

@@ -1,10 +1,10 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {TextRun} from '@/blockeditor/model';
-import {draftKey, hasText, keepDraft, readDraft, sendingId, type Target} from '@/lib/commentDrafts';
+import {draftKey, forgetSendingId, hasText, keepDraft, readDraft, sendingId, type Target} from '@/lib/commentDrafts';
 import {useOptionalAccount} from '@/providers';
 
 /** The unsent comment in a field, and how to change it. `seed` changes when the text was
- *  replaced from outside the field. `id` is what it is sent with. */
+ *  replaced from outside the field. `id` is what it is sent with, until `anew`. */
 export function useCommentDraft(target: Target) {
   const person = useOptionalAccount()?.activeAccountId ?? null;
   const key = draftKey(person, target);
@@ -31,5 +31,6 @@ export function useCommentDraft(target: Target) {
     setDraft(now => now.key === key ? {...now, runs: next, seed: now.seed + (replace ? 1 : 0)} : now);
   }, [key]);
   const id = useCallback(() => sendingId(key, runs), [key, runs]);
-  return {runs, seed, change, id};
+  const anew = useCallback(() => forgetSendingId(key, runs), [key, runs]);
+  return {runs, seed, change, id, anew};
 }

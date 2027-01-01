@@ -1,7 +1,7 @@
 import {expect, it, vi} from 'vitest';
 import type {DataClient} from './client.js';
 import {writeViaBundle, writeViaCreateApis, type ImportedDoc} from './import.js';
-import {Repeat, isFinalAnswer} from './repeat.js';
+import {Repeat, UsedSince, isFinalAnswer} from './repeat.js';
 import {PAGE_TEMPLATES, instantiateTemplate} from './templates.js';
 
 type Thing = {id: string; pageId?: string; of: unknown};
@@ -185,5 +185,23 @@ it('sends a file to import again as it was', async () => {
     await writeViaBundle(client, doc, {repeat: repeat.again()}).catch(() => {});
     expect(sent).toHaveLength(2);
     expect(sent[1]).toEqual(sent[0]);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(['opened', 'changed', 'deleted', 'untouched'])('a template whose page was %s since', async (what) => {
+  const {client, things} = library('ok', 'failed', 'failed', 'failed');
+  const template = PAGE_TEMPLATES.find(({id}) => id === 'task-board')!;
+  vi.useFakeTimers();
+  try {
+    const repeat = new Repeat();
+    const first = expect(instantiateTemplate(client, template, {repeat})).rejects.toThrow('Failed to fetch');
+    await vi.runAllTimersAsync();
+    await first;
+    const {id} = things.page[0];
+    if (what === 'changed') Object.assign(things.page[0], {rev: 2});
+    if (what === 'deleted') things.page.length = 0;
+    const again = instantiateTemplate(client, template, {repeat: repeat.again((page) => what === 'opened' && page === id)});
+    if (what !== 'untouched') return void await expect(again).rejects.toBeInstanceOf(UsedSince);
+    expect((await again).id).toBe(id);
   } finally { vi.useRealTimers(); }
 });

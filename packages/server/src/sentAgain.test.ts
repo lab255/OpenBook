@@ -34,13 +34,14 @@ afterAll(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-async function send(kind: string, sub: string, body: unknown): Promise<{status: number; id?: string}> {
+async function send(kind: string, sub: string, body: unknown): Promise<{status: number; id?: string; now?: string}> {
   const now = Math.floor(Date.now() / 1000);
   const jws = await signIdentity(key.privateKey, {iss: ISS, sub, name: sub, iat: now - 30, exp: now + 3600, jti: crypto.randomUUID()}, key.publicJwk.kid);
   const answer = await app.request(`/api/pages/${page}/${kind}`, {
     method: 'POST', headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1', [IDENTITY_HEADER]: jws}, body: JSON.stringify(body),
   });
-  return {status: answer.status, id: ((await answer.json()) as {id?: string}).id};
+  const {id, status} = (await answer.json()) as {id?: string; status?: string};
+  return {status: answer.status, id, ...(status === 'rejected' ? {now: status} : {})};
 }
 
 it.each([
@@ -63,4 +64,26 @@ it.each([
   // The same words with an id of their own are meant.
   expect((await send(kind, 'owner', {...input, id: crypto.randomUUID()})).status).toBe(201);
   expect([await there(), await logged()]).toEqual([2, 2]);
+});
+
+it('a page is at revision 1 until somebody changes it, also with what is made along with it', async () => {
+  const data = {editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: {blocks: [{id: 'a', type: 'paragraph', text: [{t: 'x'}]}]}};
+  const keyed = {name: 'Copy', data, parentId: page, copyOf: page, idempotencyKey: crypto.randomUUID()};
+  const owner = {kind: 'user', subject: `${ISS}#owner`, issuer: ISS, verifiedVia: 'jws'} as unknown as Parameters<PageStore['upsertPage']>[1];
+  const {id, rev} = await store.upsertPage(keyed as never, owner);
+  expect(rev).toBe(1);
+  const database = await store.createDatabase({pageId: id, name: null, schema: {properties: [], views: []}});
+  await store.createRow(database.id, {name: 'One'});
+  await store.upsertPage({name: 'Under it', data: data as never, parentId: id}, owner);
+  const again = await store.upsertPage(keyed as never, owner);
+  expect([again.id, again.rev, (await store.getPage(id))?.rev]).toEqual([id, 1, 1]);
+  await store.upsertPage({id, name: 'Mine', data: data as never}, owner);
+  expect((await store.getPage(id))?.rev).toBeGreaterThan(1);
+});
+
+it('a suggestion that was decided comes back as it is now', async () => {
+  const mine = {id: crypto.randomUUID(), authorKind: 'human', authorName: 'Ann', kind: 'edit', target: {blockId: 'c'}, before: 'a', after: 'b', payload: {}};
+  await send('suggestions', 'owner', mine);
+  await store.updateSuggestion(mine.id, {status: 'rejected'});
+  expect(await send('suggestions', 'owner', mine)).toMatchObject({status: 201, id: mine.id, now: 'rejected'});
 });
