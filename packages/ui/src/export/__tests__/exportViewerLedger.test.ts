@@ -142,7 +142,8 @@ describe('LX-5 — records ON: the hydrated viewer keeps every report table', ()
     const sheet = buildBalanceSheet(accounts, transactions, {});
     expect(text()).toContain(formatWithSide(sheet.totalAssetsMinor));
     expect(text()).toContain(formatWithSide(sheet.liabilitiesAndEquityMinor));
-    const statement = buildIncomeStatement(accounts, transactions, {});
+    // The statement covers this year so far.
+    const statement = buildIncomeStatement(accounts, transactions, {from: `${new Date().getFullYear()}-01-01`});
     expect(text()).toContain(formatWithSide(statement.totalExpensesMinor));
 
     // The assertion sentence rides along, so a hydrated trial balance still SAYS
