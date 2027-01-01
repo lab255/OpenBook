@@ -43,6 +43,7 @@ import {
   ICON_PROPERTY_ID,
   LedgerError,
   importDoc,
+  Repeat,
   parseLedgerExportSection,
   readIsland,
   readLibraryIsland,
@@ -275,11 +276,14 @@ export async function runIslandImport(
      *  copy and always proceeds; the ledger half restores only into an empty
      *  ledger and reports `refused` otherwise — it never aborts the pages. */
     restoreLedger?: boolean;
+    /** That of a try that failed, to go on with what it made. */
+    repeat?: Repeat;
   } = {},
 ): Promise<IslandImportResult> {
   // assetId → the ISLAND page that references it (its landed id anchors the
   // asset's read-gate ref; the first referencing page suffices).
   const assetToIslandPage = new Map<string, string>();
+  const {repeat = new Repeat()} = opts;
   let pageIds: string[];
   // island page id → landed id. The single-page create path has no id-map (the
   // island page, whatever its id, landed as the one fresh page).
@@ -288,7 +292,7 @@ export async function runIslandImport(
   if (found.kind === 'page') {
     const {record} = found;
     for (const assetId of snapshotAssetIds(record.data)) assetToIslandPage.set(assetId, record.id);
-    const importedData = mintMissingFormSubmissionKeys(record.data);
+    const importedData = await repeat.keep(() => mintMissingFormSubmissionKeys(record.data));
     const blockdoc = importedData.blockdoc as {blocks?: ImportedBlock[]} | undefined;
     if (importedData.editor === 'blocks' && Array.isArray(blockdoc?.blocks)) {
       // The canonical path: the island's block JSON IS the IR (same shape), so
@@ -301,12 +305,12 @@ export async function runIslandImport(
             blocks: blockdoc.blocks,
           },
         ],
-      });
+      }, {repeat});
       pageIds = result.pageIds;
     } else {
       // Not block-editor shaped (legacy EditorJS island): land the RAW snapshot
       // through the copy-mode bundle so nothing is projected away.
-      const page = pageRecordAsStoredPage({...record, data: importedData});
+      const page = await repeat.keep(() => pageRecordAsStoredPage({...record, data: importedData}));
       const imported = await client.importLibrary({pages: [page], databases: [], mode: 'copy'});
       pageIds = Object.values(imported.idMap);
     }
@@ -321,7 +325,7 @@ export async function runIslandImport(
     }
     // The book-folder restore path: server-side re-key + link rewrite keeps
     // nesting, mentions, and database membership intact — as a copy.
-    const pages = space.pages.map((page) => ({...page, data: mintMissingFormSubmissionKeys(page.data)}));
+    const pages = await repeat.keep(() => space.pages.map((page) => ({...page, data: mintMissingFormSubmissionKeys(page.data)})));
     const imported = await client.importLibrary({pages, databases: space.databases, mode: 'copy'});
     const idMap = imported.idMap;
     pageIds = Object.values(idMap);

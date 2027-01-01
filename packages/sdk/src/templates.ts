@@ -4,6 +4,8 @@ import type {DatabaseSchema} from './database.js';
 import {TITLE_PROPERTY_ID} from './database.js';
 import {buildSampleDocument} from './sampleDocument.js';
 import type {LedgerAccountInput, LedgerDraftInput} from './ledger.js';
+import {Repeat} from './repeat.js';
+import {randomUUID} from './uuid.js';
 
 /**
  * The built-in **template gallery**: ready-made pages instantiated client-side
@@ -55,7 +57,7 @@ export interface PageTemplate {
   /** Creates the page (and database, if any) and returns the stored page.
    *  `guidance` overrides the template's canonical guidance-callout text
    *  (ignored by templates that define none). */
-  create: (client: DataClient, name: string, guidance?: string) => Promise<StoredPage>;
+  create: (client: DataClient, name: string, guidance?: string, repeat?: Repeat) => Promise<StoredPage>;
 }
 
 const emptySnapshot = (blocks: object[]): PageSnapshot => ({
@@ -915,11 +917,11 @@ const productHqTasksSchema = (initiativesDbId: string): DatabaseSchema => ({
 
 /** Build the two databases, then seed rows across both so the relation, the
  *  rollups, and the dependency arrows all render non-empty out of the box. */
-const createProductHq = async (client: DataClient, name: string, guidance: string = GUIDANCE.productHq): Promise<StoredPage> => {
+const createProductHq = async (client: DataClient, name: string, guidance: string = GUIDANCE.productHq, repeat = new Repeat()): Promise<StoredPage> => {
   // Pre-minted ids let each schema reference the OTHER database with no
   // second-pass schema update (createDatabase honours a client-supplied id).
-  const initiativesDbId = globalThis.crypto.randomUUID();
-  const tasksDbId = globalThis.crypto.randomUUID();
+  const initiativesDbId = await repeat.keep(randomUUID);
+  const tasksDbId = await repeat.keep(randomUUID);
   const tasksName = `${name} Tasks`;
 
   // The guidance callout leads the Initiatives host page; the Tasks sub-page
@@ -1127,8 +1129,8 @@ const dashboardBlocks = (dbId: string, guidance: string): object[] => {
 /** Build the dashboard document, then seed the sample sales database it charts.
  *  The dashboard host page is saved FIRST (so its charts' `dbId` is the minted
  *  sample-db id), and the sample database lands on a sub-page. */
-const createDashboard = async (client: DataClient, name: string, guidance: string = GUIDANCE.dashboard): Promise<StoredPage> => {
-  const dataDbId = globalThis.crypto.randomUUID();
+const createDashboard = async (client: DataClient, name: string, guidance: string = GUIDANCE.dashboard, repeat = new Repeat()): Promise<StoredPage> => {
+  const dataDbId = await repeat.keep(randomUUID);
   const dataName = `${name} data`;
   const page = await client.savePage({
     name,
@@ -1136,21 +1138,7 @@ const createDashboard = async (client: DataClient, name: string, guidance: strin
   });
   const dataPage = await client.savePage({name: dataName, data: emptySnapshot([]), parentId: page.id});
   await client.createDatabase({id: dataDbId, pageId: dataPage.id, name: dataName, schema: SALES_SCHEMA});
-  for (const row of SALES_ROWS) {
-    let rowName: string | null = row.name;
-    for (let attempt = 2; ; attempt += 1) {
-      try {
-        await client.createRow(dataDbId, {...row, name: rowName});
-        break;
-      } catch {
-        if (attempt > 5) {
-          await client.createRow(dataDbId, {...row, name: null});
-          break;
-        }
-        rowName = `${row.name} ${attempt}`;
-      }
-    }
-  }
+  for (const row of SALES_ROWS) await client.createRow(dataDbId, row);
   return page;
 };
 
@@ -1330,8 +1318,7 @@ const createBlockDocPage =
       client.savePage({name, data: {editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: {blocks}}});
 
 /** Create a database template: host page + database + sample rows. Names are
- *  not unique, so a plain create always lands; the retry ladder below survives
- *  transient failures (untitled as a last resort). `guide` (id + canonical
+ *  not unique, so a plain create always lands. `guide` (id + canonical
  *  English text) puts the standardized guidance callout on the host page —
  *  where a database template's doc surface renders, above the view. */
 const createDatabasePage =
@@ -1339,21 +1326,7 @@ const createDatabasePage =
     async (client: DataClient, name: string, guidance?: string): Promise<StoredPage> => {
       const page = await client.savePage({name, data: guidanceSnapshot(guide && {id: guide.id, text: guidance ?? guide.text})});
       const db = await client.createDatabase({pageId: page.id, name, schema});
-      for (const row of rows) {
-        let rowName: string | null = row.name;
-        for (let attempt = 2; ; attempt += 1) {
-          try {
-            await client.createRow(db.id, {...row, name: rowName});
-            break;
-          } catch {
-            if (attempt > 5) {
-              await client.createRow(db.id, {...row, name: null});
-              break;
-            }
-            rowName = `${row.name} ${attempt}`;
-          }
-        }
-      }
+      for (const row of rows) await client.createRow(db.id, row);
       return page;
     };
 
@@ -1405,21 +1378,12 @@ async function availableName(client: DataClient, base: string): Promise<string> 
 /**
  * Instantiate a template: pick a distinct display name (courtesy numbering —
  * duplicates are allowed but unhelpful for ready-made pages) and build the page
- * through the client, retrying transient failures. `opts.guidance` localizes
+ * through the client, sending again what got no answer. `opts.guidance` localizes
  * the leading guidance callout of templates that carry one (the gallery passes
  * the user's locale text; absent, the canonical English default applies).
+ * With the `opts.repeat` of a try that failed, it goes on with the same page.
  */
-export async function instantiateTemplate(client: DataClient, template: PageTemplate, opts?: {guidance?: string}): Promise<StoredPage> {
-  let name = await availableName(client, template.pageName);
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await template.create(client, name, opts?.guidance);
-    } catch (err) {
-      // A concurrent create can win the name between the check and the save;
-      // step the suffix and retry a few times before giving up.
-      if (attempt >= 4) throw err;
-      name = await availableName(client, `${template.pageName}`);
-      name = name === template.pageName ? `${template.pageName} 2` : name;
-    }
-  }
+export async function instantiateTemplate(client: DataClient, template: PageTemplate, {guidance, repeat = new Repeat()}: {guidance?: string; repeat?: Repeat} = {}): Promise<StoredPage> {
+  const name = await repeat.keep(() => availableName(client, template.pageName));
+  return template.create(repeat.through(client, true), name, guidance, repeat);
 }

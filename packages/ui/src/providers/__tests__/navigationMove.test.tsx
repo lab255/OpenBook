@@ -44,7 +44,7 @@ test('a copy says what it is a copy of, and so do its rows', async () => {
   });
   await act(() => nav.duplicatePage('p'));
   expect(client.savePage).toHaveBeenCalledWith(expect.objectContaining({parentId: 'top', copyOf: 'p'}));
-  expect(client.createRow).toHaveBeenCalledWith('d2', expect.objectContaining({name: 'Entry', copyOf: 'row'}));
+  expect(client.createRow).toHaveBeenCalledWith('d2', expect.objectContaining({name: 'Entry', copyOf: 'row'}), {idempotencyKey: expect.any(String)});
 });
 
 test('a move that opens a page to nobody new doesn’t ask', async () => {

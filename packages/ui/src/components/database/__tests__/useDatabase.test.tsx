@@ -87,7 +87,7 @@ it('says which row a copy is of, so that the copy is as closed', async () => {
   client.createRow.mockResolvedValue({id: 'row-2'});
   const {result} = await loadDatabase();
   await act(() => result.current.duplicateRow('row-1'));
-  expect(client.createRow).toHaveBeenCalledWith(database.id, expect.objectContaining({name: 'Plan (copy)', copyOf: 'row-1'}));
+  expect(client.createRow).toHaveBeenCalledWith(database.id, expect.objectContaining({name: 'Plan (copy)', copyOf: 'row-1'}), {idempotencyKey: expect.any(String)});
 });
 
 function savedSchema(): StoredDatabase['schema'] {
@@ -588,7 +588,7 @@ describe('database form mutations and row blindness', () => {
           submittedAt: expect.any(String),
         },
       },
-    });
+    }, {idempotencyKey: expect.any(String)});
     const lastCreate = client.createRow.mock.calls[client.createRow.mock.calls.length - 1];
     const marker = lastCreate?.[1].properties?.[FORM_SUBMISSION_PROPERTY_ID] as DatabaseFormSubmissionMarker;
     expect(new Date(marker.submittedAt).toISOString()).toBe(marker.submittedAt);
@@ -603,7 +603,7 @@ describe('database form mutations and row blindness', () => {
           submittedAt: expect.any(String),
         },
       },
-    });
+    }, {idempotencyKey: expect.any(String)});
     expect(client.listRows).not.toHaveBeenCalled();
     expect(client.subscribeRows).not.toHaveBeenCalled();
   });

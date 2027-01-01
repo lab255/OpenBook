@@ -6,6 +6,7 @@ import {aiBridge} from '@/lib/aiBridge';
 import {lastPerson} from '@/lib/person';
 import {noteReviewShown} from '@/lib/reviewAccess';
 import {pingReviewData, subscribeReviewData} from '@/lib/reviewPane';
+import {saveOnce} from '@/lib/saveOnce';
 
 /**
  * Loads and mutates a page's review layer (suggestions + comments) and keeps it
@@ -115,7 +116,7 @@ export function useReview(pageId: string | null): UseReview {
 
   const postComment = useCallback(
     async (input: CommentInput): Promise<void> => {
-      await client.createComment(input);
+      await saveOnce(client, JSON.stringify(input), (once) => once.createComment(input));
       pingReviewData();
     },
     [client],

@@ -7,6 +7,7 @@ import {useData} from '@/data';
 import {useNavigation} from '@/providers';
 import {REVIEW_PANE_ID} from '@/lib/homePage';
 import {pingReviewData, setReviewTarget} from '@/lib/reviewPane';
+import {saveOnce} from '@/lib/saveOnce';
 import {registerSuggestHost, type SuggestEditRequest} from '@/lib/suggestBridge';
 import {useAuthorName} from './ReviewPaneBody';
 import {useReview} from './useReview';
@@ -74,7 +75,7 @@ export function SuggestHost() {
           summary: 'Suggested edit',
         },
       };
-      const created = await client.createSuggestion(input);
+      const created = await saveOnce(client, JSON.stringify(input), (once) => once.createSuggestion(input));
       if (hidden) {
         setSent(true);
         return;

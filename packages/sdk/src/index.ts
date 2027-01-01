@@ -630,6 +630,7 @@ export type {
 } from './suggestions.js';
 export {SUGGESTION_SCOPE, canonicalId, sameId, suggestedRow, suggestionFit, suggestionKind, type SuggestionFit, type SuggestionPlaces, type SuggestionScope} from './suggestionTargets.js';
 export {PROPOSALS_WAITING_MAX, PROPOSAL_MAX_BYTES, asksForNewDatabase, firstLines, type AcceptedProposal, type ProposalInput, type ProposalKind, type ProposalList, type ProposalPart, type ProposalReceipt, type ProposalShown, type ProposalStatus, type StoredProposal} from './proposals.js';
+export {Repeat, isFinalAnswer} from './repeat.js';
 export {PAGE_TEMPLATES, STARTUP_BOOKS_CHART, instantiateTemplate, startupBooksTransactions, type PageTemplate, type TemplateTag} from './templates.js';
 export {
   imagePlaceholderBlock,

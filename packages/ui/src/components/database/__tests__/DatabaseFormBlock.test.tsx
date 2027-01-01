@@ -130,7 +130,7 @@ describe('database form block', () => {
           submittedAt: expect.any(String),
         },
       },
-    }));
+    }, {idempotencyKey: expect.any(String)}));
   });
 
   it('renders the round-3 redirect confirmation through the shared form renderer', async () => {
@@ -174,7 +174,7 @@ describe('database form block', () => {
           submittedAt: expect.any(String),
         },
       },
-    }));
+    }, {idempotencyKey: expect.any(String)}));
     expect(await screen.findByText('Received.')).toBeTruthy();
     expect(data.getDatabase).toHaveBeenCalledWith(database.id);
     expect(data.listRows).not.toHaveBeenCalled();

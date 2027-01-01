@@ -30,6 +30,7 @@ import {
 import {htmlToImportedDoc, parseHtmlImport} from '@/lib/htmlImport';
 import {runIslandImport, summarizeIslandLedger, type HtmlIsland, type IslandLedgerOutcome} from '@/lib/islandImport';
 import {useLibraryRights} from '@/lib/rights';
+import {saveOnce} from '@/lib/saveOnce';
 import {artifactChoiceFor, runArtifactImport, type ArtifactImportChoice} from '@/lib/artifactImport';
 import {isImportAbortError, parseImportInWorker, type ImportParseProgress} from '@/lib/importParse';
 
@@ -296,28 +297,32 @@ export default function ImportDialog() {
       importingRef.current = true;
       setPhase({step: 'importing', summary});
       try {
-        let result: {pageIds: string[]};
+        if (!artifact && !island && !doc) return; // unreachable: a preview always carries one of them
         let ledger: IslandLedgerOutcome | undefined;
-        if (artifact) {
-          // Run as interactive artifact: the file lands VERBATIM — a new page
-          // holding one sandboxed htmlArtifact block over the stored bytes.
-          result = await runArtifactImport(client, artifact);
-        } else if (island) {
-          // An OpenBook export: restore losslessly from its source island (the
-          // block-doc, structure, and databases land verbatim as a copy), then
-          // re-store the asset bytes recovered from the file's own data-URIs
-          // (content addressing restores the exact ids the blocks reference).
-          // LX-4: embedded ledger records restore too when the user kept the
-          // toggle on and the section previews as a coherent book — into an
-          // EMPTY ledger only (a non-empty target refuses server-side and is
-          // reported below; the page import always stands on its own).
-          const ledgerOk = summarizeIslandLedger(island.found)?.ok === true;
-          const landed = await runIslandImport(client, island.found, island.assets, {
-            restoreLedger: restoreLedger && ledgerOk && isAdmin !== false,
-          });
-          ledger = landed.ledger;
-          result = landed;
-        } else if (doc) {
+        // Importing the same again, after it failed, goes on with what is there already.
+        const result = await saveOnce(client, `import ${JSON.stringify([artifact, island?.found, doc])}`, async (_, repeat): Promise<{pageIds: string[]}> => {
+          if (artifact) {
+            // Run as interactive artifact: the file lands VERBATIM — a new page
+            // holding one sandboxed htmlArtifact block over the stored bytes.
+            return runArtifactImport(client, artifact, repeat);
+          }
+          if (island) {
+            // An OpenBook export: restore losslessly from its source island (the
+            // block-doc, structure, and databases land verbatim as a copy), then
+            // re-store the asset bytes recovered from the file's own data-URIs
+            // (content addressing restores the exact ids the blocks reference).
+            // LX-4: embedded ledger records restore too when the user kept the
+            // toggle on and the section previews as a coherent book — into an
+            // EMPTY ledger only (a non-empty target refuses server-side and is
+            // reported below; the page import always stands on its own).
+            const ledgerOk = summarizeIslandLedger(island.found)?.ok === true;
+            const landed = await runIslandImport(client, island.found, island.assets, {
+              restoreLedger: restoreLedger && ledgerOk && isAdmin !== false,
+              repeat,
+            });
+            ledger = landed.ledger;
+            return landed;
+          }
           // Wire the image-rehydration seam: a Notion export uploads its embedded
           // bytes; a Markdown/HTML import preserves linked images as URLs unless the
           // user opted to download a copy into the library.
@@ -327,10 +332,8 @@ export default function ImportDialog() {
               : downloadUrls
                 ? {resolveAssetBytes: urlAssetResolver(), downloadUrls: true}
                 : {};
-          result = await runImport(client, doc, assetOpts);
-        } else {
-          return; // unreachable: a preview always carries a doc or an island
-        }
+          return runImport(client, doc!, {...assetOpts, repeat});
+        });
         // Reload first, then resolve the jump target against the fresh nav list
         // (rows excluded) so "view imported" can only ever land on a real page.
         const pages = await reload();

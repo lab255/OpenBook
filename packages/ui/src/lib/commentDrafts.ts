@@ -24,8 +24,24 @@ export const hasText = (runs: TextRun[]) => runs.some(run => run.t.trim());
 export function keepDraft(key: string, runs: TextRun[]): void {
   try {
     if (hasText(runs)) localStorage.setItem(key, JSON.stringify(runs));
-    else localStorage.removeItem(key);
+    else {
+      localStorage.removeItem(key);
+      localStorage.removeItem(`${key}.sending`);
+    }
   } catch { /* no storage: the draft lives as long as its field */ }
+}
+
+/** The id a draft is sent with. The same text keeps it until it is posted, also through a
+ *  reload, so that sending it again doesn't post it twice. */
+export function sendingId(key: string, runs: TextRun[]): string {
+  const text = JSON.stringify(runs);
+  try {
+    const sent = JSON.parse(localStorage.getItem(`${key}.sending`) ?? 'null') as {id: string; text: string} | null;
+    if (sent?.text === text) return sent.id;
+  } catch { /* a new one, then */ }
+  const id = crypto.randomUUID();
+  try { localStorage.setItem(`${key}.sending`, JSON.stringify({id, text})); } catch { /* as above */ }
+  return id;
 }
 
 /** Forgets what this person hasn't posted, in every library, and what was left without signing in. */

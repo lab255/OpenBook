@@ -44,6 +44,7 @@ import type {DatabaseSchema, StoredDatabase} from './database.js';
 import {emptyPageSnapshot, type PageSnapshot, type StoredPage} from './types.js';
 import {ICON_PROPERTY_ID} from './pageProperties.js';
 import {contentHash} from './mtime.js';
+import {Repeat, isFinalAnswer} from './repeat.js';
 
 // ── The import IR (intermediate representation) ──────────────────────────────
 
@@ -287,6 +288,8 @@ export interface ImportOptions {
    * bundle (a deliberate server-side rule).
    */
   parentId?: string | null;
+  /** That of a try that failed, to go on with what it made. */
+  repeat?: Repeat;
 }
 
 /** Options for {@link buildImportBundle} / {@link writeViaBundle}. */
@@ -338,14 +341,13 @@ export function blocksHaveImagePlaceholder(blocks: ImportedBlock[] | undefined):
 const NAME_SUFFIX_ATTEMPTS = 5;
 
 /**
- * Run a name-bearing create (page or row) with a retry ladder so an import
- * **never hard-fails on a single record**. Names are not unique (server
+ * Run a name-bearing create (page or row) with a ladder of names so an import
+ * **never hard-fails on a single title**. Names are not unique (server
  * migration 0015), so the plain title normally lands on the first attempt; the
- * `"<title> (imported)"` / numbered candidates remain as a retry path for
- * transient failures — consistent with the server's copy-mode ` (imported)`
- * suffix so Strategy A and B stay convergent — with an untitled record as the
- * last resort. A genuine persistent failure surfaces once the untitled
- * fallback also throws.
+ * `"<title> (imported)"` / numbered candidates remain for a library that refuses
+ * it — consistent with the server's copy-mode ` (imported)` suffix so Strategy A
+ * and B stay convergent — with an untitled record as the last resort. Without
+ * an answer, the library may have the record already, so no other name is tried.
  */
 async function createDeduped<T>(title: string, create: (name: string | null) => Promise<T>): Promise<T> {
   const candidates: string[] = [];
@@ -356,8 +358,9 @@ async function createDeduped<T>(title: string, create: (name: string | null) => 
   for (const name of candidates) {
     try {
       return await create(name);
-    } catch {
-      // Name taken (or transient) — step the suffix and retry the next candidate.
+    } catch (error) {
+      if (!isFinalAnswer(error)) throw error;
+      // Name taken — step the suffix and retry the next candidate.
     }
   }
   // Empty title, or every suffix exhausted: land it untitled rather than abort.
@@ -374,10 +377,11 @@ async function createDeduped<T>(title: string, create: (name: string | null) => 
  * minted, in creation order.
  */
 export async function writeViaCreateApis(
-  client: ImportWriteClient,
+  library: ImportWriteClient,
   doc: ImportedDoc,
-  opts: ImportOptions = {},
+  {parentId: under = null, repeat = new Repeat()}: ImportOptions = {},
 ): Promise<ImportWriteResult> {
+  const client = repeat.through(library, true);
   const result: ImportWriteResult = {strategy: 'create', pageIds: [], databaseIds: [], rowIds: [], placeholderPageIds: []};
 
   const writeRows = async (databaseId: string, rows: ImportedRow[], parentRowId: string | null): Promise<void> => {
@@ -411,7 +415,7 @@ export async function writeViaCreateApis(
     for (const child of page.children ?? []) await writePage(child, stored.id);
   };
 
-  for (const page of doc.pages) await writePage(page, opts.parentId ?? null);
+  for (const page of doc.pages) await writePage(page, under);
   return result;
 }
 
@@ -501,7 +505,9 @@ export async function writeViaBundle(
   doc: ImportedDoc,
   opts: BundleOptions = {},
 ): Promise<ImportWriteResult> {
-  const {pages, databases} = buildImportBundle(doc, opts);
+  // The library knows a bundle it has by what is in it, so it must be the same down to the time.
+  const now = opts.now ?? await (opts.repeat ?? new Repeat()).keep(() => new Date().toISOString());
+  const {pages, databases} = buildImportBundle(doc, {...opts, now});
   const req: ImportRequest = {pages, databases, mode: 'copy'};
   const importResult = await client.importLibrary(req);
   // Map the bundle pages that carry an image placeholder to their server-assigned

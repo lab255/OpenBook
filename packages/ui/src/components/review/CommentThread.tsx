@@ -99,7 +99,7 @@ export function CommentList({comments, onDelete}: Pick<CommentThreadProps, 'comm
 
 export function CommentThread({comments, newComment, authorName, onPost, onDelete, hidden = false, compact}: CommentThreadProps) {
   const {t} = useTranslation();
-  const {runs: draft, seed, change} = useCommentDraft(newComment);
+  const {runs: draft, seed, change, id} = useCommentDraft(newComment);
   const [posting, setPosting] = useState(false);
   const [sent, setSent] = useState(false);
   const viewOnly = useNetworkViewOnly();
@@ -114,7 +114,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
     setPosting(true);
     setSent(false);
     try {
-      await onPost({...newComment, authorName, body: draft});
+      await onPost({...newComment, id: id(), authorName, body: draft});
       change([], true); // re-seed the composer so it clears
       setSent(true);
     } finally {

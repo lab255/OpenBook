@@ -185,3 +185,22 @@ describe('plugin api assets', () => {
     await expect(api.assets.get('absent')).resolves.toBeNull();
   });
 });
+
+describe('pages a plugin makes', () => {
+  it.each([true, false])('are there once when the plugin tries again (stored at first: %s)', async (stored) => {
+    const pages = new Map<string, string>();
+    let fails = true;
+    const client = {savePage: async ({name, idempotencyKey}: {name: string; idempotencyKey: string}) => {
+      if (stored || !fails) pages.set(idempotencyKey, name);
+      if (fails) throw new TypeError('Failed to fetch');
+      return {id: idempotencyKey};
+    }} as unknown as DataClient;
+    const api = buildPluginApi(manifest, client, () => {});
+    await expect(api.pages.create('Report', 'text')).rejects.toThrow('Failed to fetch');
+    fails = false;
+    await api.pages.create('Report', 'text');
+    expect([...pages.values()]).toEqual(['Report']);
+    await api.pages.create('Report', 'text');
+    expect([...pages.values()]).toEqual(['Report', 'Report']);
+  });
+});
