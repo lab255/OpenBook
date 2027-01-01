@@ -2888,7 +2888,7 @@ export class PageStore {
         await lockAccessTree(tx);
         await this.requireStillCreateTx(tx, author);
       }
-      if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
+      if (input.parentId) await this.assertPageThereTx(tx, input.parentId);
     }
     const start = prior.length === 0
       ? await this.startAccessTx(tx, {id, up: input.parentId ?? null, row: false}, input.copyOf, !!input.ownAccess)
@@ -3480,6 +3480,11 @@ export class PageStore {
   /** Shared liveness pins conflict with trash's UPDATE locks, not ordinary saves. */
   private async assertPageLiveTx(tx: Db, pageId: string): Promise<void> {
     await this.checkPageAncestry(tx, pageId, true, true);
+  }
+
+  /** The same for a page that something new is added to, which may be gone for good by now. */
+  private async assertPageThereTx(tx: Db, pageId: string): Promise<void> {
+    if (!(await this.checkPageAncestry(tx, pageId, true, true)).includes(plainId(pageId))) throw new HTTPException(404, {message: 'page not found'});
   }
 
   /** Retry a deadlock victim in a fresh transaction; never expose a database 500. What is
@@ -5107,7 +5112,7 @@ export class PageStore {
     const row = author && suggestedRow(input.payload);
     if (row && row !== 'unknown' && !(await this.canReadPage(author, row.id))) throw notOnThisPage();
     return this.pageWriteTx(async (tx) => {
-      await this.assertPageLiveTx(tx, input.pageId);
+      await this.assertPageThereTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
       await this.assertSuggestionFitsTx(tx, input);
       if (author?.verifiedVia === 'pat') await this.refuseWebSourceChange(tx, input);
@@ -5196,7 +5201,7 @@ export class PageStore {
     const by = reviewAuthor(author, input);
     const emailKey = author ? await emailKeyFor(author) : null;
     return this.pageWriteTx(async (tx) => {
-      await this.assertPageLiveTx(tx, input.pageId);
+      await this.assertPageThereTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
       const rows = await tx.query<CommentRowRecord>(
         `INSERT INTO comments
@@ -6707,7 +6712,8 @@ export class PageStore {
   /** Holds still what decides about somebody, and refuses an agent whose token has ended. */
   private async asOfNowTx(tx: Db, by: Principal): Promise<PageStore> {
     const store = new PageStore(tx);
-    await tx.query('SELECT 1 FROM settings WHERE key = \'instance\' FOR SHARE');
+    if (by.verifiedVia === 'device') await store.devices.holdOwner(tx);
+    else await tx.query('SELECT 1 FROM settings WHERE key = \'instance\' FOR SHARE');
     await tx.query('SELECT 1 FROM members WHERE subject = $1 ORDER BY id FOR SHARE', [by.subject]);
     if (by.verifiedVia === 'pat' && by.assertion?.kid) await store.requireAgentToken(by.assertion.kid);
     if (by.verifiedVia === 'device') await store.devices.hold(tx, by);

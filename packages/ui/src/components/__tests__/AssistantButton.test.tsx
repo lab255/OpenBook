@@ -155,3 +155,12 @@ it('moves to the page menu when the header has no room for it', async () => {
   fireEvent.keyDown(menu, {key: 'Enter'});
   expect(screen.getByText('row: Ask the assistant, Working')).toBeTruthy();
 });
+
+it('isn’t there on a computer that connects directly, whatever the library has', async () => {
+  const info = {claimed: true, ownerSubject: 'i#o', guestAccess: 'read', youRole: null, device: {everyPage: true, member: true}, you: {kind: 'user', verifiedVia: 'device', subject: 'i#o'}};
+  world.client = {...library('mock'), getInstanceInfo: async () => info};
+  render(<App />);
+  await act(async () => { await agentConversation(world.client as DataClient).loadEngine(); });
+  expect(agentConversation(world.client as DataClient).isAvailable()).toBe(true);
+  expect(button()).toBeNull();
+});

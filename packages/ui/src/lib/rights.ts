@@ -28,6 +28,8 @@ export type Need =
   | 'change'
   /** What belongs to the whole library: emptying its trash, importing, settings and backups. */
   | 'manage'
+  /** Asking the assistant, which works for nobody on a computer that connects directly. */
+  | 'ask'
   /** Being one of the library's people. */
   | 'member'
   /** Having something in the trash: whoever is signed in can have put a page there. */
@@ -44,6 +46,8 @@ export interface LibraryRights {
   manage: boolean;
   /** Deleting a page for good, which a computer that connects directly never does either. */
   erase: boolean;
+  /** Asking the assistant, where the library has one. */
+  ask: boolean;
   member: boolean;
   person: boolean;
   /** Whether this is the library's owner. Null until that is known, or when it can't be told. */
@@ -59,12 +63,13 @@ export function useLibraryRights(): LibraryRights {
   const open = !viewOnly && refusal === null;
   const change = open && access === 'yes';
   const erase = open && !info?.device;
+  const ask = erase;
   const manage = change && erase;
   const member = open && (change || info?.youRole === 'viewer' || !!info?.device?.member);
   const person = open && (change || info?.you?.verifiedVia === 'jws' || !!info?.device);
   const owner = own ? true : info && isInstanceOwner(info);
   const settled = !open || access !== 'waiting';
-  return useMemo(() => ({settled, open, change, manage, erase, member, person, owner}), [settled, open, change, manage, erase, member, person, owner]);
+  return useMemo(() => ({settled, open, change, manage, erase, ask, member, person, owner}), [settled, open, change, manage, erase, ask, member, person, owner]);
 }
 
 export interface Rights {

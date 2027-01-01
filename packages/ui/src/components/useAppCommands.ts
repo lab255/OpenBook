@@ -190,7 +190,7 @@ export function useAllAppCommands(): AppCommand[] {
       },
       {
         id: 'ask-assistant',
-        needs: 'open',
+        needs: 'ask',
         group: 'navigation',
         title: t('command.askAssistant'),
         keywords: 'ai assistant agent chat ask help library',

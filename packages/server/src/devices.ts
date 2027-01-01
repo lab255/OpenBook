@@ -102,6 +102,11 @@ export class DeviceStopped extends HTTPException {
 
 const isDeadlock = (error: unknown): boolean => (error as {code?: string} | null)?.code === '40P01';
 
+/** Rows that a device's change holds. Where somebody waits for something that the change holds,
+ *  and has these, they go first. */
+const heldRows = <T>(tx: Db, sql: string, params: unknown[]): Promise<T[]> =>
+  tx.query<T>(sql, params).catch((error: unknown) => { throw isDeadlock(error) ? new DeviceStopped() : error; });
+
 /** The database, for what a device changes: each transaction ends with `last`. */
 export const endingWith = (db: Db, last: (tx: Db) => Promise<void>): Db => ({
   query: (text, params) => db.query(text, params),
@@ -233,16 +238,22 @@ export class Devices {
   }
 
   /** Holds it as it is until the change at hand is stored, or stops the change when it isn't
-   *  what the request came in as any more. */
+   *  what the request came in as any more, or the owner isn't signed in. */
   async hold(tx: Db, principal: Principal): Promise<void> {
-    const [same] = await tx.query(
+    await this.holdOwner(tx);
+    const [same] = await heldRows(tx,
       `SELECT 1 FROM devices WHERE id::text = $1 AND ended_at IS NULL AND COALESCE(subject, '${deviceSubject('')}' || id::text) = $2 FOR SHARE`,
-      [principal.assertion?.kid ?? null, principal.subject],
-    ).catch((error: unknown) => {
-      // Whoever changes the device waits for something that this change holds, and goes first.
-      throw isDeadlock(error) ? new DeviceStopped() : error;
-    });
+      [principal.assertion?.kid ?? null, principal.subject]);
     if (!same) throw new DeviceStopped();
+  }
+
+  /** The part of {@link hold} about the owner. What locks more takes these first, in the order
+   *  of {@link add}, then the members, then the device. Signing out holds nothing else. */
+  async holdOwner(tx: Db): Promise<void> {
+    const [here, library] = await heldRows<{subject: string | null}>(tx,
+      `SELECT value->>CASE key WHEN 'instance' THEN 'ownerSubject' ELSE 'subject' END AS subject
+       FROM settings WHERE key IN ('instance', $1) ORDER BY key FOR SHARE`, [OWNER_HERE_KEY]);
+    if (!library || here.subject === null || here.subject !== library.subject) throw new DeviceStopped();
   }
 
   /** A change to the list. Where PostgreSQL stops it in favour of another that it waited for in

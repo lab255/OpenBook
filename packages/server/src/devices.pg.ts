@@ -76,6 +76,54 @@ describe.skipIf(url === null)('devices on PostgreSQL', () => {
     expect(await nameNow()).toBe(before);
   });
 
+  test.each([
+    ['signed out', () => store.devices.setOwnerHere(null)],
+    ['changed', () => store.repairOwnership(`${ISSUER}#next`)],
+  ])('store nothing once the owner %s, also when the change was already waiting for its page', async (_what, end) => {
+    await store.devices.add(ben);
+    const {principal} = (await store.devices.byKey(ben.key, DOOR))!;
+    const before = await nameNow();
+    let saving!: Promise<string>;
+    await others[0].begin(async (tx) => {
+      await tx.query('SELECT 1 FROM pages WHERE id = $1 FOR UPDATE', [page]);
+      saving = new PageStore(others[1]).as(principal).upsertPage({id: page, name: 'late', data: emptyPageSnapshot()}).then(() => 'stored', (error: {status?: number}) => `refused ${error.status}`);
+      await soon();
+      await end();
+    });
+    expect(await saving).toBe('refused 401');
+    expect(await nameNow()).toBe(before);
+  });
+
+  test('let the owner sign out only after a change that was about to be stored', async () => {
+    await store.devices.add(ben);
+    const {principal} = (await store.devices.byKey(ben.key, DOOR))!;
+    let out = false;
+    let leaving!: Promise<void>;
+    await others[0].begin(async (tx) => {
+      await new PageStore(tx).devices.hold(tx, principal);
+      leaving = store.devices.setOwnerHere(null).then(() => { out = true; });
+      await soon();
+      expect(out).toBe(false);
+    });
+    await leaving;
+    expect(await standing()).toBe('device-owner-signed-out');
+  });
+
+  test('wait for who is signed in before they hold what letting a computer in needs next', async () => {
+    await store.devices.add({...ben, for: {me: true}});
+    const {principal} = (await store.devices.byKey(ben.key, DOOR))!;
+    let adding!: Promise<unknown>;
+    await others[0].begin(async (tx) => {
+      await tx.query('SELECT 1 FROM settings WHERE key = \'devicesOwner\' FOR UPDATE');
+      // A page with its own access looks at who may add one, and holds that, before it is made.
+      adding = new PageStore(others[1]).as(principal).upsertPage({parentId: page, ownAccess: true, data: emptyPageSnapshot()}, principal);
+      adding.catch(() => undefined);
+      await soon();
+      for (const [table, where] of [['settings', 'key = \'instance\''], ['devices', 'true']]) await tx.query(`SELECT 1 FROM ${table} WHERE ${where} FOR UPDATE NOWAIT`);
+    });
+    expect(await adding).toMatchObject({parentId: page});
+  });
+
   test('are removed only after a change that was about to be stored', async () => {
     const {id} = await store.devices.add(ben);
     const {principal} = (await store.devices.byKey(ben.key, DOOR))!;

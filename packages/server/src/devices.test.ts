@@ -352,6 +352,23 @@ describe('a change that passed every check before its device was removed', () =>
     }
   }, 60_000);
 
+  it.each([
+    ['signed out', () => f.store.devices.setOwnerHere(null), 'device-owner-signed-out'],
+    ['changed', () => f.store.repairOwnership(`${ISS}#next`), 'device-owner-signed-out'],
+  ])('isn\'t stored either once the owner %s', async (_what, end, refusal) => {
+    const page = await f.page();
+    await f.store.setPageAcl(page.id, {subject: `${ISS}#writer`, level: 'write'});
+    const {ask} = await letIn({person: `${ISS}#writer`});
+    const as = PageStore.prototype.as;
+    const going = vi.spyOn(f.store, 'as').mockImplementation(function (this: PageStore, by) { void end(); return as.call(f.store, by); });
+    try {
+      expect(await code(ask(`/api/pages/${page.id}`, {method: 'PUT', body: JSON.stringify({name: 'late', data: snapshot})}))).toEqual([403, refusal]);
+    } finally {
+      going.mockRestore();
+    }
+    expect((await f.store.getPage(page.id))?.name).toBe('restricted-fixture');
+  });
+
   it('is no fault of the library, and real ones are still logged', async () => {
     const {ask} = await letIn({me: true});
     const fault = new Error('the disk is full');
