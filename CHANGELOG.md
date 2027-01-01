@@ -1,3 +1,15 @@
+## 4.9.3 (2027-01-01)
+
+### 🩹 Fixes
+
+- a value typed in a table is kept until it is saved ([#582](https://github.com/lab255/OpenBook/pull/582))
+- each library gets only its own key and sign-in ([#583](https://github.com/lab255/OpenBook/pull/583))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.9.2 (2026-12-31)
 
 ### 🩹 Fixes
