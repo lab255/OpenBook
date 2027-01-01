@@ -1,3 +1,19 @@
+## 4.10.0 (2027-01-01)
+
+### 🚀 Features
+
+- libraries have names, and removing one can be undone ([#585](https://github.com/lab255/OpenBook/pull/585))
+
+### 🩹 Fixes
+
+- a save that is repeated is applied once ([#586](https://github.com/lab255/OpenBook/pull/586))
+- programs the library starts get only the settings they need ([#587](https://github.com/lab255/OpenBook/pull/587))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.9.4 (2027-01-01)
 
 ### 🩹 Fixes
