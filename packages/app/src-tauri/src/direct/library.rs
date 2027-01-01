@@ -1,17 +1,20 @@
 //! The door's own way into the library of this app. It has the door's key and nothing of the
 //! owner's: a request from here can never count as the owner's.
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body as HttpBody, Bytes, Frame, Incoming, SizeHint};
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::task::AbortHandle;
 
 use super::keys::Fingerprint;
 use super::mark::{unix_now, CurrentKey, DoorKey, DEVICE_HEADER, DOOR_HEADER};
@@ -24,6 +27,47 @@ const MAX_ANSWER: usize = 64 * 1024;
 
 pub fn full(bytes: impl Into<Bytes>) -> Body {
     Full::new(bytes.into()).map_err(|never| match never {}).boxed_unsync()
+}
+
+/// A connection for one request. It ends with this.
+struct Running(AbortHandle);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// An answer, with the connection it comes over.
+pub struct Arriving {
+    body: Incoming,
+    _connection: Running,
+}
+
+impl HttpBody for Arriving {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+        Pin::new(&mut self.body).poll_frame(context)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
+/// Sends one request over a connection of its own. When this is given up or the answer is
+/// dropped, the connection ends, and what wasn't sent by then is never sent.
+pub async fn ask(wire: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, request: Request<Body>) -> hyper::Result<Response<Arriving>> {
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(wire)).await?;
+    let connection = Running(tokio::spawn(connection).abort_handle());
+    let response = sender.send_request(request).await?;
+    Ok(response.map(|body| Arriving { body, _connection: connection }))
 }
 
 trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -114,16 +158,12 @@ impl Library {
         Ok(wire)
     }
 
-    async fn send(&self, key: &Arc<DoorKey>, request: Request<Body>) -> Result<Response<Incoming>, BoxError> {
-        let wire = self.connect(key).await?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(wire)).await?;
-        // Ends by itself once the answer is read or dropped.
-        tokio::spawn(connection);
-        Ok(sender.send_request(request).await?)
+    async fn send(&self, key: &Arc<DoorKey>, request: Request<Body>) -> Result<Response<Arriving>, BoxError> {
+        Ok(ask(self.connect(key).await?, request).await?)
     }
 
     /// Asks for `target` as `device`. The caller has made sure of the target and the headers.
-    pub async fn as_device(&self, key: &Arc<DoorKey>, device: &Fingerprint, mut request: Request<Body>) -> Result<Response<Incoming>, BoxError> {
+    pub async fn as_device(&self, key: &Arc<DoorKey>, device: &Fingerprint, mut request: Request<Body>) -> Result<Response<Arriving>, BoxError> {
         let mark = key.device_mark(device, unix_now(), request.method().as_str(), &request.uri().to_string());
         let headers = request.headers_mut();
         headers.insert("host", "localhost".parse()?);

@@ -10,10 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::future::{select, Either};
-use hyper::body::Incoming;
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use serde::Serialize;
 use tokio::net::TcpStream;
@@ -22,7 +20,7 @@ use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
 use super::keys::{Connection, Fingerprint, Identity, KeyStore, Shelf, LIBRARIES};
-use super::library::{full, Body};
+use super::library::{self, full, Arriving, Body};
 use super::pairing::{self, Exchange, Message, Why};
 use super::{passing, tls, Fault, HERE};
 
@@ -34,7 +32,7 @@ const AT_ONCE: usize = 24;
 /// How long a library can take until its answer begins. The answer itself can go on for ever,
 /// as a live one does.
 const ANSWER_TIME: Duration = Duration::from_secs(60);
-/// Sending a large request takes longer: at least this many bytes each second.
+/// Sending a large request can take longer, at this many bytes each second.
 const SLOWEST: u64 = 128 * 1024;
 
 pub struct Reach {
@@ -43,7 +41,9 @@ pub struct Reach {
     /// The places for each library, by the connection's id. One that stands still holds up none
     /// of the others.
     at_once: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// See [`ANSWER_TIME`] and [`SLOWEST`].
     pub answer_time: Duration,
+    pub slowest: u64,
     asking: Mutex<Option<Asking>>,
 }
 
@@ -82,13 +82,13 @@ impl Drop for Asking {
 
 /// A request's place among those running, kept until its answer has been read.
 pub struct Answered {
-    pub response: Response<Incoming>,
+    pub response: Response<Arriving>,
     _place: OwnedSemaphorePermit,
 }
 
 impl Reach {
     pub fn new(identity: Identity, store: Arc<dyn KeyStore>) -> Arc<Self> {
-        Arc::new(Self { identity, libraries: Shelf::new(store, LIBRARIES), at_once: Mutex::default(), answer_time: ANSWER_TIME, asking: Mutex::default() })
+        Arc::new(Self { identity, libraries: Shelf::new(store, LIBRARIES), at_once: Mutex::default(), answer_time: ANSWER_TIME, slowest: SLOWEST, asking: Mutex::default() })
     }
 
     async fn open(&self, port: u16, expected: Option<Fingerprint>, purpose: &[u8]) -> Result<TlsStream<TcpStream>, Fault> {
@@ -132,7 +132,7 @@ impl Reach {
         for (name, value) in headers {
             all.append(HeaderName::from_bytes(name.as_bytes()).map_err(|_| Fault::NotHere)?, HeaderValue::from_str(value).map_err(|_| Fault::NotHere)?);
         }
-        let limit = self.answer_time + Duration::from_secs(body.len() as u64 / SLOWEST);
+        let limit = self.answer_time + Duration::from_secs(body.len() as u64 / self.slowest);
         let mut request: Request<Body> = Request::new(full(body));
         *request.method_mut() = method;
         *request.uri_mut() = target.parse().map_err(|_| Fault::NotHere)?;
@@ -142,12 +142,7 @@ impl Reach {
 
         let place = self.places(id).acquire_owned().await.map_err(|_| Fault::Unreachable)?;
         let stream = self.open(to.port, Some(to.fingerprint), tls::LIBRARY).await?;
-        let answer = async {
-            let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
-            tokio::spawn(connection);
-            sender.send_request(request).await
-        };
-        let answer = tokio::time::timeout(limit, answer).await.map_err(|_| Fault::Unreachable)?;
+        let answer = tokio::time::timeout(limit, library::ask(stream, request)).await.map_err(|_| Fault::Unreachable)?;
         let (head, body) = answer.map_err(|_| Fault::Unreachable)?.into_parts();
         if head.status.is_redirection() && head.status != StatusCode::NOT_MODIFIED {
             return Err(Fault::NotHere);

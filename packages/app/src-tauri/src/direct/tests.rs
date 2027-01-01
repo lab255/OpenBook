@@ -11,13 +11,13 @@ use std::time::Duration;
 
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 use super::door::{Door, Remove};
 use super::keys::{Connection, Fingerprint, Identity, KeyStore, MemoryStore, LIBRARIES, LIST};
-use super::library::{Library, NoAnswer, Way};
+use super::library::{full, Arriving, Library, NoAnswer, Way};
 use super::mark::{test_key, DoorKey, KeyRelay};
 use super::pairing::{self, Desk, Event, Message};
 use super::reach::{Reach, Said};
@@ -600,18 +600,18 @@ fn a_key_of_an_earlier_start_is_never_used() {
 }
 
 /// Ben follows along, and hears when the door cuts him off.
-async fn live(ben: &Reach) -> hyper::body::Incoming {
+async fn live(ben: &Reach) -> Arriving {
     let mut answered = ben.request("ada", "GET", "/api/live", &[], String::new()).await.unwrap();
     answered.response.body_mut().frame().await.unwrap().unwrap();
     answered.response.into_body()
 }
 
 /// Whether nothing happens to it for a while.
-async fn goes_on(live: &mut hyper::body::Incoming) -> bool {
+async fn goes_on(live: &mut Arriving) -> bool {
     tokio::time::timeout(Duration::from_millis(300), live.frame()).await.is_err()
 }
 
-async fn breaks_off(live: &mut hyper::body::Incoming, within: Duration) {
+async fn breaks_off(live: &mut Arriving, within: Duration) {
     assert!(tokio::time::timeout(within, live.frame()).await.expect("in time").unwrap().is_err());
 }
 
@@ -1228,6 +1228,138 @@ fn an_answer_has_to_begin_in_time_and_can_then_go_on() {
         until(|| here.load(Ordering::SeqCst) == 0).await; // and not kept open
         for _ in 0..2 {
             assert!(goes_on(&mut live).await);
+        }
+    });
+}
+
+#[test]
+fn a_slow_lookup_doesnt_keep_the_door_from_heeding_the_library() {
+    run(async {
+        let (ada, ben, ..) = connected().await;
+        let mut live = live(&ben).await;
+        // Somebody else was added and never confirmed, and can't be taken out yet.
+        let (cleo, ..) = self::ben();
+        let shown = cleo.ask(ada.let_in().await).await.unwrap();
+        ada.asked().await;
+        ada.door.desk.check(&shown.number);
+        ada.cut.store(true, Ordering::SeqCst);
+        assert!(ada.allow().await);
+        cleo.stop_asking();
+        until(|| ada.door.desk.free().is_some()).await;
+        ada.library.say.lock().unwrap().looks_up_late = Some(Duration::from_secs(4));
+        ada.door.look();
+        until(|| ada.library.say.lock().unwrap().looks_up_late.is_none()).await;
+        ada.library.say.lock().unwrap().refuses = Some(403);
+        ada.door.look();
+        breaks_off(&mut live, Duration::from_millis(1_500)).await;
+    });
+}
+
+// ── Requests that were given up ──────────────────────────────────────────────
+
+const SAVE: usize = 20 * 1024 * 1024;
+
+/// The other end of one request, which reads nothing until it is told to.
+struct ReadsLate {
+    reached: AtomicBool,
+    go: Notify,
+}
+
+/// Begins an answer before the request has been read.
+async fn answer_early(wire: &mut (impl AsyncWrite + Unpin)) {
+    wire.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n").await.unwrap();
+    wire.flush().await.unwrap();
+}
+
+impl ReadsLate {
+    /// How much came over the wire in the end, when the connection was closed.
+    async fn read(&self, mut wire: impl AsyncRead + Unpin) -> usize {
+        self.reached.store(true, Ordering::SeqCst);
+        self.go.notified().await;
+        let mut all = Vec::new();
+        let _ = wire.read_to_end(&mut all).await;
+        all.len()
+    }
+
+    async fn got(&self, reading: tokio::task::JoinHandle<usize>) -> usize {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.go.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), reading).await.expect("the connection is closed").unwrap()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GivenUp {
+    Limit,
+    Cancelled,
+    AnswerDropped,
+}
+
+#[test]
+fn the_connection_of_a_save_that_was_given_up_ends_with_it() {
+    run(async {
+        for how in [GivenUp::Limit, GivenUp::Cancelled, GivenUp::AnswerDropped] {
+            let ((mut ben, store, _), (_, _, other)) = (ben(), ben());
+            let time = Duration::from_millis(if how == GivenUp::Limit { 500 } else { 20_000 });
+            let reach = Arc::get_mut(&mut ben).unwrap();
+            (reach.answer_time, reach.slowest) = (time, u64::MAX);
+            let listener = TcpListener::bind((HERE, 0)).await.unwrap();
+            remember(&store, &other.fingerprint, listener.local_addr().unwrap().port());
+            let late = Arc::new(ReadsLate { reached: AtomicBool::new(false), go: Notify::new() });
+            let side = late.clone();
+            let reading = tokio::spawn(async move {
+                let wire = listener.accept().await.unwrap().0;
+                let mut wire = tokio_rustls::TlsAcceptor::from(tls::server(&other).unwrap()).accept(wire).await.unwrap();
+                if how == GivenUp::AnswerDropped {
+                    answer_early(&mut wire).await;
+                }
+                side.read(wire.into_inner().0).await // as it is on the wire, so that nothing is missed
+            });
+            let asked = tokio::spawn(async move { ben.request("ada", "POST", "/api/pages", &[], "x".repeat(SAVE)).await.map(drop) });
+            until(|| late.reached.load(Ordering::SeqCst)).await;
+            match how {
+                GivenUp::Limit => assert_eq!(asked.await.unwrap(), Err(Fault::Unreachable)),
+                GivenUp::Cancelled => {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    asked.abort();
+                }
+                GivenUp::AnswerDropped => assert_eq!(asked.await.unwrap(), Ok(())),
+            }
+            let got = late.got(reading).await;
+            assert!(got < SAVE, "{how:?}: {got}");
+        }
+    });
+}
+
+#[test]
+fn a_save_that_was_given_up_doesnt_reach_the_library_later() {
+    run(async {
+        let mut relay = KeyRelay::default();
+        relay.handed_over(test_key());
+        relay.ready();
+        for answers in [false, true] {
+            let path = std::env::temp_dir().join(format!("3x89-late-{}-{answers}.sock", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            let listener = UnixListener::bind(&path).unwrap();
+            let late = Arc::new(ReadsLate { reached: AtomicBool::new(false), go: Notify::new() });
+            let side = late.clone();
+            let reading = tokio::spawn(async move {
+                let mut wire = listener.accept().await.unwrap().0;
+                if answers {
+                    answer_early(&mut wire).await;
+                }
+                side.read(wire).await
+            });
+            let library = Library::new(Way::Socket(path.clone()), relay.watch());
+            let request = hyper::Request::post("/api/pages").body(full("x".repeat(SAVE))).unwrap();
+            let device = self::ben().2.fingerprint;
+            let key = library.key().unwrap();
+            let asked = tokio::time::timeout(Duration::from_millis(500), library.as_device(&key, &device, request)).await;
+            assert_eq!(asked.is_ok(), answers);
+            drop(asked);
+            let got = late.got(reading).await;
+            assert!(got < SAVE, "{answers}: {got}");
+            let _ = std::fs::remove_file(&path);
         }
     });
 }

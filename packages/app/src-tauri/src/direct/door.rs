@@ -29,7 +29,7 @@ use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
 use super::keys::{Fingerprint, Identity, KeyStore, Shelf, Unconfirmed, LIST, UNCONFIRMED};
-use super::library::{full, Body, BoxError, Library, NoAnswer, Standing, State, Way};
+use super::library::{full, Arriving, Body, BoxError, Library, NoAnswer, Standing, State, Way};
 use super::mark::{CurrentKey, DoorKey};
 use super::pairing::{self, Answer, Desk, Exchange, Message, Why};
 use super::{passing, tls, Fault, HERE};
@@ -280,6 +280,24 @@ impl Door {
     }
 
     async fn serve(self: Arc<Self>, key: Arc<DoorKey>) {
+        let settle = Notify::new();
+        select(Box::pin(self.clone().follow(key.clone(), &settle)), Box::pin(self.keep_settling(&key, &settle))).await;
+    }
+
+    /// Next to what the library says about the door, which never waits for this.
+    async fn keep_settling(&self, key: &Arc<DoorKey>, settle: &Notify) {
+        loop {
+            settle.notified().await;
+            match self.settle(key).await {
+                Ok(false) => {}
+                Ok(true) => self.look(), // the library's list is another one now
+                Err(error) => eprintln!("[door] a computer that wasn't confirmed: {error}"),
+            }
+        }
+    }
+
+    /// Does as the library says.
+    async fn follow(self: Arc<Self>, key: Arc<DoorKey>, settle: &Notify) {
         let mut state = loop {
             match self.start(&key).await {
                 Ok(()) => match self.state(&key).await {
@@ -306,16 +324,11 @@ impl Door {
                 listening = None;
             }
             *self.port.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = listening.as_ref().map(|listening| listening.port);
-            // After the door did as the library said, because this can take a while. Those that are
-            // still there can't connect in the meantime: see `admit`.
-            match if missed { Ok(false) } else { self.settle(&key).await } {
-                Ok(false) => {}
-                Ok(true) => self.look(), // the library's list is another one now
-                Err(error) => eprintln!("[door] a computer that wasn't confirmed: {error}"),
-            }
             if missed {
                 tokio::time::sleep(RETRY).await;
             } else {
+                // Those that are still there can't connect in the meantime: see `admit`.
+                settle.notify_one();
                 select(Box::pin(self.look.notified()), Box::pin(tokio::time::sleep(ASK_EVERY))).await;
             }
             self.desk.is_open(); // closes it when its time is over or the computer slept
@@ -446,7 +459,7 @@ impl Door {
     }
 
     /// The library's answer, as far as it is for the other computer.
-    async fn answer(&self, response: Response<Incoming>) -> Result<Response<Body>, BoxError> {
+    async fn answer(&self, response: Response<Arriving>) -> Result<Response<Body>, BoxError> {
         let (head, body) = response.into_parts();
         if head.status.is_redirection() && head.status != StatusCode::NOT_MODIFIED {
             return Ok(said(StatusCode::BAD_GATEWAY, "redirect"));
