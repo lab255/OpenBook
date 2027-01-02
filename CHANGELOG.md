@@ -1,3 +1,15 @@
+## 4.10.3 (2027-01-02)
+
+### 🩹 Fixes
+
+- a problem with the folder copy no longer stops OpenBook from starting ([#591](https://github.com/lab255/OpenBook/pull/591))
+- the focus ring only shows for the keyboard, inside its row ([#592](https://github.com/lab255/OpenBook/pull/592))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.10.2 (2027-01-02)
 
 ### 🩹 Fixes
