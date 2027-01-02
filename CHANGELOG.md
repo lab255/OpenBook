@@ -1,3 +1,14 @@
+## 4.10.2 (2027-01-02)
+
+### 🩹 Fixes
+
+- a library's AI is for its owner and members, and uses the model they saved ([#590](https://github.com/lab255/OpenBook/pull/590))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.10.1 (2027-01-02)
 
 ### 🩹 Fixes
