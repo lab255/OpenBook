@@ -2,6 +2,7 @@ import {createServer, type IncomingMessage, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {HttpDataClient} from '@book.dev/sdk';
+import {AnthropicEngine, MlxEngine, OpenAiCompatEngine} from './ai/providers';
 
 /** Real servers and the real `fetch`: whether a redirect is followed is up to that. */
 let servers: Server[] = [];
@@ -53,5 +54,27 @@ describe('a key and a sign-in stay with the server they are for', () => {
     await expect(client.listPages()).resolves.toEqual([]);
     client.dispose();
     expect(elsewhere).toHaveLength(1);
+  });
+});
+
+describe('a model request goes to the address in the settings and no other', () => {
+  const why = 'The AI service sends requests on to another address. Enter that address in Settings → AI.';
+  const ask = {maxTokens: 1, onToken: () => undefined};
+  it.each([
+    ['openai', () => new OpenAiCompatEngine(library, 'm')],
+    ['claude', () => new AnthropicEngine('the-key', 'm', library)],
+    ['mlx', () => new MlxEngine(library, 'm', true)],
+  ])('so %s says that the service redirects', async (_name, engine) => {
+    await expect(engine().ensureReady()).rejects.toThrow(why);
+    await expect(engine().generate('Hello', ask)).rejects.toThrow(why);
+    expect(elsewhere).toEqual([]);
+  });
+
+  it('nor do meanings or recordings go elsewhere', async () => {
+    const engine = new OpenAiCompatEngine(library, 'm');
+    await expect(engine.embed(['Hello'])).rejects.toThrow(why);
+    await expect(engine.transcribe(new Uint8Array([1]), {mime: 'audio/webm'})).rejects.toThrow(why);
+    expect(await engine.supportsTools()).toBe(false);
+    expect(elsewhere).toEqual([]);
   });
 });

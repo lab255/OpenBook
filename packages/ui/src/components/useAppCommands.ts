@@ -111,7 +111,7 @@ export function useAllAppCommands(): AppCommand[] {
   // Whoever can change the library can also set the assistant up.
   const chat = agentConversation(client);
   const assistant = React.useSyncExternalStore(chat.subscribe, chat.isAvailable, () => false);
-  const {change} = useLibraryRights();
+  const {change, ask} = useLibraryRights();
   const tabWorks = useSettingsTabWorks();
 
   // Re-derive the favourite command's label/icon when the pin state changes.
@@ -495,10 +495,11 @@ export function useAllAppCommands(): AppCommand[] {
       },
     ];
     // What this library doesn't have.
-    const missing = new Set([!(change || assistant) && 'ask-assistant', sharing.supported === false && 'share-page']);
+    const missing = new Set([!(ask && (change || assistant)) && 'ask-assistant', sharing.supported === false && 'share-page']);
     return commands.filter(({id}) => !missing.has(id));
   }, [
     change,
+    ask,
     assistant,
     tabWorks,
     t,

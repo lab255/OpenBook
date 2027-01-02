@@ -1,6 +1,6 @@
-import {existsSync, mkdirSync} from 'node:fs';
+import {existsSync, lstatSync, mkdirSync, realpathSync} from 'node:fs';
 import path from 'node:path';
-import {providerSettings, type AiConfig, type AiProvider, type AiProviderSettings, type AiSearchResponse, type AiStatus, type AiTasksResponse} from '@book.dev/sdk';
+import {isHttps, isLocalModel, isLocalModelProvider, providerSettings, type AiConfig, type AiProvider, type AiProviderSettings, type AiSearchResponse, type AiStatus, type AiTasksResponse} from '@book.dev/sdk';
 import type {Db} from '../db';
 import {createEngine, MockEngine, OpenAiCompatEngine, type TranscriptionEngine, type AiEngine, type GenerateOptions} from './providers';
 import {INDEXABLE_PAGES_SQL, assembleSearchResults, bm25Scores, buildIndex, cosine, pageRowsToDocs, parseTaskList, type Bm25Index, type SearchablePages} from './search';
@@ -100,6 +100,27 @@ interface DownloadState {
 
 export class TranscriptionConfigError extends Error {}
 export class ModelDownloadConfigError extends Error {}
+/** What decides which model runs on the library's computer is chosen there. */
+export class ElsewhereRefused extends Error {}
+
+/** Whether a model file's name stays inside the models folder, also through links. */
+function insideFolder(folder: string, name: string): boolean {
+  const inside = (root: string, file: string): boolean => {
+    const way = path.relative(root, file);
+    return way !== '' && way.split(path.sep)[0] !== '..' && !path.isAbsolute(way);
+  };
+  const file = path.resolve(folder, name);
+  if (path.isAbsolute(name) || !inside(path.resolve(folder), file)) return false;
+  // What isn't there yet can't be a link. Whatever is there on the way must lead back into the folder.
+  let there = file;
+  while (there !== path.resolve(folder) && !lstatSync(there, {throwIfNoEntry: false})) there = path.dirname(there);
+  if (there === path.resolve(folder)) return true;
+  try {
+    return inside(realpathSync(folder), realpathSync(there));
+  } catch {
+    return false; // a link to nothing
+  }
+}
 
 const onBoth = (a: SearchablePages, b: SearchablePages): SearchablePages =>
   a && b ? new Set([...a].filter((id) => b.has(id))) : a ?? b;
@@ -151,10 +172,28 @@ export class AiService {
     return this.config;
   }
 
-  async setConfig(next: AiConfig): Promise<AiConfig> {
+  /** `elsewhere`: what to tell somebody who isn't at the library's computer. They change nothing
+   *  that decides which model runs there. */
+  async setConfig(next: AiConfig, elsewhere?: string): Promise<AiConfig> {
     await this.loadConfig();
+    const merged = mergeStoredKeys(this.config, {...DEFAULT_CONFIG, ...next});
+    const changed = (provider: AiProvider): boolean => (['baseUrl', 'model'] as const)
+      .some((field) => (providerSettings(merged, provider)[field] || '') !== (providerSettings(this.config, provider)[field] || ''));
+    if (elsewhere && changed('mlx')) throw new ElsewhereRefused(elsewhere);
+    if (elsewhere && (['openai', 'claude'] as const).some((provider) => changed(provider) && isLocalModel(merged, provider))) {
+      throw new ElsewhereRefused(`From here, the address of an AI service must start with https. ${elsewhere}`);
+    }
+    const [audio, saved] = [merged.transcription, this.config.transcription];
+    if (elsewhere && audio?.baseUrl && !isHttps(audio.baseUrl)
+      && (audio.baseUrl !== saved?.baseUrl || (audio.model || '') !== (saved?.model || ''))) {
+      throw new ElsewhereRefused(`From here, the address for transcription must start with https. ${elsewhere}`);
+    }
+    const file = providerSettings(merged, 'llama').model;
+    if (elsewhere && file && changed('llama') && !insideFolder(this.modelsDir, file)) {
+      throw new ElsewhereRefused(`From here, the model file must be inside the models folder. ${elsewhere}`);
+    }
+    this.config = merged;
     await this.engine?.dispose().catch(() => undefined);
-    this.config = mergeStoredKeys(this.config, {...DEFAULT_CONFIG, ...next});
     await this.db.query(
       `INSERT INTO settings (key, value) VALUES ('ai', $1)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
@@ -189,7 +228,7 @@ export class AiService {
     let embeddings = false;
     if (this.engine) {
       try {
-        await this.engine.ensureReady();
+        await (this.engine.check?.() ?? this.engine.ensureReady());
         ready = true;
         embeddings = typeof this.engine.embed === 'function';
       } catch (err) {
@@ -259,8 +298,10 @@ export class AiService {
    *
    * A page counts when it was on the list before its text was read and still is
    * afterwards. After the model call, a page that has left the list is dropped.
+   * Without `byMeaning` no model runs. A search never starts one: whoever types a query doesn't
+   * wait for that.
    */
-  async search(query: string, limit: number, findable: () => Promise<SearchablePages>, signal?: AbortSignal): Promise<AiSearchResponse> {
+  async search(query: string, limit: number, findable: () => Promise<SearchablePages>, signal?: AbortSignal, byMeaning = true): Promise<AiSearchResponse> {
     await this.loadConfig();
     let pages = await findable();
     let index = this.currentIndex();
@@ -274,7 +315,7 @@ export class AiService {
     let ranked = lexical;
 
     // Hybrid: embed the query + the lexical candidates and blend the scores.
-    if (this.engine?.embed && lexical.length > 0) {
+    if (byMeaning && this.engine?.embed && lexical.length > 0 && (await this.engine.running?.() ?? true)) {
       try {
         signal?.throwIfAborted();
         await this.engine.ensureReady(signal);
@@ -317,8 +358,10 @@ export class AiService {
    * override builds a TRANSIENT engine from that provider's stored settings —
    * the caller must `dispose()` it when `transient` is true. Either way the
    * engine is readied (so a bad key / unreachable endpoint surfaces here).
+   * A model that may run on this computer is the saved one. Only `atComputer`, for the person
+   * who sits there, can name another at an address of their own, as for Ollama.
    */
-  async engineForRequest(override?: {provider?: AiProvider; model?: string}, signal?: AbortSignal): Promise<{engine: AiEngine; transient: boolean}> {
+  async engineForRequest(override?: {provider?: AiProvider; model?: string; atComputer?: boolean}, signal?: AbortSignal): Promise<{engine: AiEngine; transient: boolean}> {
     await this.loadConfig();
     const provider = override?.provider;
     const model = override?.model;
@@ -326,6 +369,11 @@ export class AiService {
     const usesDefault = (!provider || provider === this.config.provider) && (!model || model === defaultModel);
     if (usesDefault) {
       return {engine: await this.readyEngine(signal), transient: false};
+    }
+    const used = provider ?? this.config.provider;
+    const mayName = !isLocalModel(this.config, used) || (override?.atComputer === true && !isLocalModelProvider(used));
+    if (model && !mayName && model !== providerSettings(this.config, used).model) {
+      throw new Error('Only the local model saved in Settings → AI can be used. Choose another one there.');
     }
     const engine = createEngine(this.config, this.modelsDir, {provider, model});
     if (!engine) throw new Error('That AI provider is turned off — configure it in Settings → AI.');

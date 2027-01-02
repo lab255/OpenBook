@@ -9,6 +9,8 @@ import {setReviewTarget} from '@/lib/reviewPane';
 import {ConfirmProvider, HudProvider, I18nProvider, PlatformCapabilitiesProvider, PreferencesProvider, useHud} from '@/providers';
 import {registerPageDocActions} from '@/lib/pageDocActions';
 import {matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
+import {assetBridge} from '@/lib/assetBridge';
+import {AssetBridgeHost} from '../AssetBridgeHost';
 import GlobalShortcuts from '../GlobalShortcuts';
 import {HistoryPaneBody} from '../history/HistoryPaneBody';
 import HomeScreen from '@/screens/HomeScreen';
@@ -278,12 +280,12 @@ describe('each kind of person is offered what they can do', () => {
     expect(tabs).toMatchInlineSnapshot(`
       {
         "admin": "General · Appearance · Shortcuts · Profile · Account · Access · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
-        "connected computer": "General · Appearance · Shortcuts · Profile · Account · AI · Libraries & servers · Diagnostics",
+        "connected computer": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
         "owner": "General · Appearance · Shortcuts · Profile · Account · Access · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
         "reader": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
         "reader who edits this page": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
-        "stranger": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
-        "stranger who edits this page": "General · Appearance · Shortcuts · AI · Profile · Account · Libraries & servers · Diagnostics",
+        "stranger": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
+        "stranger who edits this page": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
         "visitor": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
       }
     `);
@@ -302,6 +304,40 @@ describe('what is known only later', () => {
     fireEvent.contextMenu(screen.getByRole('button', {name: 'open'}));
     return {say: () => act(async () => say()), items: () => names([...document.querySelectorAll('[role^="menuitem"]')])};
   }
+  it('in a recording, which only members can have transcribed', async () => {
+    expect(await everybody(async (who) => {
+      await show(who, <AssetBridgeHost />);
+      return assetBridge.canTranscribe() ? 'transcribes' : assetBridge.target()?.notAllowed ? 'says that they can’t' : 'nothing';
+    })).toEqual({
+      visitor: 'says that they can’t', stranger: 'says that they can’t', 'stranger who edits this page': 'says that they can’t',
+      'connected computer': 'says that they can’t',
+      reader: 'transcribes', 'reader who edits this page': 'transcribes', admin: 'transcribes', owner: 'transcribes',
+    });
+  });
+
+  it('a library that can\'t be reached hides neither AI nor its other settings, and lets a recording go on', async () => {
+    setIdentityToken(token('stranger'));
+    const client = library('stranger');
+    const knows = client.getInstanceInfo.bind(client);
+    client.getInstanceInfo = async () => { throw new TypeError('Failed to fetch'); };
+    let back = (): void => undefined;
+    client.subscribeAccess = (listener) => { back = listener; return () => undefined; };
+    render(app(client, <><AssetBridgeHost /><SettingsPanel tab="general" onTabChange={() => undefined} mode="modal" onModeChange={() => undefined} onClose={() => undefined} /></>));
+    expect([assetBridge.canTranscribe(), assetBridge.target()?.notAllowed]).toEqual([true, false]); // not asked yet
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    const tabs = () => [...document.querySelectorAll('[data-settings-tab]')].map((tab) => tab.getAttribute('data-settings-tab'));
+    expect(tabs()).toEqual(expect.arrayContaining(['ai', 'extensions']));
+    const before = assetBridge.target();
+    expect([assetBridge.canTranscribe(), before?.notAllowed]).toEqual([true, false]);
+
+    client.getInstanceInfo = knows;
+    await act(async () => { back(); await new Promise((done) => setTimeout(done, 0)); });
+    expect(tabs()).not.toContain('ai');
+    expect([assetBridge.canTranscribe(), before?.notAllowed]).toEqual([false, true]);
+    // The same one: a recording would take another for another library.
+    expect(assetBridge.target()).toBe(before);
+  });
+
   it('shows the items of a menu together, so that none moves', async () => {
     const {say, items} = await menuOf(true);
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
@@ -336,11 +372,11 @@ it('shows a reader their own part of AI among their preferences', async () => {
     cleanup(); setIdentityToken(null); personLeft();
     return `${group}: ${headings}`;
   };
-  // The assistant answers no visitor, so they get the first tab instead.
+  // AI works for no one who isn't a member, so they get the first tab instead.
   expect([await look('reader'), await look('stranger'), await look('visitor')]).toMatchInlineSnapshot(`
     [
       "Preferences: AI · Features",
-      "Preferences: AI · Features",
+      "undefined: General · Language · Behavior · Danger zone",
       "undefined: General · Language · Behavior · Danger zone",
     ]
   `);

@@ -750,7 +750,7 @@ export type {
   McpConfigResponse,
   McpTestResult,
 } from './ai.js';
-export {providerSettings, isPaidProvider} from './ai.js';
+export {providerSettings, isPaidProvider, isLocalModelProvider, isLocalModel, isHttps} from './ai.js';
 export {parseAmount, formatAmount, addAmounts, sumAmounts, negateAmount, compareAmounts, isValidMinor, isValidCurrencyCode, assertUniformCurrency, MoneyError, MoneyParseError, MoneyRangeError, MoneyCurrencyError, MAX_AMOUNT_MINOR, MIN_AMOUNT_MINOR, type MoneyErrorCode, type ParseAmountOptions, type FormatAmountOptions} from './money.js';
 export {
   LedgerError,

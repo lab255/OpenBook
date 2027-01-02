@@ -365,8 +365,14 @@ behind one interface (`providers.ts`):
   server's models dir from Settings). Cross-platform: Metal/CUDA/Vulkan/CPU.
 - **mlx** — Apple-Silicon MLX through `mlx_lm.server`'s OpenAI-compatible
   API; the server auto-spawns it when installed (`pip install mlx-lm`).
+  Where the app runs the server, the MLX model and its address are changed only
+  in the app. For llama and mlx, a chat always runs the saved model.
 - **openai** — any OpenAI-compatible local endpoint (Ollama, LM Studio,
-  llama-server, vLLM…). Pure fetch.
+  llama-server, vLLM…). Pure fetch, which follows no redirects. An address that
+  isn't https counts as local: only the app changes it, and only somebody using
+  the app there can name another model in a chat. The transcription
+  address follows the same rule, and a llama model file chosen elsewhere must
+  be inside the models folder.
 - **mock** — deterministic in-process engine powering tests/e2e.
 
 Capabilities (`/api/ai/*`, SSE for generation): **note search** — BM25 over
@@ -376,7 +382,9 @@ completion** (`aiComplete`, streamed). The block editor surfaces these as
 slash actions ("Continue writing" streams tokens straight into Y.Text —
 collaborators watch it arrive; "Break into tasks" inserts to-dos), gated on
 engine readiness via the `aiBridge` singleton. The AI search dialog lives in
-the command palette ("Search notes with AI"). Config persists in the
+the command palette ("Search notes with AI"). Whatever runs a model
+is for the owner and members; search works for everybody else without the
+rerank, and asking for the status starts nothing. Config persists in the
 `settings` table; everything degrades gracefully — engine failures never
 touch the document APIs.
 

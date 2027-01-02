@@ -327,3 +327,33 @@ it('catches up when a save ends while Settings is opening', async () => {
   expect(screen.queryByDisplayValue('refused')).toBeNull();
   expect(document.querySelector('[aria-busy="true"]')).toBeNull();
 });
+
+it('reads the settings again after a refusal, so the next save starts from them', async () => {
+  const {aiSetConfig, aiStatus, queue, settle} = await setup();
+  const changed: AiConfig = {...stored, providers: {...stored.providers, mlx: {model: 'changed-there'}}};
+  aiStatus.mockResolvedValue({config: changed, ready: false} as unknown as AiStatus);
+  queue.save({...stored, effort: 'high'});
+  await settle[0]('refused');
+  expect(queue.current).toEqual(expect.objectContaining({providers: changed.providers}));
+  queue.save({...queue.current!, effort: 'high'});
+  expect(aiSetConfig.mock.lastCall?.[0]).toMatchObject({effort: 'high', providers: changed.providers});
+  await settle[1]();
+});
+
+it.each([
+  ['app', 'Change this in the OpenBook app on the computer with the library.'], ['computer', 'Change this on the computer with the library.'], [undefined, null],
+])('says where to change what runs on the library\'s computer (%s)', async (changeIn, hint) => {
+  const {aiSetConfig, aiStatus, open} = await setup();
+  const config: AiConfig = {provider: 'mlx', transcription: {provider: 'local'}, providers: {mlx: {model: 'saved', baseUrl: 'http://127.0.0.1:8080'}}};
+  aiStatus.mockResolvedValue({config, changeIn, ready: false, embeddings: false, index: {pages: 0, builtAt: null},
+    transcription: {model: 'whisper', modelPresent: false, runtimeAvailable: false, ready: false, downloadUrl: 'https://models.example/whisper'}} as unknown as AiStatus);
+  open();
+  for (const value of ['saved', 'http://127.0.0.1:8080']) {
+    const field = await screen.findByDisplayValue<HTMLInputElement>(value);
+    expect(field.readOnly).toBe(!!hint);
+    if (hint) fireEvent.blur(field);
+  }
+  expect(screen.getByRole<HTMLButtonElement>('button', {name: /^Enable/}).disabled).toBe(!!hint);
+  expect(screen.queryAllByText(/^Change this/).map(({textContent}) => textContent)).toEqual(hint ? [hint, hint, hint] : []);
+  expect(aiSetConfig).not.toHaveBeenCalled();
+});

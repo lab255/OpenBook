@@ -17,7 +17,7 @@
  * instance can't be turned into a cross-page read oracle.
  */
 
-import {rmSync} from 'node:fs';
+import {mkdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -42,7 +42,7 @@ import {AiService} from './ai/service';
 import {ReplyCancellation} from './ai/replyCancellation';
 import {AgentRunner} from './ai/agent';
 import {PendingApprovals} from './ai/approvals';
-import type {AiEngine} from './ai/providers';
+import {AnthropicEngine, LlamaEngine, MlxEngine, OpenAiCompatEngine, type AiEngine} from './ai/providers';
 import {BackupScheduler} from './backups';
 import {IdentityService} from './instanceConfig';
 import {accountKeys} from './testUtils/accountKeys';
@@ -87,11 +87,11 @@ const principal = (sub: string): Principal => ({
 
 const aiService = () => new AiService(db, join(dir, 'models'));
 
-const appWith = (opts: {ai?: AiService; backups?: BackupScheduler; localOwnerSecret?: string} = {}) =>
+const appWith = (opts: {ai?: AiService; backups?: BackupScheduler; localOwnerSecret?: string; appStarted?: boolean} = {}) =>
   createApp(store, opts.ai, new PageHub(), {
     identity: new IdentityService(store, accountKeys(jwks)),
     backups: opts.backups,
-    localOwnerSecret: opts.localOwnerSecret,
+    localOwnerSecret: opts.localOwnerSecret, appStarted: opts.appStarted,
   });
 
 /** Trust the dev issuer + claim the instance under `${ISS}#owner` (no claimOwnership
@@ -105,8 +105,8 @@ const post = (app: ReturnType<typeof appWith>, path: string, body: unknown, jws?
     body: JSON.stringify(body),
   });
 
-const get = (app: ReturnType<typeof appWith>, path: string, jws?: string) =>
-  app.request(path, {headers: {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})}});
+const get = (app: ReturnType<typeof appWith>, path: string, jws?: string, headers: Record<string, string> = {}) =>
+  app.request(path, {headers: {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {}), ...headers}});
 
 const put = (app: ReturnType<typeof appWith>, path: string, body: unknown, jws?: string, extraHeaders: Record<string, string> = {}) =>
   app.request(path, {
@@ -247,7 +247,7 @@ describe('agent/chat ambient page context is access-gated', () => {
     expect(await store.getPageFor(principal('viewer'), restr)).toBeNull(); // member, but not a grantee
   });
 
-  it('a non-member can still call agent/chat with a restricted pageId — it just gets no page context', async () => {
+  it('a member who may not open the page can still chat from it — without page context', async () => {
     // provider 'off' → the run exercises the (now access-gated) context build, then
     // streams a clean error+done frame. The request must not 404 or surface the page.
     const app = appWith({ai: aiService()});
@@ -255,7 +255,7 @@ describe('agent/chat ambient page context is access-gated', () => {
       app,
       '/api/agent/chat',
       {messages: [{role: 'user', content: 'summarise this'}], pageId: restr},
-      await idFor('stranger'),
+      await idFor('viewer'),
     );
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('"done":true');
@@ -352,6 +352,19 @@ describe('AI mutation routes are instance-owner-gated (P0-5)', () => {
     expect((await post(app, '/api/ai/models/download', body, await idFor('owner'))).status).toBe(200);
   });
 
+  it('only the person at the library\'s computer downloads a model', async () => {
+    const body = {url: 'http://127.0.0.1:9/model.gguf'};
+    const download = async (app: ReturnType<typeof appWith>, jws?: string, headers?: Record<string, string>) =>
+      (await post(app, '/api/ai/models/download', body, jws, headers)).status;
+    const owner = await idFor('owner');
+    const app = appWith({ai: aiService(), localOwnerSecret: LOCAL_OWNER_SECRET, appStarted: true});
+    expect(await download(app, owner)).toBe(403);
+    expect(await download(app, owner, FORWARDED_HEADERS)).toBe(403);
+    expect(await download(app, undefined, LOCAL_OWNER_HEADERS)).toBe(200);
+    // Without the app its owner does, but not through the web address.
+    expect(await download(appWith({ai: aiService()}), owner, FORWARDED_HEADERS)).toBe(403);
+  });
+
   it('PUT /api/ai/skills rejects a forwarded guest; owner may create a skill', async () => {
     const app = appWith({ai: aiService()});
     const skill = {skill: {name: 'test-skill', description: 'd', instructions: 'do the thing'}};
@@ -427,12 +440,12 @@ describe('GET /api/ai/status never returns a provider API key to ANY principal (
     expect(body.config.apiKeySet).toBe(true); // legacy flat key present → flagged
   };
 
-  it('every AUTHENTICATED principal (viewer, jws non-member, owner) gets status with NO apiKey', async () => {
+  it('the owner and members get status with NO apiKey, and nobody else gets it', async () => {
     await claim();
     await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
     const app = appWith({ai: await keyedAi()});
-    // Every verified principal class on a claimed instance still reads status, redacted.
-    for (const jws of [await idFor('viewer'), await idFor('stranger'), await idFor('owner')]) {
+    expect((await get(app, '/api/ai/status', await idFor('stranger'))).status).toBe(403);
+    for (const jws of [await idFor('viewer'), await idFor('owner')]) {
       const res = await get(app, '/api/ai/status', jws);
       expect(res.status).toBe(200);
       assertRedacted(await res.text());
@@ -885,16 +898,9 @@ describe('legacy single-user (unclaimed) agent path is unaffected', () => {
   });
 });
 
-// ── Paid-inference gate: a guest must not drive a paid engine (N6) ────────────
-//
-// On a CLAIMED (multi-user, network-exposable) instance with `guestAccess='write'`,
-// an anonymous guest passes the request gate and could otherwise drive a PAID /
-// hosted engine (openai/claude — billed per token) → cost / DoS. The generation
-// routes must require a verified principal when the configured provider is paid,
-// while leaving free/local providers, authenticated users, and the legacy
-// (unclaimed, loopback-only) single-user path untouched.
+// ── AI costs the library's owner money or computing power, so it is for the owner and members ──
 
-describe('paid-provider inference is gated for guests on a claimed instance (N6)', () => {
+describe('AI that runs a model is for the owner and members', () => {
   // A scripted agent engine so an ALLOWED run resolves instantly (no network to a
   // hosted provider); the gate keys off the CONFIGURED provider, not the run.
   const aiWith = async (provider: AiProvider): Promise<ScriptedAi> => {
@@ -986,7 +992,8 @@ describe('paid-provider inference is gated for guests on a claimed instance (N6)
     };
     const app = appWith({ai});
     const owner = await idFor('owner');
-    const other = await idFor('stranger');
+    await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
+    const other = await idFor('viewer');
     const start = (replyId: string) => post(app, '/api/agent/chat', {replyId, messages: [{role: 'user', content: 'go'}]}, owner);
     const cancel = async (cancelReplyId: string, actor = owner) => {
       const res = await post(app, '/api/agent/chat', {cancelReplyId}, actor);
@@ -1012,34 +1019,112 @@ describe('paid-provider inference is gated for guests on a claimed instance (N6)
     expect((await store.listPages()).some(page => page.name === 'Cancelled')).toBe(false);
   });
 
-  it('an anonymous guest is denied (403) when a paid provider (claude) is configured', async () => {
+  const person = async (sub: string) => ({[IDENTITY_HEADER]: await idFor(sub)});
+  /** Everybody who may come to a library, with whether AI works for them. */
+  const everybody = async (): Promise<Array<[who: string, allowed: boolean, headers: Record<string, string>]>> => {
     await claim();
-    const app = appWith({ai: await aiWith('claude')});
-    expect((await chat(app)).status).toBe(403);
+    await store.updateInstanceConfig({guestAccess: 'write'});
+    await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
+    await store.addMember({subject: `${ISS}#admin`, role: 'admin', status: 'active'});
+    await store.addMember({subject: `${ISS}#invited`, role: 'viewer', status: 'invited'});
+    const shared = (await store.upsertPage({name: 'Shared', data: snapshot()})).id;
+    await store.setPageAcl(shared, {subject: `${ISS}#shared`, level: 'write'});
+    return [
+      ['the owner', true, await person('owner')], ['an admin', true, await person('admin')], ['a viewer', true, await person('viewer')],
+      ['the app on this computer', true, LOCAL_OWNER_HEADERS],
+      ['somebody signed in', false, await person('stranger')], ['somebody invited', false, await person('invited')],
+      ['somebody with a shared page', false, await person('shared')], ['a guest who may write', false, {}],
+    ];
+  };
+
+  it.each(['claude', 'mock'] as const)('AI with %s is for the owner and members', async (provider) => {
+    const people = await everybody();
+    const app = appWith({ai: await aiWith(provider), localOwnerSecret: LOCAL_OWNER_SECRET});
+    const bodies = {
+      '/api/agent/chat': {messages: [{role: 'user', content: 'hi'}]}, '/api/ai/generate': {}, '/api/ai/complete': {}, '/api/ai/tasks': {}, '/api/ai/transcribe': {},
+    };
+    for (const [who, allowed, headers] of people) {
+      for (const [path, body] of Object.entries(bodies)) {
+        const res = await post(app, path, body, undefined, headers);
+        const said = await res.text();
+        if (allowed) expect(res.status, `${who} ${path}`).not.toBe(403);
+        else expect([res.status, said], `${who} ${path}`).toEqual([403, expect.stringContaining('Only the owner and members of this library can use AI here.')]);
+      }
+      const status = (await app.request('/api/ai/status', {headers: {'X-OpenBook-Client': '1', ...headers}})).status;
+      expect(status, who).toBe(allowed ? 200 : who === 'a guest who may write' ? 401 : 403);
+    }
   });
 
-  it('a paid provider stays open to an authenticated (owner) user', async () => {
-    await claim();
-    const app = appWith({ai: await aiWith('claude')});
-    const res = await chat(app, await idFor('owner'));
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain('"done":true');
+  it('only for them a search runs a model', async () => {
+    const page = (await store.upsertPage({name: 'Numbat', data: snapshot()})).id;
+    await store.setPageVisibility(page, 'public');
+    const ai = await aiWith('mock');
+    const asked = vi.fn(async (texts: string[]) => texts.map(() => [1]));
+    (ai as unknown as {engine: {embed: typeof asked}}).engine.embed = asked;
+    const app = appWith({ai, localOwnerSecret: LOCAL_OWNER_SECRET});
+    for (const [who, allowed, headers] of await everybody()) {
+      const found = await (await post(app, '/api/ai/search', {query: 'numbat'}, undefined, headers)).json() as {mode: string; results: Array<{pageId: string}>};
+      expect([who, found.mode, found.results.map(({pageId}) => pageId)]).toEqual([who, allowed ? 'hybrid' : 'lexical', [page]]);
+      expect(asked.mock.calls.length > 0, who).toBe(allowed);
+      asked.mockClear();
+    }
   });
 
-  it('a free/local provider (mock) stays open to a guest', async () => {
+  it('settings of another type are a mistake of whoever sends them', async () => {
     await claim();
-    const app = appWith({ai: await aiWith('mock')});
-    const res = await chat(app);
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain('"done":true');
+    const ai = aiService();
+    const app = appWith({ai});
+    for (const odd of [{model: ['m']}, {providers: {openai: {model: ['m']}}}, {providers: {claude: {baseUrl: 1}}}, {providers: {openai: {apiKey: {}}}}]) {
+      expect((await put(app, '/api/ai/config', {provider: 'openai', ...odd}, await idFor('owner'))).status).toBe(400);
+    }
+    expect((await ai.getConfig()).provider).toBe('off');
   });
 
-  it('the sibling generation routes (generate/complete/tasks) are paid-gated for guests too', async () => {
+  it.each(['mlx', 'llama'] as const)('a search starts no %s model, and uses one that runs', async (provider) => {
     await claim();
-    const app = appWith({ai: await aiWith('openai')});
-    expect((await post(app, '/api/ai/generate', {prompt: 'x'})).status).toBe(403);
-    expect((await post(app, '/api/ai/complete', {text: 'x'})).status).toBe(403);
-    expect((await post(app, '/api/ai/tasks', {goal: 'x'})).status).toBe(403);
+    const page = (await store.upsertPage({name: 'Numbat', data: snapshot()})).id;
+    const Engine = provider === 'mlx' ? MlxEngine : LlamaEngine;
+    const ready = vi.spyOn(Engine.prototype, 'ensureReady').mockResolvedValue();
+    const running = vi.spyOn(Engine.prototype, 'running').mockResolvedValue(false);
+    const embed = vi.spyOn(Engine.prototype, 'embed').mockImplementation(async (texts) => texts.map(() => [1]));
+    try {
+      const ai = aiService();
+      await ai.setConfig({provider, providers: {[provider]: {model: 'm'}}});
+      const app = appWith({ai});
+      const search = async () => (await post(app, '/api/ai/search', {query: 'numbat'}, await idFor('owner'))).json();
+      expect(await search()).toMatchObject({mode: 'lexical', results: [{pageId: page}]});
+      expect([ready.mock.calls, embed.mock.calls]).toEqual([[], []]);
+      running.mockResolvedValue(true);
+      expect(await search()).toMatchObject({mode: 'hybrid', results: [{pageId: page}]});
+    } finally {
+      for (const spy of [ready, running, embed]) spy.mockRestore();
+    }
+  });
+
+  it('for an agent it is up to who made its token, as they are now', async () => {
+    await claim();
+    const agent = (sub: string) => store.mayUseAi({...principal(sub), verifiedVia: 'pat'});
+    const member = await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
+    expect([await agent('owner'), await agent('viewer'), await agent('stranger')]).toEqual([true, true, false]);
+    await store.removeMember(member.id);
+    expect(await agent('viewer')).toBe(false);
+  });
+
+  it('asking how AI is doing starts no program and loads no model', async () => {
+    const start = vi.spyOn(MlxEngine.prototype as unknown as {spawnServer: () => Promise<void>}, 'spawnServer').mockRejectedValue(new Error('started'));
+    const load = vi.spyOn(LlamaEngine.prototype, 'ensureReady').mockRejectedValue(new Error('loaded'));
+    try {
+      const ai = aiService();
+      const app = appWith({ai});
+      for (const provider of ['mlx', 'llama'] as const) {
+        await ai.setConfig({provider, providers: {mlx: {model: 'm', baseUrl: 'http://127.0.0.1:9'}, llama: {model: 'm'}}});
+        expect((await get(app, '/api/ai/status')).status).toBe(200);
+      }
+      expect([start.mock.calls, load.mock.calls]).toEqual([[], []]);
+    } finally {
+      start.mockRestore();
+      load.mockRestore();
+    }
   });
 
   it('legacy single-user (unclaimed) is unaffected — a guest may still use a paid provider', async () => {
@@ -1052,21 +1137,190 @@ describe('paid-provider inference is gated for guests on a claimed instance (N6)
   });
 });
 
-// ── ai/search is paid-gated too: it embeds the query on a paid engine ─────────
-//
-// `ai/search` runs hybrid ranking by EMBEDDING the query (+ lexical candidates)
-// whenever the engine can embed — for the paid `openai` provider that's a billed
-// `/v1/embeddings` call — so an anonymous guest on a claimed instance could drive
-// paid embeddings (the same billing-abuse class N6 closed for generation). The
-// gate is ADDITIVE to the per-principal read filtering, which must still hold for
-// the free path.
+describe('a local model is the one saved in the settings', () => {
+  const config = (model: string, more = {}) => ({provider: 'mock', providers: {mlx: {model}, llama: {model}}, ...more});
+  const withSaved = async (more = {}) => {
+    await claim();
+    const app = appWith({ai: aiService(), localOwnerSecret: LOCAL_OWNER_SECRET, appStarted: true});
+    expect((await put(app, '/api/ai/config', config('saved', more), undefined, LOCAL_OWNER_HEADERS)).status).toBe(200);
+    return app;
+  };
+  beforeEach(() => store.addMember({subject: `${ISS}#someone`, role: 'viewer', status: 'active'}));
+  const savedModel = async () => (await aiService().getConfig()).providers?.mlx?.model;
 
-describe('paid-provider search is gated for guests on a claimed instance (N6)', () => {
+  it.each([['mlx', MlxEngine], ['llama', LlamaEngine]] as const)('a chat runs the saved %s model and no other', async (provider, Engine) => {
+    const made: unknown[] = [];
+    const ready = vi.spyOn(Engine.prototype, 'ensureReady').mockImplementation(async function (this: object) {
+      made.push(Object.entries(this).find(([name]) => name === 'mlxModel' || name === 'modelFile')?.[1]);
+      throw new Error('not in this test');
+    });
+    const chat = async (app: ReturnType<typeof appWith>, body: object, jws?: string, headers?: Record<string, string>) => {
+      const res = await post(app, '/api/agent/chat', {messages: [{role: 'user', content: 'hi'}], ...body}, jws, headers);
+      return res.text();
+    };
+    try {
+      const app = await withSaved();
+      const everybody: Array<[jws?: string, headers?: Record<string, string>]> =
+        [[await idFor('owner')], [await idFor('someone')], [undefined, LOCAL_OWNER_HEADERS]];
+      for (const who of everybody) {
+        expect(await chat(app, {provider, model: 'another'}, ...who)).toContain('Only the local model saved in Settings');
+        expect(made).toEqual([]);
+        for (const model of ['saved', undefined]) await chat(app, {provider, model}, ...who);
+        expect(made.splice(0)).toEqual(['saved', 'saved']);
+      }
+      // The same when it is what every chat uses, and the request names only a model.
+      const usual = await withSaved({provider});
+      expect(await chat(usual, {model: 'another'}, await idFor('owner'))).toContain('Only the local model saved in Settings');
+      expect(made).toEqual([]);
+    } finally {
+      ready.mockRestore();
+    }
+  });
+
+  it('only the person at the library\'s computer changes the MLX model', async () => {
+    const app = await withSaved();
+    const owner = await idFor('owner');
+    const res = await put(app, '/api/ai/config', config('another', {effort: 'high'}), owner);
+    expect(res.status).toBe(403);
+    expect((await res.json() as {error: string}).error).toBe('Change this in the OpenBook app on the computer with the library.');
+    expect((await put(app, '/api/ai/config', {provider: 'mlx', providers: {mlx: {model: 'another'}}}, owner)).status).toBe(403);
+    expect((await put(app, '/api/ai/config', config(''), owner)).status).toBe(403);
+    expect(await savedModel()).toBe('saved');
+    const changeIn = async (jws?: string, headers?: Record<string, string>) =>
+      (await (await get(app, '/api/ai/status', jws, headers)).json() as {changeIn?: string}).changeIn;
+    expect([await changeIn(owner), await changeIn(undefined, LOCAL_OWNER_HEADERS)]).toEqual(['app', undefined]);
+    // The rest of the settings stays the owner's from anywhere.
+    expect((await put(app, '/api/ai/config', config('saved', {effort: 'high'}), owner)).status).toBe(200);
+    expect((await put(app, '/api/ai/config', {provider: 'mlx'}, owner)).status).toBe(200);
+    expect(await savedModel()).toBe('saved');
+    expect((await put(app, '/api/ai/config', config('another'), owner, LOCAL_OWNER_HEADERS)).status).toBe(200);
+    expect(await savedModel()).toBe('another');
+  });
+
+  it.each([
+    ['openai', 'http://127.0.0.1:9', false], ['openai', '', false], ['openai', 'https://ai.example', true],
+    ['claude', 'http://127.0.0.1:9', false], ['claude', '', true],
+  ] as const)('a chat with %s at "%s" may name another model: %s', async (provider, baseUrl, anybody) => {
+    const made: unknown[] = [];
+    const Engine = provider === 'openai' ? OpenAiCompatEngine : AnthropicEngine;
+    const ready = vi.spyOn(Engine.prototype, 'ensureReady').mockImplementation(async function (this: object) {
+      made.push((this as {model: string}).model);
+      throw new Error('not in this test');
+    });
+    try {
+      const app = await withSaved({providers: {[provider]: {baseUrl, model: 'saved'}}});
+      const chat = async (model: string | undefined, jws?: string, headers?: Record<string, string>) =>
+        (await post(app, '/api/agent/chat', {messages: [{role: 'user', content: 'hi'}], provider, model}, jws, headers)).text();
+      const refusal = 'Only the local model saved in Settings';
+      for (const who of ['owner', 'someone']) {
+        const said = await chat('another', await idFor(who));
+        if (anybody) expect(said).not.toContain(refusal);
+        else expect(said).toContain(refusal);
+        expect(made.splice(0)).toEqual(anybody ? ['another'] : []);
+        for (const model of ['saved', undefined]) await chat(model, await idFor(who));
+        expect(made.splice(0)).toEqual(['saved', 'saved']);
+      }
+      await chat('another', undefined, LOCAL_OWNER_HEADERS);
+      expect(made).toEqual(['another']);
+    } finally {
+      ready.mockRestore();
+    }
+  });
+
+  it('only the person at the library\'s computer chooses an address that isn\'t https, or a model there', async () => {
+    const local = 'http://127.0.0.1:11434';
+    const app = await withSaved({providers: {openai: {baseUrl: local, model: 'saved'}}});
+    const owner = await idFor('owner');
+    const save = async (settings: object, headers: Record<string, string> = {}, provider = 'openai') =>
+      (await put(app, '/api/ai/config', {provider: 'mock', providers: {[provider]: settings}}, owner, headers)).status;
+    expect(await save({baseUrl: local, model: 'another'})).toBe(403);
+    for (const baseUrl of ['http://10.0.0.1', '', ' ', 'httpsx://ai.example']) expect(await save({baseUrl, model: 'saved'})).toBe(403);
+    expect(await save({baseUrl: 'http://127.0.0.1:9'}, {}, 'claude')).toBe(403);
+    expect(await save({baseUrl: 'http://127.0.0.1:9'}, {}, 'mlx')).toBe(403);
+    expect((await aiService().getConfig()).providers?.openai).toMatchObject({baseUrl: local, model: 'saved'});
+    // Unchanged it stays, and a service elsewhere is the owner's choice from anywhere.
+    expect(await save({baseUrl: local, model: 'saved'})).toBe(200);
+    expect(await save({baseUrl: 'https://ai.example', model: 'another'})).toBe(200);
+    expect(await save({baseUrl: '', model: 'another'})).toBe(403);
+    expect(await save({model: 'claude-model'}, {}, 'claude')).toBe(200);
+    expect(await save({baseUrl: local, model: 'another'}, LOCAL_OWNER_HEADERS)).toBe(200);
+  });
+
+  it('only the person at the library\'s computer chooses a transcription address that isn\'t https, or a model there', async () => {
+    const app = await withSaved();
+    const owner = await idFor('owner');
+    const save = async (baseUrl: string, model: string, headers: Record<string, string> = {}) =>
+      (await put(app, '/api/ai/config', config('saved', {transcription: {provider: 'openai-compat', baseUrl, model}}), owner, headers)).status;
+    expect(await save('http://127.0.0.1:9', 'one')).toBe(403);
+    expect(await save('http://127.0.0.1:9', 'one', LOCAL_OWNER_HEADERS)).toBe(200);
+    expect(await save('http://127.0.0.1:9', 'another')).toBe(403);
+    expect(await save('http://127.0.0.1:9', 'one')).toBe(200);
+    // Empty is OpenAI's own.
+    for (const address of ['https://ai.example', '']) expect(await save(address, 'another')).toBe(200);
+  });
+
+  it('only the person at the library\'s computer chooses a model file outside the models folder', async () => {
+    const app = await withSaved();
+    const owner = await idFor('owner');
+    const save = async (model: string, headers: Record<string, string> = {}) =>
+      (await put(app, '/api/ai/config', {provider: 'mock', providers: {llama: {model}}}, owner, headers)).status;
+    const models = join(dir, 'models');
+    expect(await save('not-there-yet.gguf')).toBe(200); // not even the folder
+    mkdirSync(join(models, 'more'), {recursive: true});
+    writeFileSync(join(dir, 'outside.gguf'), '');
+    writeFileSync(join(models, 'inside.gguf'), '');
+    symlinkSync(join(dir, 'outside.gguf'), join(models, 'link.gguf'));
+    symlinkSync(join(dir, 'nothing.gguf'), join(models, 'dangling.gguf'));
+    symlinkSync(dir, join(models, 'folder'));
+    symlinkSync(join(models, 'inside.gguf'), join(models, 'same.gguf'));
+    const outside = ['../outside.gguf', 'more/../../outside.gguf', '..', join(dir, 'outside.gguf'), join(models, 'inside.gguf'), 'link.gguf', 'dangling.gguf', 'folder/outside.gguf', 'folder/new.gguf'];
+    for (const name of outside) expect(await save(name), name).toBe(403);
+    for (const name of ['inside.gguf', 'more/new.gguf', 'same.gguf', '..name.gguf']) expect(await save(name), name).toBe(200);
+    expect(await save('../outside.gguf', LOCAL_OWNER_HEADERS)).toBe(200);
+    expect(await save('../outside.gguf')).toBe(200); // unchanged
+  });
+
+  it('without the app the owner chooses all of it, but not through the web address', async () => {
+    await claim();
+    const app = appWith({ai: aiService()});
+    const owner = await idFor('owner');
+    for (const providers of [{openai: {baseUrl: 'http://ollama:11434', model: 'm'}}, {mlx: {model: 'm'}}]) {
+      const res = await put(app, '/api/ai/config', {provider: 'mock', providers}, owner, FORWARDED_HEADERS);
+      expect(res.status).toBe(403);
+      expect((await res.json() as {error: string}).error).toMatch(/Change this on the computer with the library\.$/);
+      expect((await put(app, '/api/ai/config', {provider: 'mock', providers}, await idFor('someone'))).status).toBe(403);
+      expect((await put(app, '/api/ai/config', {provider: 'mock', providers}, owner)).status).toBe(200);
+    }
+  });
+
+  it('without a saved MLX model none is started, but a server that runs already is used', async () => {
+    const real = {platform: process.platform, arch: process.arch};
+    Object.defineProperties(process, {platform: {value: 'darwin'}, arch: {value: 'arm64'}});
+    const asked = vi.fn(async (): Promise<Response> => { throw new Error('not there'); });
+    vi.stubGlobal('fetch', asked);
+    try {
+      await expect(new MlxEngine('http://127.0.0.1:9', ' ', true).ensureReady()).rejects.toThrow('Choose an MLX model in Settings → AI.');
+      asked.mockResolvedValue(new Response('{}'));
+      await new MlxEngine('http://127.0.0.1:9', '', true).ensureReady();
+    } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperties(process, {platform: {value: real.platform}, arch: {value: real.arch}});
+    }
+  });
+
+  it('a model saved for another provider doesn\'t become the MLX one', async () => {
+    await claim();
+    const app = appWith({ai: aiService(), localOwnerSecret: LOCAL_OWNER_SECRET, appStarted: true});
+    const owner = await idFor('owner');
+    expect((await put(app, '/api/ai/config', {provider: 'claude', model: 'a-name'}, owner)).status).toBe(200);
+    expect((await put(app, '/api/ai/config', {provider: 'mlx', model: 'a-name'}, owner)).status).toBe(403);
+  });
+});
+
+describe('search by meaning is for them too, and search itself for everybody', () => {
   const TOKEN = 'pangolinql';
 
-  // A free engine is in-process; the paid `openai` engine points at a dead port so
-  // an ALLOWED run never makes a real embeddings call (empty index ⇒ no embed) —
-  // the gate keys off the CONFIGURED provider, not the run.
+  // `openai` points at a dead port, so nothing reaches a real service.
   const aiWith = async (provider: AiProvider): Promise<ScriptedAi> => {
     const ai = new ScriptedAi(db, join(dir, 'models'));
     ai.scripted = scriptEngine('list_pages', {});
@@ -1080,19 +1334,13 @@ describe('paid-provider search is gated for guests on a claimed instance (N6)', 
   const search = (app: ReturnType<typeof appWith>, jws?: string) =>
     post(app, '/api/ai/search', {query: TOKEN, limit: 25}, jws);
 
-  it('an anonymous guest is denied (403) when a paid provider (openai) is configured', async () => {
+  it('works for a guest and the owner with a paid provider', async () => {
     await claim();
     const app = appWith({ai: await aiWith('openai')});
-    expect((await search(app)).status).toBe(403); // claimed + paid + guest → 403
+    for (const jws of [undefined, await idFor('owner')]) expect((await search(app, jws)).status).toBe(200);
   });
 
-  it('a paid provider stays open to a verified (owner) user', async () => {
-    await claim();
-    const app = appWith({ai: await aiWith('openai')});
-    expect((await search(app, await idFor('owner'))).status).toBe(200);
-  });
-
-  it('a free/local provider (mock) stays open to a guest AND is still read-filtered', async () => {
+  it('shows a guest only the pages they can read', async () => {
     await claim();
     const pub = (await store.upsertPage({name: `${TOKEN}-public-${seq}`, data: snapshot()})).id;
     const restr = (await store.upsertPage({name: `${TOKEN}-restricted-${seq}`, data: snapshot()})).id;
@@ -1102,8 +1350,6 @@ describe('paid-provider search is gated for guests on a claimed instance (N6)', 
     const res = await search(app); // guest
     expect(res.status).toBe(200);
     const ids = ((await res.json()) as {results: Array<{pageId: string}>}).results.map((r) => r.pageId);
-    // Free provider ⇒ no paid gate; the additive read filter still hides the
-    // restricted page from the guest while surfacing the public one.
     expect(ids).toContain(pub);
     expect(ids).not.toContain(restr);
   });

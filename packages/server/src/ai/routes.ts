@@ -1,15 +1,16 @@
-import {Hono, type Context} from 'hono';
+import {type Context, type Hono} from 'hono';
 import {HTTPException} from 'hono/http-exception';
 import {streamSSE} from 'hono/streaming';
-import {API, isPaidProvider, providerSettings, snapshotText, textPart, textPartNote, webSourceNote, type AgentChatMessage, type AiConfig, type AiEffort, type AiPricingTable, type AiProvider, type AiSkill, type McpClientConfig, type McpServerConfig, type PluginAgentTool, type Principal} from '@book.dev/sdk';
+import {API, providerSettings, snapshotText, textPart, textPartNote, webSourceNote, type AgentChatMessage, type AiConfig, type AiEffort, type AiPricingTable, type AiProvider, type AiSkill, type McpClientConfig, type McpServerConfig, type PluginAgentTool, type Principal} from '@book.dev/sdk';
 import {DatabaseRevisionConflictError, type PageStore} from '../store';
 import type {AppEnv} from '../appEnv';
-import {isLocalInstanceOwner, requireAuthenticatedRead, requireCreate, requireInstanceAdmin, requireInstanceOwner} from '../access';
+import {isLocalInstanceOwner, mayUseAi, requireAi, requireAuthenticatedRead, requireCreate, requireInstanceAdmin, requireInstanceOwner} from '../access';
 import {ReplyCancellation} from './replyCancellation';
 import {AgentRunner, type AgentMessage} from './agent';
 import {PendingApprovals} from './approvals';
-import {ModelDownloadConfigError, TranscriptionConfigError, type AiService} from './service';
+import {ElsewhereRefused, ModelDownloadConfigError, TranscriptionConfigError, type AiService} from './service';
 import {McpConfigError, type ExternalAgentTool, type McpClientManager} from './mcpClients';
+import {fromElsewhere} from '../elsewhere';
 import {FixedWindowLimiter, clientIpKey} from '../agentTokens';
 import {LocalTranscriptionBusyError} from './whisper';
 import type {TokenUsage} from './providers';
@@ -28,7 +29,15 @@ const LOCAL_TRANSCRIPTION_RATE_WINDOW_MS = 60_000;
  * generate / complete / agent-turn writes ONE row through it. Best-effort — a
  * logging failure never breaks the request.
  */
-export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore, onPagesChanged?: () => Promise<void>, aiUsage?: AiUsageLog, mcp?: McpClientManager, shutdown?: AbortSignal): void {
+export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore, onPagesChanged?: () => Promise<void>, aiUsage?: AiUsageLog, mcp?: McpClientManager, shutdown?: AbortSignal, appStarted = false): void {
+  /** Where a caller who isn't at the library's computer is sent. Without the app the server can't
+   *  tell who is, so there it is its owner, unless they come through the web address. */
+  const changeIn = (c: Context<AppEnv>): 'app' | 'computer' | undefined =>
+    isLocalInstanceOwner(c) || (!appStarted && !fromElsewhere(c)) ? undefined : appStarted ? 'app' : 'computer';
+  const elsewhere = (c: Context<AppEnv>): string | undefined => {
+    const where = changeIn(c);
+    return where && `Change this ${where === 'app' ? 'in the OpenBook app ' : ''}on the computer with the library.`;
+  };
   const localTranscriptionLimiter = new FixedWindowLimiter(LOCAL_TRANSCRIPTION_RATE_LIMIT, LOCAL_TRANSCRIPTION_RATE_WINDOW_MS);
   /**
    * Log a single generate/complete usage row against the effective provider/model.
@@ -51,13 +60,14 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // the anon viewer surface just don't render — every client call site already
     // degrades on a rejected `aiStatus()` (AgentPanel/AiBridgeHost/AiSettings catch it).
     await requireAuthenticatedRead(c, store);
+    await requireAi(c, store); // so that the page offers AI to nobody else
     // The instance's PAID-PROVIDER API KEYS never leave the server. Inference runs
     // entirely server-side, so NO client (writer/owner/loopback included) needs the
     // key — returning it only widens the leak surface. We strip every stored key for
     // EVERY principal and swap in an `apiKeySet` flag, so the settings form can show
     // a "key set" state and write a replacement without ever holding the secret.
     const status = await ai.status(await store.listablePageIds(c.get('principal')));
-    return c.json({...status, config: redactAiConfig(status.config)});
+    return c.json({...status, config: redactAiConfig(status.config), changeIn: changeIn(c)});
   });
 
   app.put(API.aiConfig, async (c) => {
@@ -69,6 +79,11 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     if (!['off', 'mock', 'llama', 'mlx', 'openai', 'claude'].includes(body.provider)) {
       return c.json({error: `Unknown provider: ${String(body.provider)}`}, 400);
     }
+    const odd = (one: unknown): boolean => {
+      const {baseUrl, model, apiKey} = (one ?? {}) as Record<string, unknown>;
+      return [baseUrl, model, apiKey].some((value) => value != null && typeof value !== 'string');
+    };
+    if ([body, ...Object.values(body.providers ?? {})].some(odd)) return c.json({error: 'Invalid AI configuration'}, 400);
     if (body.transcription !== undefined) {
       const audio = body.transcription;
       if (!audio || !['off', 'local', 'openai-compat'].includes(audio.provider)
@@ -89,7 +104,12 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // (see `AiService.setConfig`), so returning the saved config raw would hand a
     // previously-stored key back to the writer that just blanked the field. The key
     // never leaves the server — the client uses `apiKeySet`, not the value.
-    return c.json(redactAiConfig(await ai.setConfig(body)));
+    try {
+      return c.json(redactAiConfig(await ai.setConfig(body, elsewhere(c))));
+    } catch (err) {
+      if (err instanceof ElsewhereRefused) return c.json({error: err.message}, 403);
+      throw err;
+    }
   });
 
   app.post(API.aiIndex, async (c) => {
@@ -104,20 +124,15 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
   app.post(API.aiSearch, async (c) => {
     const {query, limit} = (await c.req.json()) as {query?: string; limit?: number};
     if (!query?.trim()) return c.json({results: [], mode: 'lexical'});
-    // Paid-inference gate (N6): hybrid search EMBEDS the query (+ lexical candidates)
-    // on a paid engine — openai's `/v1/embeddings`, billed per call — so an anonymous
-    // guest on a claimed instance could otherwise drive paid embeddings (the same
-    // billing-abuse class the generation routes close). Require a verified principal
-    // when the configured provider is paid. This is ADDITIVE to the per-principal read
-    // filtering below (cost control), not a replacement for it.
-    await requirePaidInferenceAccess(c, store, (await ai.getConfig()).provider);
-    return c.json(await ai.search(query, Math.min(Math.max(limit ?? 8, 1), 25), () => store.listablePageIds(c.get('principal'))));
+    // Everybody may search what they can read. Ranking by meaning runs a model, so that part
+    // is only for those who may use AI.
+    return c.json(await ai.search(query, Math.min(Math.max(limit ?? 8, 1), 25), () => store.listablePageIds(c.get('principal')), undefined, await mayUseAi(c, store)));
   });
 
   app.post(API.aiTasks, async (c) => {
+    await requireAi(c, store);
     const {goal, context} = (await c.req.json()) as {goal?: string; context?: string};
     if (!goal?.trim()) return c.json({error: 'goal is required'}, 400);
-    await requirePaidInferenceAccess(c, store, (await ai.getConfig()).provider);
     try {
       return c.json(await ai.tasks(goal, context));
     } catch (err) {
@@ -126,9 +141,9 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
   });
 
   app.post(API.aiGenerate, async (c) => {
+    await requireAi(c, store);
     const {prompt, system, maxTokens} = (await c.req.json()) as {prompt?: string; system?: string; maxTokens?: number};
     if (!prompt?.trim()) return c.json({error: 'prompt is required'}, 400);
-    await requirePaidInferenceAccess(c, store, (await ai.getConfig()).provider);
     const principal = c.get('principal');
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
@@ -153,8 +168,8 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
   });
 
   app.post(API.aiComplete, async (c) => {
+    await requireAi(c, store);
     const {text, instruction} = (await c.req.json()) as {text?: string; instruction?: string};
-    await requirePaidInferenceAccess(c, store, (await ai.getConfig()).provider);
     const principal = c.get('principal');
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
@@ -178,6 +193,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
   });
 
   app.post(API.aiTranscribe, async (c) => {
+    await requireAi(c, store);
     const body = await c.req.json().catch(() => null) as {assetId?: unknown; pageId?: unknown} | null;
     if (typeof body?.assetId !== 'string' || typeof body.pageId !== 'string' || !body.assetId || !body.pageId) {
       return c.json({error: 'assetId and pageId are required'}, 400);
@@ -195,7 +211,6 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     if (!asset) return c.json({error: 'asset not found'}, 404);
     try {
       const {engine, provider, model} = await ai.transcriptionBackend();
-      await requirePaidInferenceAccess(c, store, provider === 'openai-compat' ? 'openai' : 'off');
       if (provider === 'local' && localTranscriptionLimiter.exceeded(clientIpKey(c))) {
         c.header('Retry-After', String(LOCAL_TRANSCRIPTION_RATE_WINDOW_MS / 1000));
         return c.json({error: 'Too many local transcription requests. Please retry shortly.'}, 429);
@@ -217,8 +232,10 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
 
   app.post(API.aiModelDownload, async (c) => {
     // Fetches a caller-supplied URL onto the server's disk (SSRF + disk-fill
-    // surface) — only the trusted instance owner may supply it.
+    // surface) — only the trusted instance owner may supply it, at the library's computer.
     await requireInstanceOwner(c, store);
+    const error = elsewhere(c);
+    if (error) return c.json({error}, 403);
     const {url} = (await c.req.json().catch(() => ({}))) as {url?: string};
     try {
       return c.json(await ai.startDownload(url));
@@ -234,6 +251,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
   // each step (tool call, tool result, reasoning, proposals, final answer) as
   // its own SSE frame.
   app.post(API.agentChat, async (c) => {
+    await requireAi(c, store);
     const body = (await c.req.json().catch(() => ({}))) as {
       replyId?: string;
       cancelReplyId?: string;
@@ -263,12 +281,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     const signal = AbortSignal.any([c.req.raw.signal, abort.signal, ...(shutdown ? [shutdown] : [])]);
     // Fall back to the configured defaults when the request omits them.
     const config = await ai.getConfig();
-    // Paid-inference gate (N6): an anonymous guest must not drive a paid/hosted
-    // engine on a claimed instance. Check the EFFECTIVE provider — the
-    // per-conversation override if present, else the configured default — so an
-    // override to openai/claude is fenced too, while a free override stays open.
-    await requirePaidInferenceAccess(c, store, body.provider ?? config.provider);
-    // Reuse the chat POST so the library, identity and provider gates above
+    // Reuse the chat POST so the library, identity and member gates above
     // are identical. Old servers simply reject a request with no messages.
     const principal = c.get('principal');
     const replies = repliesByKind[principal.kind];
@@ -323,7 +336,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
         }
 
         // Per-conversation engine override (the agent drawer's provider/model pickers).
-        const engineOverride = body.provider || body.model ? {provider: body.provider, model: body.model} : undefined;
+        const engineOverride = body.provider || body.model ? {provider: body.provider, model: body.model, atComputer: isLocalInstanceOwner(c)} : undefined;
         const answering = body.answering === 'approval' || body.answering === 'question' ? body.answering : undefined;
         // An older app names no page: its permission covers the one it is about, not every page.
         const directEditPageId = body.directEditPageId ?? (answering ? undefined : body.pageId);
@@ -496,34 +509,6 @@ function redactAiConfig(config: AiConfig): AiConfig {
     ) as AiConfig['providers'];
   }
   return redacted;
-}
-
-/**
- * Paid-inference gate (N6). The generation routes (`agent/chat`, `tasks`,
- * `generate`, `complete`) all run the inference engine. When that engine is a
- * PAID / hosted provider ({@link isPaidProvider} — openai/claude bill per token
- * and send content off-box, unlike the free in-process off/mock/llama/mlx), an
- * anonymous guest must not be able to drive it: on a CLAIMED (multi-user,
- * network-exposable) instance a `guestAccess='write'` guest otherwise passes the
- * request gate and could rack up inference cost (a billing-abuse / DoS vector).
- * So for a paid engine we require a verified principal — a `jws` user or the
- * loopback owner (`local`).
- *
- * Deliberately left open (no regression):
- *  - free / local providers (off/mock/llama/mlx) — anyone, as today;
- *  - a legacy single-user (UNCLAIMED) instance — loopback-only by the §2.6
- *    exposure invariant, so there is no remote guest to fence out;
- *  - any authenticated user (jws/local).
- */
-async function requirePaidInferenceAccess(c: Context<AppEnv>, store: PageStore, provider: AiProvider): Promise<void> {
-  if (!isPaidProvider(provider)) return;
-  const principal = c.get('principal');
-  if (principal.verifiedVia === 'jws' || principal.verifiedVia === 'local') return;
-  // An unauthenticated (guest / unverified) caller may use paid inference only on
-  // a legacy unclaimed instance; once claimed, sign-in is required.
-  const {ownerSubject} = await store.getInstanceConfig();
-  if (ownerSubject === undefined) return;
-  throw new HTTPException(403, {message: 'sign in to use the hosted AI provider on this instance'});
 }
 
 /** Read agent tools declared by enabled plugins (from the stored manifests). */

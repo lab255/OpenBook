@@ -123,7 +123,7 @@ export function isAuthenticatedPrincipal(c: Ctx): boolean {
 /**
  * Gate a READ route to an {@link isAuthenticatedPrincipal}, 401ing an anonymous
  * guest / lapsed caller — BUT keep the legacy single-user (UNCLAIMED, loopback-only
- * by the §2.6 exposure invariant) path open, exactly like the paid-inference gate:
+ * by the §2.6 exposure invariant) path open:
  * with no owner claimed there is no remote guest to fence, and the loopback owner
  * must keep reading its own instance. For identity-infrastructure metadata a claimed
  * instance must not hand to anonymous callers (GATE-7).
@@ -133,6 +133,15 @@ export async function requireAuthenticatedRead(c: Ctx, store: PageStore): Promis
   const {ownerSubject} = await store.getInstanceConfig();
   if (ownerSubject === undefined) return; // legacy unclaimed → no remote guest to fence
   throw new HTTPException(401, {message: 'sign in to view this on this instance'});
+}
+
+/** Whether this caller may use AI, which costs the library's owner money or computing power. */
+export const mayUseAi = async (c: Ctx, store: PageStore): Promise<boolean> =>
+  isLocalInstanceOwner(c) || store.mayUseAi(c.get('principal'));
+
+/** Gate everything that runs a model: for the owner and members only, whatever guests may do. */
+export async function requireAi(c: Ctx, store: PageStore): Promise<void> {
+  if (!(await mayUseAi(c, store))) throw new HTTPException(403, {message: 'Only the owner and members of this library can use AI here.'});
 }
 
 /**

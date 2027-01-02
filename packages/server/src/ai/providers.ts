@@ -4,11 +4,40 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {providerSettings, type AiConfig, type AiProvider, type AiTranscriptionResult} from '@book.dev/sdk';
 import {startProgram} from '../programs';
+import {executable} from './whisper';
 
 function deadline(signal: AbortSignal | undefined, ms: number): AbortSignal {
   const timer = AbortSignal.timeout(ms);
   return signal ? AbortSignal.any([signal, timer]) : timer;
 }
+
+/** `work`, for as long as whoever waits for it does. It goes on without them. */
+function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const gone = (): void => reject(signal!.reason);
+    if (signal?.aborted) gone();
+    signal?.addEventListener('abort', gone, {once: true});
+    work.then(resolve, reject).finally(() => signal?.removeEventListener('abort', gone));
+  });
+}
+
+/** The AI service that Settings names answers with another address. */
+class Redirected extends Error {}
+
+/** A request goes to the address in Settings and to no other, so a redirect isn't followed. */
+async function request(url: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url, {...init, redirect: 'manual'});
+  if (res.type !== 'opaqueredirect' && (res.status < 300 || res.status > 399)) return res;
+  void res.body?.cancel().catch(() => undefined);
+  throw new Redirected('The AI service sends requests on to another address. Enter that address in Settings → AI.');
+}
+
+/** For a service that may not be running: null then. */
+const reach = (url: string, init: RequestInit): Promise<Response | null> =>
+  request(url, init).catch((error: unknown) => {
+    if (error instanceof Redirected) throw error;
+    return null;
+  });
 
 /**
  * Inference engines behind one interface. Generation streams tokens;
@@ -107,6 +136,11 @@ export interface AiEngine {
   readonly kind: string;
   /** Throws (with a user-readable message) when the engine can't run. */
   ensureReady(signal?: AbortSignal): Promise<void>;
+  /** The same as far as it can be told without starting a program or loading a model. An
+   *  engine that does neither has no need for it. */
+  check?(): Promise<void>;
+  /** Whether its model runs already. An engine that starts nothing has no need for it. */
+  running?(): Promise<boolean>;
   generate(prompt: string, opts: GenerateOptions): Promise<string>;
   /**
    * Whether this engine can do native (OpenAI-style) function-calling. The
@@ -244,7 +278,7 @@ export class OpenAiCompatEngine implements AiEngine {
     form.append('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'segment');
     const base = this.baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
-    const res = await fetch(`${base}/v1/audio/transcriptions`, {
+    const res = await request(`${base}/v1/audio/transcriptions`, {
       method: 'POST',
       headers: this.apiKey ? {Authorization: `Bearer ${this.apiKey}`} : {},
       body: form,
@@ -265,7 +299,7 @@ export class OpenAiCompatEngine implements AiEngine {
   }
 
   async ensureReady(signal?: AbortSignal): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/v1/models`, {signal: deadline(signal, 3000)}).catch(() => null);
+    const res = await reach(`${this.baseUrl}/v1/models`, {signal: deadline(signal, 3000)});
     if (!res?.ok) {
       throw new Error(`No OpenAI-compatible server at ${this.baseUrl} — is it running?`);
     }
@@ -286,7 +320,7 @@ export class OpenAiCompatEngine implements AiEngine {
   async supportsTools(signal?: AbortSignal): Promise<boolean> {
     if (this.toolsSupported !== undefined) return this.toolsSupported;
     try {
-      const res = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+      const res = await request(`${this.baseUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: {'content-type': 'application/json'},
         body: JSON.stringify({
@@ -309,7 +343,7 @@ export class OpenAiCompatEngine implements AiEngine {
 
   async generate(prompt: string, opts: GenerateOptions): Promise<string> {
     const useTools = Boolean(opts.tools && opts.tools.length > 0);
-    const res = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+    const res = await request(`${this.baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: {'content-type': 'application/json'},
       body: JSON.stringify({
@@ -420,7 +454,7 @@ export class OpenAiCompatEngine implements AiEngine {
   }
 
   async embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {
-    const res = await fetch(`${this.baseUrl}/v1/embeddings`, {
+    const res = await request(`${this.baseUrl}/v1/embeddings`, {
       method: 'POST',
       headers: {'content-type': 'application/json'},
       signal,
@@ -438,9 +472,17 @@ export class OpenAiCompatEngine implements AiEngine {
 
 // ── MLX (mlx_lm.server, optionally auto-started) ─────────────────────────────
 
+const NO_LAUNCHER = 'Could not start mlx_lm.server (install with `pip install mlx-lm`).';
+
 export class MlxEngine extends OpenAiCompatEngine {
   private child: ChildProcess | null = null;
   private startedUrl: string;
+  /** Why it didn't start the last time. */
+  private startError: unknown;
+  /** The start that is under way, for everybody who waits for it. */
+  private starting: Promise<void> | null = null;
+  /** Ends what was started, and a start that is under way. */
+  private life = new AbortController();
 
   constructor(
     baseUrl: string,
@@ -452,19 +494,59 @@ export class MlxEngine extends OpenAiCompatEngine {
     this.startedUrl = baseUrl;
   }
 
-  override async ensureReady(signal?: AbortSignal): Promise<void> {
+  async running(): Promise<boolean> {
+    return super.ensureReady().then(() => true, () => false);
+  }
+
+  /** Whether the server runs. Throws when it doesn't and this can't start it. */
+  private async isRunning(signal?: AbortSignal): Promise<boolean> {
     try {
       await super.ensureReady(signal);
-      return;
+      return true;
     } catch (err) {
       signal?.throwIfAborted();
+      if (err instanceof Redirected) throw err;
+      // A server that somebody started themselves may need no name. Starting one does.
+      if (!this.mlxModel.trim()) throw new Error('Choose an MLX model in Settings → AI.');
       if (!this.autoStart || process.platform !== 'darwin' || process.arch !== 'arm64') {
         throw new Error(
           `MLX server not reachable at ${this.startedUrl}. Install it with \`pip install mlx-lm\` and run \`mlx_lm.server --model ${this.mlxModel || '<model>'}\`.`,
         );
       }
-      void err;
+      return false;
     }
+  }
+
+  async check(): Promise<void> {
+    if (await this.isRunning()) return;
+    if (this.startError) throw this.startError;
+    if (!(await executable('mlx_lm.server') ?? await executable('python3'))) throw new Error(NO_LAUNCHER);
+  }
+
+  override async ensureReady(signal?: AbortSignal): Promise<void> {
+    const life = this.life.signal;
+    if (await this.isRunning(signal)) return;
+    life.throwIfAborted();
+    // Whoever stops waiting doesn't end it for the others. A request that owns the engine does.
+    if (!this.starting) {
+      const starting = this.start(this.requestOwned && signal ? AbortSignal.any([life, signal]) : life)
+        .finally(() => { if (this.starting === starting) this.starting = null; });
+      this.starting = starting;
+    }
+    await unlessAborted(this.starting, signal);
+  }
+
+  private async start(signal: AbortSignal): Promise<void> {
+    try {
+      await this.startServer(signal);
+      this.startError = undefined;
+    } catch (error) {
+      if (!signal.aborted) this.startError = error;
+      throw error;
+    }
+  }
+
+  private async startServer(signal: AbortSignal): Promise<void> {
     await this.spawnServer(signal);
     // Model loading can take a while on first run — poll up to 60s.
     const deadline = Date.now() + 60_000;
@@ -473,8 +555,8 @@ export class MlxEngine extends OpenAiCompatEngine {
         await super.ensureReady(signal);
         return;
       } catch (e) {
-        signal?.throwIfAborted();
-        if (Date.now() > deadline || this.child?.exitCode !== null) {
+        signal.throwIfAborted();
+        if (Date.now() > deadline || !this.alive()) {
           throw new Error(`mlx_lm.server did not come up: ${e instanceof Error ? e.message : String(e)}`);
         }
         await delay(1000, undefined, {signal});
@@ -482,8 +564,12 @@ export class MlxEngine extends OpenAiCompatEngine {
     }
   }
 
-  private async spawnServer(signal?: AbortSignal): Promise<void> {
-    if (this.child) return;
+  private alive(): boolean {
+    return this.child !== null && this.child.exitCode === null && this.child.signalCode === null;
+  }
+
+  private async spawnServer(signal: AbortSignal): Promise<void> {
+    if (this.alive()) return;
     const port = Number(new URL(this.startedUrl).port || 8080);
     // `mlx_lm.server` if on PATH; fall back to `python3 -m mlx_lm server`.
     const attempts: Array<[string, string[]]> = [
@@ -491,11 +577,9 @@ export class MlxEngine extends OpenAiCompatEngine {
       ['python3', ['-m', 'mlx_lm', 'server', '--model', this.mlxModel, '--port', String(port)]],
     ];
     for (const [cmd, args] of attempts) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       try {
-        // A transient override owns its launcher. The default server belongs
-        // to the service and may already be serving other conversations.
-        const child = startProgram('localAi', cmd, args, {stdio: 'ignore', detached: false, signal: this.requestOwned ? signal : undefined});
+        const child = startProgram('localAi', cmd, args, {stdio: 'ignore', detached: false, signal});
         const failedFast = await new Promise<boolean>((resolve) => {
           const timer = setTimeout(() => resolve(false), 1500);
           child.once('error', () => {
@@ -515,11 +599,14 @@ export class MlxEngine extends OpenAiCompatEngine {
         // try the next launcher
       }
     }
-    throw new Error('Could not start mlx_lm.server (install with `pip install mlx-lm`).');
+    signal.throwIfAborted();
+    throw new Error(NO_LAUNCHER);
   }
 
   override async dispose(): Promise<void> {
-    if (this.child && this.child.exitCode === null) this.child.kill();
+    this.life.abort(new Error('The MLX server was stopped.'));
+    this.life = new AbortController();
+    this.starting = null;
     this.child = null;
   }
 }
@@ -556,8 +643,7 @@ export class LlamaEngine implements AiEngine {
     return path.join(this.modelsDir, this.modelFile);
   }
 
-  async ensureReady(signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted();
+  async check(): Promise<void> {
     if (this.model) return;
     if (this.loadError) throw new Error(this.loadError);
     if (!this.modelFile) throw new Error('No model selected — download one in Settings → AI.');
@@ -568,18 +654,35 @@ export class LlamaEngine implements AiEngine {
       // Dynamic import: node-llama-cpp is an optional native dependency. In
       // environments without it (e.g. the compiled desktop sidecar) this
       // throws and the user is pointed at the MLX/OpenAI-compatible providers.
-      const mod = (await import('node-llama-cpp')) as unknown as LlamaModules;
-      this.modules = mod;
-      this.llama = await mod.getLlama();
+      this.modules = (await import('node-llama-cpp')) as unknown as LlamaModules;
+    } catch (err) {
+      throw this.unavailable(err);
+    }
+  }
+
+  async running(): Promise<boolean> {
+    return this.model !== null;
+  }
+
+  async ensureReady(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    await this.check();
+    signal?.throwIfAborted();
+    if (this.model) return;
+    try {
+      this.llama = await this.modules!.getLlama();
       const llamaApi = this.llama as {loadModel: (o: Record<string, unknown>) => Promise<unknown>};
       signal?.throwIfAborted();
       this.model = await llamaApi.loadModel({modelPath: this.modelPath(), loadSignal: signal});
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
       signal?.throwIfAborted();
-      this.loadError = `llama.cpp engine unavailable: ${detail}`;
-      throw new Error(this.loadError);
+      throw this.unavailable(err);
     }
+  }
+
+  private unavailable(err: unknown): Error {
+    this.loadError = `llama.cpp engine unavailable: ${err instanceof Error ? err.message : String(err)}`;
+    return new Error(this.loadError);
   }
 
   async generate(prompt: string, opts: GenerateOptions): Promise<string> {
@@ -730,9 +833,7 @@ export class AnthropicEngine implements AiEngine {
       );
     }
     // The Models API is a cheap key check — it bills no tokens.
-    const res = await fetch(`${this.baseUrl}/v1/models?limit=1`, {headers: this.headers(), signal: deadline(signal, 5000)}).catch(
-      () => null,
-    );
+    const res = await reach(`${this.baseUrl}/v1/models?limit=1`, {headers: this.headers(), signal: deadline(signal, 5000)});
     if (!res) throw new Error(`Can't reach the Anthropic API at ${this.baseUrl}.`);
     if (res.status === 401) {
       throw new Error('Anthropic API key was rejected (401). Use an API key from console.anthropic.com (“sk-ant-api…”), not a Claude Code/setup-token.');
@@ -785,7 +886,7 @@ export class AnthropicEngine implements AiEngine {
     // Under adaptive, interleaved thinking is automatic and this header 400s on
     // Opus 4.7+, so never send it there.
     if (!adaptive && think) headers['anthropic-beta'] = 'interleaved-thinking-2025-05-14';
-    const res = await fetch(`${this.baseUrl}/v1/messages`, {method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal});
+    const res = await request(`${this.baseUrl}/v1/messages`, {method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal});
     if (!res.ok || !res.body) {
       const detail = await res.text().catch(() => '');
       throw new Error(`Generation failed: HTTP ${res.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`);

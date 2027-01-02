@@ -6435,6 +6435,19 @@ export class PageStore {
     return this.resolveMemberRole(principal, config); // rule 4 (roster) → admin | viewer | null
   }
 
+  /** Whether AI works for somebody: for the owner and members, also on a device that connects
+   *  directly, and for an agent by who made its token. A library without an owner has no
+   *  members yet, and is open to whoever reaches it. */
+  async mayUseAi(principal: Principal): Promise<boolean> {
+    const {full: {ownerSubject}, role, device} = await this.accessBase(principal);
+    if (principal.verifiedVia === 'device') return device === 'me' || role !== null;
+    if (ownerSubject === undefined || principal.verifiedVia === 'local') return true;
+    if (principal.verifiedVia !== 'jws' && principal.verifiedVia !== 'pat') return false;
+    if (principal.subject === ownerSubject || role !== null) return true;
+    return principal.verifiedVia === 'pat'
+      && (await this.db.query('SELECT 1 FROM members WHERE status = \'active\' AND subject = $1', [principal.subject])).length > 0;
+  }
+
   /** A page's stored audience scope plus its independent discovery posture, or
    *  `null` when the page doesn't exist. */
   async getPageVisibility(pageId: string, principal?: Principal): Promise<PageVisibilitySettings | null> {

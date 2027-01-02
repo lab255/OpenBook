@@ -187,6 +187,8 @@ class AiConfigQueue {
         error = e instanceof Error ? e.message : String(e);
         // The server can quote what it refused, and a key must never be on screen.
         if (!accepted && carriesKey(sent)) error = t('ai.saveLost');
+        // Something changed elsewhere may be why: the next save starts from what there is now.
+        if (!accepted && !left && !this.needsSignIn) status = await this.client.aiStatus().catch(() => undefined);
       }
       this.inFlight = undefined;
       this.version++;
@@ -200,7 +202,8 @@ class AiConfigQueue {
         continue;
       }
       if (status) agentConversation(this.client).applyStatus(status);
-      if (accepted) this.saved = status ? normalize(status.config) : redact(sent);
+      if (status) this.saved = normalize(status.config);
+      else if (accepted) this.saved = redact(sent);
       const truth: AiConfig = this.saved!;
       const form: AiConfig = this.form;
       const merged = rebase(sent, form, truth);

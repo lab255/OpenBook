@@ -28,7 +28,7 @@
     "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
-      "writer": 400
+      "writer": 403
     }
   },
   "POST /api/ai/generate": {
@@ -36,7 +36,7 @@
     "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
-      "writer": 400
+      "writer": 403
     }
   },
   "POST /api/ai/complete": {
@@ -44,7 +44,7 @@
     "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 200,
-      "writer": 200
+      "writer": 403
     }
   },
   "POST /api/ai/transcribe": {
@@ -52,7 +52,7 @@
     "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 404,
-      "writer": 404
+      "writer": 403
     }
   },
   "POST /api/ai/models/download": {
@@ -68,7 +68,7 @@
     "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
-      "writer": 400
+      "writer": 403
     }
   },
   "PUT /api/ai/skills": {

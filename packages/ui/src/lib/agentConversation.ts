@@ -2,6 +2,7 @@
  *  so closing the panel neither loses it nor stops a reply. It lives in memory only, and
  *  AgentConversationHost clears it when the person or the library changes. */
 import {
+  isLocalModelProvider,
   providerSettings,
   type AgentChange,
   type AgentChatEvent,
@@ -217,9 +218,13 @@ export class AgentConversation {
     this.answered = this.person;
     // Every server sends one, but whatever else reads the status must survive a bad answer.
     if (!config) return this.set({engineReady: ready});
+    const {provider, model, config: before} = this.state;
+    // The saved model is still that after it changed. Only another one is the person's own pick.
+    const follows = !before || model === (providerSettings(before, provider).model ?? '');
     this.set({
       engineReady: ready,
       config,
+      ...(this.picked && follows && {model: providerSettings(config, provider).model ?? ''}),
       ...(!this.picked && {
         provider: config.provider,
         model: providerSettings(config, config.provider).model ?? '',
@@ -321,7 +326,9 @@ export class AgentConversation {
     this.set({turns: [...this.state.turns, message], busy: true, outcome: null,
       // A card for changes already shows the answer.
       ...(!approvalId && {thread: [...this.state.thread, {kind: 'user', text}]})});
-    const {provider, model, effort, thinking, directPages, externalTools} = this.state;
+    const {config, provider, model, effort, thinking, directPages, externalTools} = this.state;
+    // Without a name the server uses the one saved for it, as it is by then.
+    const another = !!config && !!model && !isLocalModelProvider(provider) && model !== providerSettings(config, provider).model;
     const editPage = answer?.to === 'approval' ? answer.pageId : context.pageId;
     const denied = answer?.denied === true;
     const direct = !denied && editPage !== undefined && directPages.includes(editPage);
@@ -338,7 +345,7 @@ export class AgentConversation {
       }, {
         signal: run.abort.signal,
         // Until the settings have loaded, the server uses its own.
-        ...(this.state.config && {provider, model: model || undefined, effort, thinking}),
+        ...(config && {provider, model: another ? model : undefined, effort, thinking}),
         // The agent grounds replies in this page and selection, on top of
         // whatever they typed.
         ...context,

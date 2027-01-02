@@ -13,6 +13,8 @@ import type {AiTranscriptionResult} from '@book.dev/sdk';
  */
 
 export interface AssetBridgeImpl {
+  /** Transcription is for members of the library, and not on a computer that connects directly. */
+  notAllowed?: boolean;
   transcribeAsset?: (assetId: string, pageId: string) => Promise<AiTranscriptionResult>;
   /** Upload bytes → the content-addressed store, ref'd to `pageId`; resolves `{id}`. */
   putAsset: (bytes: Uint8Array, mime: string, pageId: string) => Promise<{id: string}>;
