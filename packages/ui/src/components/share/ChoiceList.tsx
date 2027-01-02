@@ -51,7 +51,7 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
   return (
     <div className="flex flex-col gap-1.5">
       <span aria-hidden className="text-sm font-medium">{label}</span>
-      <div ref={list} role="radiogroup" aria-label={label} aria-busy={busy} onKeyDown={move} className="-mx-2 flex flex-col gap-0.5">
+      <div ref={list} role="radiogroup" aria-label={label} aria-busy={busy} onKeyDown={move} className="ob-ring-inside -mx-2 flex flex-col gap-0.5">
         {choices.map(({value: one, label: name, hint, mark, disabled, more}) => {
           const on = one === value;
           const fill = on ? 'bg-primary/10 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]' : !disabled && 'hover:bg-muted';

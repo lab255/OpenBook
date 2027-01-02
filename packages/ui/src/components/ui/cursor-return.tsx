@@ -1,5 +1,6 @@
 import {forwardRef, useLayoutEffect, useRef, type ComponentType, type ReactNode, type RefObject} from 'react';
 import type {domToOffset, offsetToDom} from '@/blockeditor/richtext';
+import {focusGoesBack, giveFocus, overlayOpens} from './focus-ring';
 
 /**
  * Closing an overlay gives the cursor back where it was in the text, with its selection.
@@ -25,7 +26,11 @@ interface Place {
   /** A touch, with no keyboard on the screen. The focus in a text would bring it up. */
   quiet: boolean;
 }
-interface Opened {place: Place | null}
+interface Opened {
+  place: Place | null;
+  /** Opened with the pointer. */
+  quiet: boolean;
+}
 
 /** How the editor counts characters in its text. It says so itself, as these parts don't load it. */
 let editorText: {domToOffset: typeof domToOffset; offsetToDom: typeof offsetToDom} | null = null;
@@ -88,13 +93,13 @@ function open(): Opened {
     const head = endAt(headNode, headOffset);
     if (anchor && head) place.ends = [anchor, head];
   }
-  const entry = {place};
+  const entry = {place, quiet: overlayOpens()};
   opened.push(entry);
   return entry;
 }
 
 function restore({el, ends}: Place): void {
-  el.focus({preventScroll: true});
+  giveFocus(el);
   if (!editorText || !ends?.every(([text]) => text.isConnected)) return;
   const [anchor, head] = ends.map(([text, offset]) => editorText!.offsetToDom(text, offset));
   document.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, head.node, head.offset);
@@ -107,9 +112,10 @@ function close(entry: Opened, event: Event, own: ((event: Event) => void) | unde
   if (last && layer.contains(last.el)) last = entry.place;
 
   const before = document.activeElement;
+  const elsewhere = before && before !== document.body && before.getAttribute('aria-controls') !== layer.id;
+  if (!elsewhere) focusGoesBack(entry.quiet);
   own?.(event);
   const now = document.activeElement;
-  const elsewhere = before && before !== document.body && before.getAttribute('aria-controls') !== layer.id;
   if (elsewhere) return event.preventDefault();
   if (now !== before ? now?.matches(TYPING) : event.defaultPrevented) return; // the overlay's owner decided
   const {place} = entry;

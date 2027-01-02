@@ -59,7 +59,7 @@ export function SidebarSection({id, label, children}: {id: string; label: string
         onClick={toggle}
         onContextMenu={(event) => event.preventDefault()}
         aria-expanded={open}
-        className="group/section flex w-full cursor-pointer items-center gap-1 px-3 pb-1 pt-3 text-left"
+        className="group/section mx-1 mt-2 flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-left"
       >
         <span className="text-xs font-medium text-muted-foreground">
           {label}

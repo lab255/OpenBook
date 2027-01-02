@@ -1,0 +1,48 @@
+/* App-only. components/ui/focus-ring.ts sets data-focus-quiet while the pointer is in use.
+   Text fields keep their border and ring. */
+html.ob-app[data-focus-quiet] :focus-visible:not(textarea, select, [contenteditable], input:not([type='checkbox'], [type='radio'], [type='range'])),
+html.ob-app[data-focus-quiet] .ob-able :is([data-focus-visible], [data-focus-visible] *) {
+  --ring-control: 0 0 #0000;
+  outline: none;
+}
+html.ob-app[data-focus-quiet] [class*='focus-visible:ring']:focus-visible { --tw-ring-shadow: 0 0 #0000; }
+/* The page area takes the focus for the scroll keys. It is no control. */
+html.ob-app main:focus-visible { outline: none; }
+/* Enter in Settings' search leads to a section, or to the whole panel, which has no room around it. */
+html.ob-app:not([data-focus-quiet]) [id^='settings-'][tabindex='-1']:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+html.ob-app:not([data-focus-quiet]) .overflow-y-auto[id^='settings-'][tabindex='-1']:focus-visible { outline-offset: -2px; }
+
+/* Rows that stand close together have the ring inside, in their own shape. It is darker than the ring
+   round a button in the content: that one has the page's colour on both sides, while this one lies on
+   the row's fill, where a pale accent alone can't be seen. sidebarColours.test.ts checks every accent. */
+html.ob-app:not([data-focus-quiet]) :is(.ob-accent-chrome, .ob-ring-inside) :focus-visible:not(input, select, textarea) {
+  --ring-control: 0 0 #0000;
+  outline: 2px solid color-mix(in srgb, hsl(var(--ring)) 40%, hsl(var(--foreground)));
+  outline-offset: -2px;
+}
+/* The accent doesn't show on itself, so the ring takes the row's ink. */
+html.ob-app[data-sidebar='accent']:not([data-focus-quiet]) .ob-accent-chrome :focus-visible:not(input, select, textarea) { outline-color: currentColor; }
+
+/* Forced colours mark the current row with an outline too. It stays, and the ring goes one step further in. */
+@media (forced-colors: active) {
+  html.ob-app:not([data-focus-quiet]) :is(.ob-accent-chrome, .ob-ring-inside) :focus-visible:not(input, select, textarea) { outline-color: CanvasText; }
+  /* In a list of choices the row around the button has the outline. */
+  html.ob-app:not([data-focus-quiet]) .ob-ring-inside [aria-checked='true']:focus-visible:not(input, select, textarea) { outline-offset: -5px; }
+  html.ob-app :is(.ob-accent-chrome .bg-sidebar-selection-wash, .ob-ring-inside [aria-pressed='true']):focus-visible:not(input, select, textarea) {
+    position: relative;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  html.ob-app:not([data-focus-quiet]) :is(.ob-accent-chrome .bg-sidebar-selection-wash, .ob-ring-inside [aria-pressed='true']):focus-visible::after {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    border: 2px solid CanvasText;
+    border-radius: var(--radius-sm);
+    pointer-events: none;
+  }
+}

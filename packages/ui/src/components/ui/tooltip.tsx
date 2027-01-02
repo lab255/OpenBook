@@ -3,12 +3,28 @@ import * as React from "react"
 import * as TooltipPrimitive from "@radix-ui/react-tooltip"
 
 import { cn } from "@/lib/utils"
+import { focusOpensTip } from "./focus-ring"
 
 const TooltipProvider = TooltipPrimitive.Provider
 
 const Tooltip = TooltipPrimitive.Root
 
-const TooltipTrigger = TooltipPrimitive.Trigger
+// Focus that only came back from a dialog, or came with the pointer, would open a tooltip that
+// stays. Radix leaves a prevented event alone.
+const TooltipTrigger = __OB_SAFE_EXPORT_VIEWER__ ? TooltipPrimitive.Trigger : React.forwardRef<
+  React.ElementRef<typeof TooltipPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
+>(({ onFocus, ...props }, ref) => (
+  <TooltipPrimitive.Trigger
+    ref={ref}
+    onFocus={(event) => {
+      onFocus?.(event)
+      if (!focusOpensTip()) event.preventDefault()
+    }}
+    {...props}
+  />
+))
+if (!__OB_SAFE_EXPORT_VIEWER__) TooltipTrigger.displayName = "TooltipTrigger"
 
 const TooltipContent = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Content>,

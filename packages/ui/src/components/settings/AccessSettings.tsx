@@ -5,6 +5,7 @@ import {useData} from '@/data';
 import {useConfirm, useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
 import {HereOnly} from '@/components/AddressWaits';
 import {Button} from '@/components/ui/button';
+import {giveFocus} from '@/components/ui/focus-ring';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
 import {accountPerson} from '@/components/account/accountPerson';
@@ -304,7 +305,7 @@ export default function AccessSettings() {
       const still = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
       part.scrollIntoView?.({behavior: still ? 'auto' : 'smooth', block: 'start'});
       part.tabIndex = -1;
-      part.focus({preventScroll: true});
+      giveFocus(part);
     }
     setHud((draft) => {
       draft.settings.section = null;
@@ -773,7 +774,7 @@ export default function AccessSettings() {
             <DialogTitle className="pr-6 wrap-anywhere">{list?.title}</DialogTitle>
             {list?.note && <DialogDescription>{list.note}</DialogDescription>}
           </DialogHeader>
-          <ul className="-mx-2.5 flex min-h-0 flex-col overflow-y-auto p-0.5">
+          <ul className="ob-ring-inside -mx-2.5 flex min-h-0 flex-col overflow-y-auto p-0.5">
             {list?.pages.map(({key, page, level, form, invalid, rows, under}) => {
               const note = [
                 invalid ? t('access.inviteInvalid') : level && t(LEVEL[level]),
