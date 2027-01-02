@@ -716,6 +716,7 @@ export {
   type BackupConfig,
   type BackupCadenceStatus,
   type BackupStatus,
+  type FolderCopyState,
 } from './backup.js';
 export type {
   AgentChange,

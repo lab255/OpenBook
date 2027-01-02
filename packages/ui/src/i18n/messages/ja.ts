@@ -3542,6 +3542,7 @@ export const ja: PartialMessages = {
       bookFilesDescription: 'ライブラリの複製先フォルダーです。文書ごとに読みやすい HTML ファイルを作成し、バックアップや外部同期に使えます。',
       bookFolder: 'フォルダー',
       changeFolder: '変更…',
+      folderCopyOff: 'このフォルダーにはコピーを保存できません。別のフォルダーを選んでください。',
       reveal: 'Finder で表示',
     }),
     title: '接続',

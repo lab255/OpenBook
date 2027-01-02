@@ -43,6 +43,8 @@ import {
   type AgentEditsPolicy,
   type BackupCadence,
   type BackupConfig,
+  type BackupStatus,
+  type FolderCopyState,
   type CommentInput,
   type DatabaseInput,
   type DatabaseFormSubmissionMarker,
@@ -477,6 +479,8 @@ export interface AppOptions {
    * filesystem), where backups are reported unavailable.
    */
   backups?: BackupController;
+  /** How the copy in the book folder is doing; omit without a book folder. */
+  folderCopy?: () => FolderCopyState;
   /**
    * Account handle-resolution seam (OB-191 / OB-195). When wired, inviting by a
    * bare handle (not an email or `iss#sub`) resolves through it; absent, a bare
@@ -2828,6 +2832,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   // ── Scheduled backups (OB-166) ───────────────────────────────────────────────
 
+  const backupStatus = async (backups: BackupController): Promise<BackupStatus> => ({
+    ...await backups.status(),
+    ...(opts.folderCopy ? {folderCopy: opts.folderCopy()} : {}),
+  });
+
   // Backup policy + per-cadence status (last/next run, on-disk count). 501 when
   // the host can't write files (the in-webview store reports this client-side).
   // Owner-gated like the policy below: the status leaks the backup folder path,
@@ -2835,7 +2844,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(API.backups, async (c) => {
     await requireCreate(c, store);
     if (!opts.backups) return c.json({error: 'scheduled backups are not available on this server'}, 501);
-    return c.json(await opts.backups.status());
+    return c.json(await backupStatus(opts.backups));
   });
 
   // Update the policy (enable, cadences, retention, folder). Owner-gated like the
@@ -2850,7 +2859,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await store.updateBackupConfig(patch);
     logEdit(c, null, 'backups.config');
     if (!opts.backups) return c.json({error: 'scheduled backups are not available on this server'}, 501);
-    return c.json(await opts.backups.status());
+    return c.json(await backupStatus(opts.backups));
   });
 
   // Run a snapshot immediately (the "Back up now" action). `{cadence}` selects the

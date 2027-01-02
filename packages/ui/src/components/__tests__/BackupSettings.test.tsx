@@ -11,6 +11,8 @@ import BackupSettings from '../BackupSettings';
 import {DataProvider} from '@/data/DataProvider';
 import {I18nProvider} from '@/providers';
 
+const platform = vi.hoisted(() => ({current: {} as Record<string, unknown>}));
+
 vi.mock('@/providers', async (orig) => {
   const actual = await orig<typeof import('@/providers')>();
   return {
@@ -18,7 +20,7 @@ vi.mock('@/providers', async (orig) => {
     useConfirm: () => vi.fn(async () => true),
     useHud: () => ({setHud: vi.fn()}),
     useNavigation: () => ({reload: vi.fn()}),
-    usePlatformCapabilities: () => ({}),
+    usePlatformCapabilities: () => platform.current,
   };
 });
 
@@ -81,6 +83,7 @@ const renderSettings = (client: Partial<DataClient>) =>
 
 afterEach(() => {
   cleanup();
+  platform.current = {};
   localStorage.clear();
 });
 
@@ -129,5 +132,43 @@ describe('BackupSettings', () => {
     expect(await screen.findByText(/Last run skipped 2 item\(s\).*Last error: Backup drive unavailable/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'Back up now'}));
     expect(await screen.findByText('Backed up — openbook-backup.openbook.json · skipped 2 item(s)')).toBeTruthy();
+  });
+
+  describe('the folder copy', () => {
+    const sentence = 'OpenBook can’t save a copy in this folder. Choose another one.';
+    const desktop = (): void => {
+      const info = (bookDir: string) => async () => ({managed: true, bookDir});
+      platform.current = {serverControls: {info: info('/old'), chooseBookDir: info('/new')}};
+    };
+    const settings = (getBackupStatus: () => Promise<BackupStatus>, connectionBaseUrl?: string) => renderSettings({
+      getInstanceInfo: async () => ({instanceId: 'target-instance'}) as never, getBackupStatus, connectionBaseUrl,
+    });
+
+    it('says that it is off until another folder is chosen', async () => {
+      desktop();
+      let folderCopy: BackupStatus['folderCopy'] = 'off';
+      settings(async () => ({...backupStatus(), folderCopy}));
+      expect(await screen.findByText(sentence)).toBeTruthy();
+      folderCopy = 'on';
+      fireEvent.click(screen.getByRole('button', {name: 'Change…'}));
+      expect(await screen.findByText('/new')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText(sentence)).toBeNull());
+    });
+
+    it('waits for the answer of a server that is still starting', async () => {
+      desktop();
+      const answers: BackupStatus['folderCopy'][] = ['starting', 'starting', 'starting'];
+      settings(async () => ({...backupStatus(), folderCopy: answers.shift() ?? 'off'}));
+      expect(await screen.findByText(sentence, {}, {timeout: 4000})).toBeTruthy();
+    });
+
+    it.each([['on', undefined], [undefined, undefined], ['off', 'https://library.example']] as const)(
+      'says nothing when it is %s (library at %s)', async (folderCopy, address) => {
+        desktop();
+        settings(async () => ({...backupStatus(), folderCopy}), address);
+        expect(await screen.findByText('/old')).toBeTruthy();
+        await new Promise((r) => setTimeout(r, 50));
+        expect(screen.queryByText(sentence)).toBeNull();
+      });
   });
 });

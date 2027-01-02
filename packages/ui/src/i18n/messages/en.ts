@@ -3668,6 +3668,7 @@ export const en = {
     bookFilesDescription: 'The on-disk folder your library is mirrored to — a readable HTML page per document, for backup and external sync.',
     bookFolder: 'Folder',
     changeFolder: 'Change…',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {folderCopyOff: string} : {folderCopyOff: 'OpenBook can’t save a copy in this folder. Choose another one.'}),
     reveal: 'Reveal in Finder',
   },
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {sharing: {

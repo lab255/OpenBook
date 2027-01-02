@@ -300,12 +300,17 @@ export interface BackupCadenceStatus {
   lastError: BackupFailure | null;
 }
 
+/** The copy in the book folder: `off` when it could not start, or while the disk refuses what it writes. */
+export type FolderCopyState = 'starting' | 'on' | 'off';
+
 /** What `GET /api/backups` returns: the policy + resolved dir + derived status. */
 export interface BackupStatus {
   config: BackupConfig;
   /** The resolved output directory (config.dir, or the server default). */
   resolvedDir: string | null;
   cadences: BackupCadenceStatus[];
+  /** Absent on a server without a book folder. */
+  folderCopy?: FolderCopyState;
 }
 
 /**

@@ -1,13 +1,14 @@
 import {execFile, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {readFile, writeFile} from 'node:fs/promises';
 import {hostname, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {DirLock, type DirLockInfo} from './dirLock';
+import {DirLock, DirLockedError, type DirLockInfo} from './dirLock';
+import {refuseLinks} from './testUtils/refuseLinks';
 
 const pexec = promisify(execFile);
 
@@ -93,6 +94,66 @@ describe('DirLock single-owner semantics', () => {
   });
 });
 
+describe('a folder that refuses hard links', () => {
+  let allowLinks: () => void = () => undefined;
+  afterEach(() => allowLinks());
+  const withoutLinks = {withoutLinks: true};
+  const litter = (): string[] => readdirSync(dir).filter((name) => name !== '.test.lock');
+
+  it.each(['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK', 'EISDIR', 'EINVAL', 'EXDEV', 'UNKNOWN'])(
+    'link refused with %s: one owner, released and taken over as usual', async (code) => {
+      allowLinks = refuseLinks(code);
+      const lock = await DirLock.acquire(lockPath(), withoutLinks);
+      expect((await readHolder()).pid).toBe(process.pid);
+      expect(litter()).toEqual([]);
+      await lock.release();
+      expect(existsSync(lockPath())).toBe(false);
+
+      writeHolder({pid: process.ppid, host: hostname(), startedAt: 'x'});
+      await expect(DirLock.acquire(lockPath(), withoutLinks)).rejects.toBeInstanceOf(DirLockedError);
+      writeHolder({pid: 999_999, host: hostname(), startedAt: 'x'});
+      await (await DirLock.acquire(lockPath(), withoutLinks)).release();
+      expect(litter()).toEqual([]);
+    });
+
+  it('the strict lock still fails there', async () => {
+    allowLinks = refuseLinks('EPERM');
+    await expect(DirLock.acquire(lockPath())).rejects.toMatchObject({code: 'EPERM'});
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('a lock still without its body is not taken over', async () => {
+    writeFileSync(lockPath(), '');
+    const claim = DirLock.acquire(lockPath(), withoutLinks).then(() => 'taken', (err: unknown) => err);
+    await new Promise((r) => setTimeout(r, 500));
+    writeHolder({pid: process.ppid, host: hostname(), startedAt: 'x'});
+    expect(await claim).toBeInstanceOf(DirLockedError);
+    expect((await readHolder()).pid).toBe(process.ppid);
+  });
+
+  it('a lock that never gets its body is taken over', async () => {
+    writeFileSync(lockPath(), '{"pid":');
+    const lock = await DirLock.acquire(lockPath(), withoutLinks);
+    expect((await readHolder()).pid).toBe(process.pid);
+    await lock.release();
+  }, 15_000);
+
+  it('a breaker that never gets its body ends the claim', async () => {
+    writeHolder({pid: 999_999, host: hostname(), startedAt: 'x'});
+    writeFileSync(`${lockPath()}.breaker`, '');
+    await expect(DirLock.acquire(lockPath(), withoutLinks)).rejects.toThrow('cannot be read');
+  }, 15_000);
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a folder that may not be written ends the claim at once', async () => {
+    chmodSync(dir, 0o555);
+    try {
+      await expect(DirLock.acquire(lockPath(), withoutLinks)).rejects.toMatchObject({code: 'EACCES'});
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  });
+});
+
 // ── Cross-process single-owner stress (TOCTOU + takeover atomicity) ──────────────
 // The takeover path is only meaningful across real OS processes (distinct pids):
 // in-process, two claimants share process.pid, so a loser would treat the winner's
@@ -110,6 +171,7 @@ describe('DirLock single-owner semantics', () => {
 // assertion comment in stress() and the "Why not flock?" note in dirLock.ts.
 
 const DIRLOCK_SRC = fileURLToPath(new URL('./dirLock.ts', import.meta.url));
+const REFUSE_LINKS_SRC = fileURLToPath(new URL('./testUtils/refuseLinks.ts', import.meta.url));
 const SERVER_SRC_DIR = fileURLToPath(new URL('.', import.meta.url));
 
 // CI runners can pause oversubscribed child processes long enough to consume
@@ -131,13 +193,16 @@ beforeEach(() => {
   const child = join(mkdtempSync(join(tmpdir(), 'ob-dirlock-child-')), 'claim.ts');
   const source = [
     `import {DirLock, DirLockedError} from ${JSON.stringify(DIRLOCK_SRC)};`,
+    `import {refuseLinks} from ${JSON.stringify(REFUSE_LINKS_SRC)};`,
     'import {openSync, closeSync, rmSync} from "node:fs";',
     '(async () => {',
     '  const [p, barrier, holdMs] = [process.argv[2], Number(process.argv[3]), Number(process.argv[4])];',
+    '  const withoutLinks = process.argv[5] === "no-links";',
+    '  if (withoutLinks) refuseLinks("EPERM");',
     '  while (Date.now() < barrier) { /* spin to the shared barrier */ }',
     '  let lock;',
     '  try {',
-    '    lock = await DirLock.acquire(p);',
+    '    lock = await DirLock.acquire(p, {withoutLinks});',
     '  } catch (e) {',
     '    process.stdout.write(e instanceof DirLockedError ? "DECLINED" : "ERR:" + (e && e.message));',
     '    return;',
@@ -162,10 +227,10 @@ beforeEach(() => {
 });
 
 /** Race `n` child processes to claim `path`; returns each child's verdict. */
-async function raceClaims(path: string, n: number, holdMs = 200): Promise<string[]> {
+async function raceClaims(path: string, n: number, holdMs = 200, links = true): Promise<string[]> {
   const barrier = String(Date.now() + stressMs(800)); // time for every child to spawn + reach the spin
   const run = (): Promise<string> =>
-    pexec(process.execPath, ['--import', 'tsx', childScript, path, barrier, String(stressMs(holdMs))], {
+    pexec(process.execPath, ['--import', 'tsx', childScript, path, barrier, String(stressMs(holdMs)), links ? 'links' : 'no-links'], {
       cwd: SERVER_SRC_DIR,
     })
       .then((r) => r.stdout.trim())
@@ -174,7 +239,7 @@ async function raceClaims(path: string, n: number, holdMs = 200): Promise<string
 }
 
 /** Run `rounds` independent races of `n` claimants; assert no two ever own it at once. */
-async function stress(opts: {n: number; rounds: number; seedStale: boolean; seedLeakedBreaker?: boolean}): Promise<void> {
+async function stress(opts: {n: number; rounds: number; seedStale: boolean; seedLeakedBreaker?: boolean; links?: boolean}): Promise<void> {
   for (let r = 0; r < opts.rounds; r += 1) {
     const roundDir = mkdtempSync(join(tmpdir(), 'ob-dirlock-stress-'));
     const path = join(roundDir, 'race.lock');
@@ -193,7 +258,7 @@ async function stress(opts: {n: number; rounds: number; seedStale: boolean; seed
       );
     }
     try {
-      const verdicts = await raceClaims(path, opts.n);
+      const verdicts = await raceClaims(path, opts.n, 200, opts.links);
       const won = verdicts.filter((v) => v === 'WON');
       const doubled = verdicts.filter((v) => v === 'DOUBLE');
       const errored = verdicts.filter((v) => v.startsWith('ERR') || v.startsWith('THROW'));
@@ -232,6 +297,12 @@ describe('DirLock single-owner stress (cross-process)', () => {
   it('free path: N claimants on a fresh lock → never two owners at once', async () => {
     await stress({n: 8, rounds: 5, seedStale: false});
   }, stressMs(90_000));
+
+  it('without hard links: free path, stale lock and leaked breaker → never two owners at once', async () => {
+    await stress({n: 8, rounds: 3, seedStale: false, links: false});
+    await stress({n: 8, rounds: 4, seedStale: true, links: false});
+    await stress({n: 8, rounds: 4, seedStale: true, seedLeakedBreaker: true, links: false});
+  }, stressMs(150_000));
 
   it('stale-takeover path: N claimants over a dead-pid lock → never two owners at once', async () => {
     // This is the case the blind-rm takeover got wrong (multiple SIMULTANEOUS winners).
