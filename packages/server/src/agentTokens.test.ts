@@ -26,6 +26,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {agentPrincipal, AGENT_API_SETTING_KEY} from './agentTokens';
 
@@ -68,17 +69,17 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
 // A claimed instance WITH a configured local-owner hatch secret, so a request
 // carrying LOCAL_OWNER_HEADER=SECRET resolves as the machine owner (localOwner) — the
 // exact path the desktop app / LAN MCP bridge mints through.
 const HATCH_SECRET = 'machine-owner-hatch-secret';
 const appWithHatch = () =>
-  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), localOwnerSecret: HATCH_SECRET});
+  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), localOwnerSecret: HATCH_SECRET});
 
 const claim = () =>
-  store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: OWNER});
+  store.updateInstanceConfig({ownerSubject: OWNER});
 
 const enableAgentApi = () => store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
 
@@ -372,7 +373,7 @@ describe('minting', () => {
   it('names the issuer the owner signed in with, whoever confirms email invitations', async () => {
     const other = 'https://sign-in.example';
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}, {issuer: other, jwks: {keys: []}}],
+      trustedIssuers: [{issuer: ISS}, {issuer: other, jwks: {keys: []}}],
       emailAuthority: other,
     });
     const a = appWithHatch();

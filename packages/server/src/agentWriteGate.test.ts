@@ -29,6 +29,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {AGENT_API_SETTING_KEY} from './agentTokens';
 
@@ -71,7 +72,7 @@ beforeEach(async () => {
   jwks = {keys: [kp.publicJwk]};
   // Claim the instance to OWNER so a PAT bound to OWNER carries owner-level write
   // access (authorize()), and enable the agent API so a PAT resolves at all.
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: OWNER});
+  await store.updateInstanceConfig({ownerSubject: OWNER});
   await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
 });
 
@@ -80,7 +81,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 const bearer = (token: string) => ({Authorization: `Bearer ${token}`});
 const ownerHeaders = async () => ({'Content-Type': 'application/json', [IDENTITY_HEADER]: await idFor('owner')});
 const tick = () => new Promise((r) => setTimeout(r, 25));

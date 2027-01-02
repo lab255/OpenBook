@@ -3376,6 +3376,16 @@ export const de: PartialMessages = {
       visitorsHere: {mac: 'Um zu ändern, wer die Bibliothek dieses Mac öffnen kann, öffne zuerst diese Bibliothek.', computer: 'Um zu ändern, wer die Bibliothek dieses Computers öffnen kann, öffne zuerst diese Bibliothek.'},
       moveBody: 'Sie gehört jetzt einem anderen Konto. Nach dem Verschieben gehört sie nur noch {account}.',
       move: 'Verschieben',
+      own: {
+        no: 'Es wurde nichts geändert.',
+        notAgain: 'Starte OpenBook neu, um wieder gefragt zu werden.',
+        busy: 'OpenBook fragt bereits. Sieh in deinen anderen Fenstern nach.',
+        noSignIn: 'OpenBook konnte dein Konto nicht bestätigen. Melde dich erneut an oder verwende ein anderes Konto.',
+        changed: 'Die Bibliothek hat inzwischen einen neuen Eigentümer. Versuche es erneut, wenn du ihn trotzdem ändern möchtest.',
+        unreachable: 'Die Bibliothek hat nicht geantwortet. Versuche es noch einmal.',
+        accountChanged: 'Die Bibliothek hat ihren neuen Eigentümer. Die Webadresse ist noch aus, weil du das Konto gewechselt hast.',
+        inApp: 'Bestätige das in der OpenBook-App auf dem Computer mit der Bibliothek.',
+      },
     }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {title: 'Im Web veröffentlichen'} : {}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {description:

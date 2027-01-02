@@ -6,13 +6,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {decodeJwt, exportJWK, generateKeyPair, SignJWT} from 'jose';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {API, DEFAULT_ACCOUNT_URL, mintIdentityKeypair, signIdentity, type Jwk} from '@book.dev/sdk';
+import {API, DEFAULT_ACCOUNT_URL, LOCAL_OWNER_HEADER, mintIdentityKeypair, signIdentity, type Jwk, type TrustedIssuerConfig} from '@book.dev/sdk';
 import {createApp} from './app';
 import {generateAgentToken, AGENT_API_SETTING_KEY} from './agentTokens';
 import {emailInvitationNotice, AbleOidcService, type AbleOidcOptions} from './ableOidc';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
 
@@ -614,6 +615,70 @@ describe('able OIDC relying party', () => {
     const retained = (await store.getInstanceConfig()).trustedIssuers.find((entry) => entry.issuer === UPSTREAM_ISSUER);
     expect(retained).toMatchObject({jwksUrl: JWKS_URL});
     expect(retained?.jwks).toBeUndefined();
+    expect(await store.getAbleOidcBridgeKey(UPSTREAM_ISSUER)).toBeNull();
+  });
+
+  describe('the key for able sign-ins', () => {
+    const LOCAL = {[LOCAL_OWNER_HEADER]: 'able-key-secret'};
+    const ABLE_OWNER = `${UPSTREAM_ISSUER}#able-user-7`;
+    const db = () => (store as unknown as {db: {query(sql: string, values?: unknown[]): Promise<unknown>}}).db;
+    /** As an earlier version can have left the list. */
+    const stored = (entry: TrustedIssuerConfig) => db().query(
+      'UPDATE settings SET value = jsonb_set(value, \'{trustedIssuers}\', $1::jsonb) WHERE key = \'instance\'', [JSON.stringify([{issuer: DEFAULT_ACCOUNT_URL}, entry])],
+    );
+
+    async function library(claimed: boolean) {
+      const other = await mintIdentityKeypair('other');
+      const idp = await idpHarness();
+      const identity = new IdentityService(store, {now: () => NOW, fetchImpl: async () => Response.json({keys: [other.publicJwk]})});
+      const app = createApp(store, undefined, new PageHub(), {ableOidc: idp.options, identity, localOwnerSecret: 'able-key-secret'});
+      const person = await signIn(app, idp);
+      if (claimed) await store.claimOwnership(ABLE_OWNER);
+      const notAble = await signIdentity(other.privateKey, {
+        iss: UPSTREAM_ISSUER, sub: 'able-user-7', name: 'Ada', jti: 'j', iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600,
+      }, other.publicJwk.kid);
+      const status = async (assertion: string) => (await app.request(API.instance, {headers: {[IDENTITY_HEADER]: assertion}})).status;
+      const change = (patch: unknown) => app.request(API.instance, {
+        method: 'PUT', headers: {'content-type': 'application/json', 'x-openbook-client': '1', ...LOCAL}, body: JSON.stringify(patch),
+      });
+      return {app, idp, person, notAble, status, change, jwks: {keys: [other.publicJwk]}};
+    }
+
+    it.each([['before', false], ['after', true]])('is the one this server keeps, %s a claim, whatever the library has stored', async (_, claimed) => {
+      const {app, idp, person, notAble, status, jwks} = await library(claimed);
+      const revocations = {iss: UPSTREAM_ISSUER, revocations: [{sub: 'able-user-7', since: Math.floor(NOW / 1000) + 10}]};
+      for (const entry of [{jwks}, {jwksUrl: JWKS_URL}, {jwks, revocations}, {}]) {
+        await stored({issuer: UPSTREAM_ISSUER, ...entry});
+        expect(await status(person), JSON.stringify(entry)).toBe(200);
+        expect(await status(notAble), JSON.stringify(entry)).toBe(401);
+      }
+      await stored({issuer: UPSTREAM_ISSUER, jwksUrl: JWKS_URL});
+      expect(await status(await signIn(app, idp))).toBe(200);
+    });
+
+    it('can\'t be set in the list of sign-in services, which can name able or leave it out', async () => {
+      const {person, status, change, jwks} = await library(false);
+      const before = await store.getInstanceConfig();
+      const list = (...entries: unknown[]) => ({trustedIssuers: [{issuer: DEFAULT_ACCOUNT_URL}, ...entries]});
+      for (const entry of [{jwks}, {jwksUrl: JWKS_URL}, {revocations: {iss: UPSTREAM_ISSUER, revocations: []}}]) {
+        const refused = await change(list({issuer: UPSTREAM_ISSUER, ...entry}));
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).toContain(`this server keeps the key for ${UPSTREAM_ISSUER} itself`);
+      }
+      expect(await store.getInstanceConfig()).toEqual(before);
+
+      expect((await change(list())).status).toBe(200);
+      expect(await status(person)).toBe(401);
+      expect((await change(list({issuer: UPSTREAM_ISSUER}))).status).toBe(200);
+      expect(await status(person)).toBe(200);
+    });
+
+    it('doesn\'t keep a list with an older entry from being sent again', async () => {
+      const {change, jwks} = await library(true);
+      await stored({issuer: UPSTREAM_ISSUER, jwks});
+      const {trustedIssuers} = await store.getInstanceConfig();
+      expect((await change({trustedIssuers: [...trustedIssuers, {issuer: 'https://sign-in.example', jwks}]})).status).toBe(200);
+    });
   });
 
   describe('a sign-in that fails in the browser', () => {
@@ -1108,10 +1173,7 @@ describe('able OIDC relying party', () => {
       const keys = await mintIdentityKeypair('account');
       const idp = await idpHarness();
       await store.updateInstanceConfig({
-        trustedIssuers: [
-          {issuer: DEFAULT_ACCOUNT_URL, jwks: {keys: [keys.publicJwk]}},
-          ...(emailAuthority ? [{issuer: emailAuthority, jwks: {keys: []}}] : []),
-        ],
+        trustedIssuers: [{issuer: DEFAULT_ACCOUNT_URL}, ...(emailAuthority ? [{issuer: emailAuthority}] : [])],
         ownerSubject: `${DEFAULT_ACCOUNT_URL}#owner`,
         ...(emailAuthority ? {emailAuthority} : {}),
       });
@@ -1123,7 +1185,7 @@ describe('able OIDC relying party', () => {
       }, keys.publicJwk.kid);
       const app = createApp(store, undefined, new PageHub(), {
         ableOidc: idp.options,
-        identity: new IdentityService(store, {now: () => NOW}),
+        identity: new IdentityService(store, {now: () => NOW, ...accountKeys({keys: [keys.publicJwk]})}),
       });
       return {app, idp, page, invited: await sign('dora', 'dora@example.com'), owner: await sign('owner', 'owner@example.com')};
     }

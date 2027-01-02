@@ -16,6 +16,7 @@ import {PageHub} from './hub';
 import {createApp} from './app';
 import {LocalDataClient} from './localClient';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 // OB-33 — the on-the-fly page-link graph. Covers the pure builder (mention +
@@ -180,11 +181,11 @@ describe('GET /api/page-graph — route read-gating end to end', () => {
     jwks = {keys: [kp.publicJwk]};
     // Trust the dev issuer; claim ownership; make ordinary pages guest-readable so
     // ONLY the explicitly-restricted page is filtered for the guest.
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], defaultVisibility: 'public'});
+    await store.updateInstanceConfig({defaultVisibility: 'public'});
     await store.claimOwnership(`${ISS}#owner`);
   });
 
-  const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
   it('owner sees the restricted node + its edge; a guest gets neither', async () => {
     const b = await store.upsertPage({name: 'B', data: emptySnapshot()});
@@ -235,7 +236,7 @@ describe('GET /api/page-graph — blanket-read fast path (Sasha)', () => {
     jwks = {keys: [kp.publicJwk]};
   });
 
-  const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
   it('store.blanketReadDecision returns true (owner) / false (guest-off) / null (per-page)', async () => {
     // Unclaimed + guest access disabled → uniformly DENIED (false).
@@ -243,7 +244,7 @@ describe('GET /api/page-graph — blanket-read fast path (Sasha)', () => {
     expect(await store.blanketReadDecision(guestPrincipal())).toBe(false);
 
     // Claim + trust the issuer; a claimed owner is uniformly READABLE (true).
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], defaultVisibility: 'public', guestAccess: 'read'});
+    await store.updateInstanceConfig({defaultVisibility: 'public', guestAccess: 'read'});
     await store.claimOwnership(`${ISS}#owner`);
     const owner = {kind: 'user', subject: `${ISS}#owner`, issuer: ISS, name: 'owner', verifiedVia: 'jws'} as const;
     expect(await store.blanketReadDecision(owner)).toBe(true);
@@ -253,7 +254,7 @@ describe('GET /api/page-graph — blanket-read fast path (Sasha)', () => {
   });
 
   it('owner-unfiltered: blanket-true serves the whole graph incl. a restricted node', async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], defaultVisibility: 'public'});
+    await store.updateInstanceConfig({defaultVisibility: 'public'});
     await store.claimOwnership(`${ISS}#owner`);
     const b = await store.upsertPage({name: 'B', data: emptySnapshot()});
     const r = await store.upsertPage({name: 'R', data: emptySnapshot()});
@@ -299,7 +300,7 @@ describe('GET /api/page-graph — blanket-read fast path (Sasha)', () => {
   });
 
   it('mixed-filtered: blanket-null threads the per-page predicate (guest drops a restricted node)', async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], defaultVisibility: 'public'});
+    await store.updateInstanceConfig({defaultVisibility: 'public'});
     await store.claimOwnership(`${ISS}#owner`);
     const b = await store.upsertPage({name: 'B', data: emptySnapshot()});
     const r = await store.upsertPage({name: 'R', data: emptySnapshot()});

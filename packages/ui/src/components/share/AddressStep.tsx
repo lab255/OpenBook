@@ -1,9 +1,10 @@
-import {useState} from 'react';
+import {useLayoutEffect, useState} from 'react';
 import {Loader2} from 'lucide-react';
 import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
 import {Button} from '@/components/ui/button';
 import {useAttempt} from '@/components/settings/access/useAccessChange';
 import {useAddressOpens} from '@/lib/addressOpens';
+import {OWN_TEXT, type OwnRefusal} from '@/lib/ownLibrary';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {useForwarding, useOptionalAccount, useTranslation} from '@/providers';
 
@@ -11,7 +12,7 @@ import {useForwarding, useOptionalAccount, useTranslation} from '@/providers';
  *  from elsewhere (`settings`). */
 export function AddressStep({onNotNow, settings = false}: {onNotNow: () => void; settings?: boolean}) {
   const {t} = useTranslation();
-  const {busy, claimRefusal, signInPending, waitsFor, needsTurn, error} = useForwarding();
+  const {busy, claimRefusal, forgetRefusal, signInPending, waitsFor, needsTurn, error} = useForwarding();
   const share = useShareLibrary();
   const attempt = useAttempt();
   const account = useOptionalAccount();
@@ -19,6 +20,8 @@ export function AddressStep({onNotNow, settings = false}: {onNotNow: () => void;
   const waits = !!waitsFor || !!needsTurn;
   const opens = useAddressOpens(t);
   const [checking, setChecking] = useState(false);
+  // What was said about an earlier try isn't about this one.
+  useLayoutEffect(() => forgetRefusal?.(), [forgetRefusal]);
   const working = busy || checking || opens.is !== 'ok';
   const turnOn = async () => {
     setChecking(true);
@@ -51,6 +54,7 @@ export function AddressStep({onNotNow, settings = false}: {onNotNow: () => void;
       <div role="status">
         {!waits && !connected && signInPending && <p className="text-sm">{t('sharePage.signingIn')}</p>}
         {claimRefusal === 'claim-failed' && <p className="text-sm text-destructive">{t('forwarding.claimFailed')}</p>}
+        {claimRefusal && claimRefusal in OWN_TEXT && <p className="text-sm">{t(OWN_TEXT[claimRefusal as OwnRefusal])}</p>}
         {error && <p className="text-sm text-destructive">{error}</p>}
       </div>
       <div className="flex flex-wrap justify-end gap-2">

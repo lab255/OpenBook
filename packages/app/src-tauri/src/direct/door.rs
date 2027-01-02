@@ -517,7 +517,7 @@ impl Door {
             library: &library,
             connection: &tls::connection_value(stream.get_ref().1)?,
         });
-        let shown = passing::plain_name(&computer);
+        let shown = crate::names::plain_name(&computer);
         let Some(decided) = place.show(number, device.clone(), shown.clone()) else { return Ok(()) };
         // Nothing is said on the wire while the person decides, so whatever comes is an end.
         let answer = {

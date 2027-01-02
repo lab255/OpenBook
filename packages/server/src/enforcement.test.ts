@@ -24,6 +24,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {streamGates} from './access';
 import type {ListEvent} from './hub';
@@ -77,10 +78,10 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
 /** Trust the dev issuer and claim the instance under `${ISS}#owner`. */
-const claim = () => store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+const claim = () => store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
 
 const get = (a: ReturnType<typeof app>, path: string, jws?: string) =>
   a.request(path, {headers: {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})}});

@@ -23,6 +23,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp, type AppOptions} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {
   AGENT_API_SETTING_KEY,
@@ -95,7 +96,6 @@ beforeEach(async () => {
   kp = await mintIdentityKeypair('database-form-k1');
   jwks = {keys: [kp.publicJwk]};
   await store.updateInstanceConfig({
-    trustedIssuers: [{issuer: ISS, jwks}],
     ownerSubject: OWNER,
     guestAccess: 'off',
   });
@@ -119,7 +119,7 @@ afterEach(async () => {
 });
 
 const app = (options: AppOptions = {}) => createApp(store, undefined, new PageHub(), {
-  identity: new IdentityService(store),
+  identity: new IdentityService(store, accountKeys(jwks)),
   ...options,
 });
 
@@ -919,7 +919,6 @@ describe('database form-view public fill', () => {
 
   it('keeps an unlisted, unpublished host isolated while its form capability stays live', async () => {
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}],
       ownerSubject: OWNER,
       defaultVisibility: 'public',
       guestAccess: 'read',

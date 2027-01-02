@@ -10,6 +10,7 @@ import {PgliteDb} from './db';
 import type {Db} from './dbCore';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
 
@@ -53,7 +54,7 @@ beforeEach(async () => {
   await db.query(`TRUNCATE ${tables} CASCADE`);
   store = new PageStore(waiting(db));
   const {publicJwk, privateKey} = await keys;
-  await store.updateInstanceConfig({trustedIssuers: [{issuer, jwks: {keys: [publicJwk]}}], ownerSubject: owner.subject, emailAuthority: issuer, agentEdits: 'direct'});
+  await store.updateInstanceConfig({ownerSubject: owner.subject, emailAuthority: issuer, agentEdits: 'direct'});
   const now = Math.floor(Date.now() / 1000);
   for (const sub of ['owner', 'bo']) {
     headers[sub] = {[IDENTITY_HEADER]: await signIdentity(privateKey, {iss: issuer, sub, name: sub, iat: now - 30, exp: now + 3600, jti: randomUUID()}, publicJwk.kid)};
@@ -65,7 +66,7 @@ beforeEach(async () => {
     ({id: tokens[sub]} = await store.createAgentToken({name: sub, tokenHash: hash, preview, subject: subjectOf(sub), issuer, scope: 'write', createdBy: 'test', expiresAt: null}));
     headers[`${sub}'s agent`] = {Authorization: `Bearer ${token}`};
   }
-  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [publicJwk]}))});
 }, 60_000);
 afterAll(() => db.close());
 

@@ -21,6 +21,7 @@ import {createApp} from './app';
 import {AiService} from './ai/service';
 import {McpClientManager} from './ai/mcpClients';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -42,7 +43,7 @@ const ownerJws = (): Promise<string> =>
 
 const appWith = (mcp: McpClientManager, localOwnerSecret?: string) =>
   createApp(store, new AiService(db, join(dir, 'models')), new PageHub(), {
-    identity: new IdentityService(store),
+    identity: new IdentityService(store, accountKeys(jwks)),
     mcp,
     localOwnerSecret,
   });
@@ -67,7 +68,7 @@ const req = (
   });
 
 /** Claim the instance under `${ISS}#owner` (remote JWS owner still cannot use stdio). */
-const claim = () => store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+const claim = () => store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
 
 /** Spawn-boundary probe: any attempted connection increments `builds`. */
 class SpawnProbeManager extends McpClientManager {

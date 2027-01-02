@@ -28,6 +28,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {assertExposureSafe, isLoopbackHost, startServer} from './server';
 
@@ -55,7 +56,6 @@ beforeEach(async () => {
   kp = await mintIdentityKeypair('k1');
   jwks = {keys: [kp.publicJwk]};
   // Trust the dev issuer so the route can verify a claimer's jws.
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
 });
 
 afterEach(async () => {
@@ -64,7 +64,7 @@ afterEach(async () => {
 });
 
 const app = (localOwnerSecret?: string) =>
-  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), localOwnerSecret});
+  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), localOwnerSecret});
 
 const putInstance = (a: ReturnType<typeof app>, body: unknown, jws?: string) =>
   a.request('/api/instance', {

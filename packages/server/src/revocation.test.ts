@@ -28,6 +28,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -141,14 +142,14 @@ describe('revocation — server integration (OB-106)', () => {
 
   const snapshot = () => ({editorjs: {blocks: []}, values: [], names: []});
 
-  const tokenFor = (sub: string, iat: number): Promise<string> =>
-    signIdentity(kp.privateKey, {iss: ISS, sub, name: sub, iat, exp: NOW_S + 3600, jti: `j-${sub}-${iat}`}, 'k1');
+  const tokenFor = (sub: string, iat: number, iss = ISS): Promise<string> =>
+    signIdentity(kp.privateKey, {iss, sub, name: sub, iat, exp: NOW_S + 3600, jti: `j-${sub}-${iat}`}, 'k1');
 
   const revDoc = (entries: RevocationSet['revocations']): Promise<string> =>
     signRevocations(kp.privateKey, {iss: ISS, iat: NOW_S, ttl: 900, revocations: entries}, 'k1');
 
   const serveDoc = (doc: string) => async (url: string) =>
-    url === REV_URL ? new Response(doc, {status: 200}) : new Response('', {status: 404});
+    url === REV_URL ? new Response(doc, {status: 200}) : accountKeys(jwks).fetchImpl!(url);
 
   beforeEach(async () => {
     seq += 1;
@@ -166,7 +167,6 @@ describe('revocation — server integration (OB-106)', () => {
   });
 
   it('rejects a revoked token with 401 via the app (never a guest downgrade)', async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks, revocationsUrl: REV_URL}]});
     const identity = new IdentityService(store, {fetchImpl: serveDoc(await revDoc([{sub: 'u1', since: NOW_S - 1000, reason: 'deleted'}])), now: () => NOW});
     const app = createApp(store, undefined, new PageHub(), {identity});
     const jws = await tokenFor('u1', NOW_S - 2000);
@@ -182,7 +182,6 @@ describe('revocation — server integration (OB-106)', () => {
   });
 
   it('honours a token re-issued after the revocation boundary', async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks, revocationsUrl: REV_URL}]});
     const identity = new IdentityService(store, {fetchImpl: serveDoc(await revDoc([{sub: 'u1', since: NOW_S - 1000}])), now: () => NOW});
     const app = createApp(store, undefined, new PageHub(), {identity});
     const jws = await tokenFor('u1', NOW_S - 30); // issued after `since`
@@ -190,12 +189,11 @@ describe('revocation — server integration (OB-106)', () => {
   });
 
   it('uses the last-good cached set when a later fetch fails (offline)', async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks, revocationsUrl: REV_URL}]});
     const doc = await revDoc([{sub: 'u1', since: NOW_S - 1000}]);
     let online = true;
-    const fetchImpl = async (): Promise<Response> => {
+    const fetchImpl = async (url: string): Promise<Response> => {
       if (!online) throw new Error('offline');
-      return new Response(doc, {status: 200});
+      return serveDoc(doc)(url);
     };
     // TTL 0 forces a refetch on every call, so the second call exercises the offline path.
     const identity = new IdentityService(store, {fetchImpl, now: () => NOW, jwksTtlMs: 0});
@@ -205,9 +203,9 @@ describe('revocation — server integration (OB-106)', () => {
   });
 
   it('fails safe when the document is unreachable cold (no cache, no crash)', async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks, revocationsUrl: REV_URL}]});
-    const fetchImpl = async (): Promise<Response> => {
-      throw new Error('offline');
+    const fetchImpl = async (url: string): Promise<Response> => {
+      if (url === REV_URL) throw new Error('offline');
+      return accountKeys(jwks).fetchImpl!(url);
     };
     const identity = new IdentityService(store, {fetchImpl, now: () => NOW});
     expect(await identity.revocations(ISS)).toBeNull(); // benign — no crash
@@ -220,7 +218,6 @@ describe('revocation — server integration (OB-106)', () => {
   it('never trusts a forged document fetched from the URL', async () => {
     const attacker = await mintIdentityKeypair('k2'); // not in the trusted JWKS
     const forged = await signRevocations(attacker.privateKey, {iss: ISS, revocations: [{sub: 'u1', since: NOW_S - 1000}]}, 'k2');
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks, revocationsUrl: REV_URL}]});
     const identity = new IdentityService(store, {fetchImpl: serveDoc(forged), now: () => NOW});
     expect(await identity.revocations(ISS)).toBeNull(); // bad signature → ignored
     // …so the "revoked" subject's token is still honoured (the forgery can't revoke).
@@ -230,8 +227,9 @@ describe('revocation — server integration (OB-106)', () => {
   });
 
   it('applies an inline (config-trusted) revocation set without any fetch', async () => {
-    const inline: RevocationSet = {iss: ISS, revocations: [{sub: 'u1', since: NOW_S - 1000}]};
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks, revocations: inline}]});
+    const other = 'https://sign-in.example';
+    const inline: RevocationSet = {iss: other, revocations: [{sub: 'u1', since: NOW_S - 1000}]};
+    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS}, {issuer: other, jwks, revocations: inline}]});
     let fetched = 0;
     const fetchImpl = async (): Promise<Response> => {
       fetched += 1;
@@ -239,7 +237,7 @@ describe('revocation — server integration (OB-106)', () => {
     };
     const identity = new IdentityService(store, {fetchImpl, now: () => NOW});
     const app = createApp(store, undefined, new PageHub(), {identity});
-    const jws = await tokenFor('u1', NOW_S - 2000);
+    const jws = await tokenFor('u1', NOW_S - 2000, other);
     expect((await app.request('/api/pages', {headers: {[IDENTITY_HEADER]: jws}})).status).toBe(401);
     expect(fetched).toBe(0); // inline set is config-trusted — no network
   });

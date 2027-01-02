@@ -11,7 +11,7 @@ const FORM_PUBLISH_BASE_PORT = 4740;
  * setup writes (trusting the e2e issuer while UNCLAIMED) authenticate as the
  * machine owner, exactly like the desktop host's IPC bridge. */
 const F5_LOCAL_OWNER_SECRET = 'openbook-web-e2e-f5-local-owner';
-const ISSUER = 'https://account.book.pub';
+const ISSUER = 'https://sign-in.example';
 const FORM_VIEW_ID = 'f5-public-form';
 const OTHER_VIEW_ID = 'f5-private-table';
 const HOST_TITLE = 'F-5 private host title';
@@ -83,7 +83,7 @@ async function startClaimedInstance(workerIndex: number): Promise<ClaimedInstanc
     const trust = await fetch(`${url}/api/instance`, {
       method: 'PUT',
       headers: {...anonymousHeaders, [LOCAL_OWNER_HEADER]: F5_LOCAL_OWNER_SECRET},
-      body: JSON.stringify({trustedIssuers: [{issuer: ISSUER, jwks: {keys: [keys.publicJwk]}}]}),
+      body: JSON.stringify({trustedIssuers: [{issuer: 'https://account.book.pub'}, {issuer: ISSUER, jwks: {keys: [keys.publicJwk]}}]}),
     });
     if (!trust.ok) throw new Error(`could not trust F-5 issuer: ${trust.status}`);
     const claim = await fetch(`${url}/api/instance`, {

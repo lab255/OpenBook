@@ -8,6 +8,7 @@ import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
 
@@ -23,9 +24,9 @@ beforeAll(async () => {
   store = new PageStore(await PgliteDb.create(dir));
   await store.migrate();
   key = await mintIdentityKeypair('k1');
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [key.publicJwk]}}], ownerSubject: `${ISS}#owner`});
+  await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
   await store.addMember({subject: `${ISS}#editor`, role: 'viewer', status: 'active'});
-  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [key.publicJwk]}))});
   page = (await store.upsertPage({name: 'Plans', data: {editorjs: {blocks: []}, values: [], names: []}})).id;
   await store.setPageVisibility(page, 'members');
 });

@@ -276,6 +276,14 @@ export interface PlatformCapabilities {
   /** Keep the computer from going to sleep by itself while it is plugged in, asked for again
    *  every minute, or let it sleep again. macOS app only; its presence shows the option. */
   keepAwake?: (on: boolean) => Promise<void>;
+  /**
+   * Makes the library of this computer belong to whom `identity` is made out to. A new owner,
+   * also the first one, needs a person's yes: the app asks for it in a dialog of the system,
+   * in `language`. So only what a person pressed may call this, and nothing that starts by
+   * itself. Rejects with an {@link OwnFault}. Set where the app runs that library's server,
+   * which then takes a new owner in no other way.
+   */
+  ownLibrary?: (identity: string, language: string) => Promise<'done' | 'already' | 'no'>;
   /** Managed desktop sidecar state. Unset in web/remote-library shells. */
   sidecar?: SidecarPlatform;
   /**

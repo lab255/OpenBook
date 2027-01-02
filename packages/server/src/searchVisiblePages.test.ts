@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {buildBeancountMiniBook, gatherLedgerExportSection, guestPrincipal, mintIdentityKeypair, signIdentity, type AiProvider, type GuestAccess, type InstanceConfig, type PageSnapshot, type PageVisibility, type Principal} from '@book.dev/sdk';
+import {buildBeancountMiniBook, gatherLedgerExportSection, guestPrincipal, mintIdentityKeypair, type IdentityKeypair, signIdentity, type AiProvider, type GuestAccess, type InstanceConfig, type PageSnapshot, type PageVisibility, type Principal} from '@book.dev/sdk';
 import {AGENT_API_SETTING_KEY, generateAgentToken} from './agentTokens';
 import {AgentRunner} from './ai/agent';
 import type {AiEngine} from './ai/providers';
@@ -16,6 +16,7 @@ import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {LocalDataClient} from './localClient';
 import {seedLedgerFromFixture} from './ledgerFixtureSeed';
@@ -28,6 +29,7 @@ let db: PgliteDb;
 let store: PageStore;
 let ai: AiService;
 let app: ReturnType<typeof createApp>;
+let keys: IdentityKeypair;
 const headers: Record<string, Record<string, string>> = {guest: {}};
 
 const text = (...paragraphs: string[]): PageSnapshot => ({
@@ -43,8 +45,8 @@ beforeAll(async () => {
   db = await PgliteDb.create(dir);
   store = new PageStore(db);
   await store.migrate();
-  const keys = await mintIdentityKeypair('k1');
-  await store.updateInstanceConfig({trustedIssuers: [{issuer, jwks: {keys: [keys.publicJwk]}}], ownerSubject: subjectOf('owner'), emailAuthority: issuer});
+  keys = await mintIdentityKeypair('k1');
+  await store.updateInstanceConfig({ownerSubject: subjectOf('owner'), emailAuthority: issuer});
   await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
   await store.addMember({subject: subjectOf('member'), role: 'viewer', status: 'active'});
   await store.addMember({subject: subjectOf('admin'), role: 'admin', status: 'active'});
@@ -70,7 +72,7 @@ afterAll(async () => {
 });
 
 /** A new one also starts its rate limits again. */
-const newApp = () => createApp(store, ai, new PageHub(), {identity: new IdentityService(store)});
+const newApp = () => createApp(store, ai, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]}))});
 
 const request = async (who: string, path: string, body?: unknown) => {
   const response = await app.request(path, {

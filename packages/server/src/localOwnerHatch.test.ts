@@ -31,6 +31,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -50,7 +51,6 @@ beforeEach(async () => {
   await store.migrate();
   kp = await mintIdentityKeypair('k1');
   jwks = {keys: [kp.publicJwk]};
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
 });
 
 afterEach(async () => {
@@ -59,7 +59,7 @@ afterEach(async () => {
 });
 
 const appWithHatch = () =>
-  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), localOwnerSecret: SECRET});
+  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), localOwnerSecret: SECRET});
 
 const jws = (sub: string, opts: {expired?: boolean} = {}) =>
   signIdentity(
@@ -124,7 +124,7 @@ describe('the hatch resolves the machine owner', () => {
   });
 
   it('with no secret configured the hatch is inert (header alone mints nothing)', async () => {
-    const a = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+    const a = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
     const res = await a.request('/api/instance', {headers: local()});
     const info = (await res.json()) as InstanceInfo;
     expect(info.you.kind).toBe('guest');

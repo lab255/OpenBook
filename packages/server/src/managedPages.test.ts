@@ -11,6 +11,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {AGENT_API_SETTING_KEY, generateAgentToken} from './agentTokens';
 import {AiUsageLog} from './ai/usage';
@@ -73,7 +74,7 @@ beforeAll(async () => {
   store = new PageStore(db);
   await store.migrate();
   const keys = await mintIdentityKeypair('k1');
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [keys.publicJwk]}}], ownerSubject: `${ISS}#owner`, guestAccess: 'read'});
+  await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`, guestAccess: 'read'});
   const now = Math.floor(Date.now() / 1000);
   for (const sub of ['owner', 'friend']) {
     people[sub] = {[IDENTITY_HEADER]: await signIdentity(keys.privateKey, {iss: ISS, sub, name: sub, iat: now - 30, exp: now + 3600, jti: sub}, keys.publicJwk.kid)};
@@ -83,7 +84,7 @@ beforeAll(async () => {
   usage = new AiUsageLog(store);
   await usage.ensureSeeded();
   usageRow = (await store.createRow(usage.databaseId!, {name: 'A call'}))!.id;
-  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), aiUsage: usage});
+  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]})), aiUsage: usage});
 
   expect(await status('owner', 'POST', API.ledger)).toBe(200);
   ledger = (await store.ledgerIds())!;

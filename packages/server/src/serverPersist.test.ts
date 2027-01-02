@@ -10,6 +10,7 @@ import {PageHub} from './hub';
 import {createApp, type AppWithCollab} from './app';
 import {encodeServerBlockDoc, ServerAuthoritativePersister} from './collabPersist';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 /**
@@ -317,10 +318,9 @@ describe('Collab T9 — server-authoritative persistence (opt-in)', () => {
     const issuer = 'https://account.book.pub';
     const subject = `${issuer}#alice`;
     const keys = await mintIdentityKeypair('server-persist-author');
-    await store.updateInstanceConfig({trustedIssuers: [{issuer, jwks: {keys: [keys.publicJwk]}}]});
     const app = createApp(store, undefined, new PageHub(), {
       serverPersist: true,
-      identity: new IdentityService(store),
+      identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]})),
     });
     const persister = (app as AppWithCollab).collabPersist!;
     persisters.push(persister);

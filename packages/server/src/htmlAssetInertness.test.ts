@@ -40,6 +40,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -281,7 +282,7 @@ describe('HTML asset inertness — open instance', () => {
 // ── Read-gate: an HTML asset inherits its referencing page's read-gate ──────────
 
 describe('HTML asset read-gate — claimed instance (no existence oracle)', () => {
-  const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
   const req = (a: ReturnType<typeof app>, path: string, jws?: string) =>
     a.request(path, {headers: {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})}});
 
@@ -289,7 +290,7 @@ describe('HTML asset read-gate — claimed instance (no existence oracle)', () =
   let assetId: string; // an HTML asset referenced ONLY by `restr`
 
   beforeEach(async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+    await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
     await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
     restr = (await store.upsertPage({name: `restr-${seq}`, data: snapshot()})).id;
     await store.setPageVisibility(restr, 'restricted');

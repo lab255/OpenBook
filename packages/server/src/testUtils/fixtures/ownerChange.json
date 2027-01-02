@@ -1,0 +1,23 @@
+[
+  {
+    "secret": "test-only-secret-of-this-start",
+    "seconds": 1798761600,
+    "subject": "https://account.book.pub#ada",
+    "owner": null,
+    "header": "v1.1798761600.0ebd0935753e7d04be15287a3ba01b84f002524d7ed60e48f8baccae2c21840f"
+  },
+  {
+    "secret": "test-only-secret-of-this-start",
+    "seconds": 1798761600,
+    "subject": "https://account.book.pub#ada",
+    "owner": "https://id.example#ben",
+    "header": "v1.1798761600.88c6e5d989d07f9b9234374728e58ded0c55ad821a86e8ac97ef9e9e1047acc7"
+  },
+  {
+    "secret": "test-only-secret-of-this-start",
+    "seconds": 1798761661,
+    "subject": "https://id.example#Zoë  \n日本",
+    "owner": "none",
+    "header": "v1.1798761661.9bc0b62143931ff2cab8c3003210727f68616673bc6fb185fac2140f0f7e2dab"
+  }
+]

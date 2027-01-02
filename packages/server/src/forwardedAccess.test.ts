@@ -32,6 +32,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub'; // the default emailAuthority + trusted issuer
@@ -80,7 +81,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
 /**
  * Claim + bind the instance exactly as `enable forwarding` does: trust the issuer,
@@ -89,7 +90,6 @@ const app = () => createApp(store, undefined, new PageHub(), {identity: new Iden
  */
 const claimAndBind = () =>
   store.updateInstanceConfig({
-    trustedIssuers: [{issuer: ISS, jwks}],
     ownerSubject: `${ISS}#owner`,
     audience: SITE_HOST,
     requireAudience: true,
@@ -242,7 +242,7 @@ describe('audience-bind transition keeps the loopback owner verified', () => {
   let page: string;
 
   beforeEach(async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+    await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
     page = (await store.upsertPage({name: `p-${seq}`, data: snapshot()})).id;
     await store.setPageVisibility(page, 'members'); // owner-only via rule 2
   });
@@ -307,7 +307,7 @@ describe('only the computer that holds the library lets it take sign-ins without
       ['somebody who guesses the secret', {[LOCAL_OWNER_HEADER]: 'a guess'}],
       ['the web address with the secret', {[LOCAL_OWNER_HEADER]: SECRET, [FORWARDED_HEADER]: '1'}],
     ];
-    const withSecret = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), localOwnerSecret: SECRET});
+    const withSecret = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), localOwnerSecret: SECRET});
     for (const [who, headers, socket] of from) {
       for (const server of [a, withSecret]) expect((await relax(server, jws, headers, socket)).status, who).toBe(401);
     }

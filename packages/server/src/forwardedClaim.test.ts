@@ -33,6 +33,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {WEB_ADDRESS_OFF} from './webAddress';
 
@@ -61,7 +62,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const withIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const withIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 const legacy = () => createApp(store, undefined, new PageHub()); // no identity provider configured
 
 /** A request through the tunnel: the marker the tunnel client always sets (OB-209). */
@@ -136,7 +137,6 @@ describe('claimed instance: the forwarded path is served (the backstop is unclai
     // Claim through the real CAS exactly as the publish flow does (no audience bind
     // here — this isolates the claim backstop from the OB-202 audience enforcement).
     // claimOwnership also downgrades the default guestAccess 'write' → 'read'.
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
     await store.claimOwnership(`${ISS}#owner`);
   });
 
@@ -164,7 +164,7 @@ describe('the library is taken off the web (webAddressOff)', () => {
   });
   const here = {[LOCAL_OWNER_HEADER]: SECRET};
   const open = () => createApp(store, undefined, new PageHub(), {
-    identity: new IdentityService(store), localOwnerSecret: SECRET,
+    identity: new IdentityService(store, accountKeys(jwks)), localOwnerSecret: SECRET,
   });
   const web = (off: boolean) => instance({webAddressOff: off}, here);
   /** Reads a live stream until it ends or breaks. */
@@ -177,7 +177,6 @@ describe('the library is taken off the web (webAddressOff)', () => {
   };
 
   beforeEach(async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
     await store.claimOwnership(`${ISS}#owner`);
   });
 

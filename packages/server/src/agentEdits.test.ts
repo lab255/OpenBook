@@ -23,6 +23,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {AGENT_API_SETTING_KEY} from './agentTokens';
 
@@ -58,7 +59,6 @@ beforeEach(async () => {
   await store.migrate();
   kp = await mintIdentityKeypair('k1');
   jwks = {keys: [kp.publicJwk]};
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
 });
 
 afterEach(async () => {
@@ -66,10 +66,10 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 const bearer = (token: string) => ({Authorization: `Bearer ${token}`});
 const owner = async () => ({'Content-Type': 'application/json', [IDENTITY_HEADER]: await idFor('owner')});
-const claim = () => store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: OWNER});
+const claim = () => store.updateInstanceConfig({ownerSubject: OWNER});
 const enableAgentApi = () => store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
 
 async function mintPat(scope: AgentTokenScope): Promise<string> {

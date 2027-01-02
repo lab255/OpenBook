@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
 
 use super::keys::{hex, random, Fingerprint};
-use super::passing::plain_name;
+use crate::names::plain_name;
 
 /// How long "Let another computer connect" stays open.
 pub const OPEN_FOR: Duration = Duration::from_secs(10 * 60);

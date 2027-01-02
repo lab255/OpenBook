@@ -19,6 +19,7 @@ import {PageStore} from './store';
 import {PageHub, type ListEvent} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {streamGates} from './access';
 import {AiService} from './ai/service';
@@ -144,7 +145,6 @@ afterEach(async () => {
 describe('listed:false enumeration enforcement (UP-2)', () => {
   it.each([true, false])('publishes a rename to a public guest through the %s listing path', async (listed) => {
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}],
       ownerSubject: `${ISS}#owner`,
       defaultVisibility: 'public',
       guestAccess: 'read',
@@ -161,7 +161,7 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
     const offPage = hub.subscribePage(page.id, (event) => {
       if (event.type === 'page') direct.push(event.page.name ?? '');
     }, gates.page);
-    const app = createApp(store, undefined, hub, {identity: new IdentityService(store)});
+    const app = createApp(store, undefined, hub, {identity: new IdentityService(store, accountKeys(jwks))});
 
     const response = await app.request(`/api/pages/${page.id}`, {
       method: 'PATCH',
@@ -193,7 +193,6 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
 
   it('applies per page across public/members/restricted scopes with no parent inheritance', async () => {
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}],
       ownerSubject: `${ISS}#owner`,
       defaultVisibility: 'public',
       guestAccess: 'read',
@@ -216,7 +215,7 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
     await store.setPageVisibility(parentHidden.id, {visibility: 'public', listed: false});
     await store.setPageVisibility(childListed.id, {visibility: 'public', listed: true});
 
-    const a = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+    const a = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
     const headers = (jws?: string) => ({'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})});
     const ids = async (jws?: string): Promise<string[]> => {
       const res = await a.request('/api/pages', {headers: headers(jws)});
@@ -387,7 +386,6 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
     );
 
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}],
       ownerSubject: `${ISS}#owner`,
       defaultVisibility: 'public',
       // Search is a POST; `write` lets the anonymous principal reach its
@@ -398,7 +396,7 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
     await store.addMember({subject: `${ISS}#member`, role: 'viewer', status: 'active'});
     await store.setPageAcl(hidden.id, {subject: `${ISS}#acl-reader`, level: 'read'});
     await store.setPageAcl(hidden.id, {subject: `${ISS}#acl-writer`, level: 'write'});
-    const shared = createApp(store, ai, new PageHub(), {identity: new IdentityService(store)});
+    const shared = createApp(store, ai, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
     const cases = [
       {label: 'owner', actor: principal('owner'), jws: await idFor('owner'), privileged: true},
       {label: 'admin', actor: principal('admin'), jws: await idFor('admin'), privileged: true},
@@ -416,7 +414,6 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
 
   it('keeps a visitor-opened unlisted page live through the direct page-stream fallback', async () => {
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}],
       ownerSubject: `${ISS}#owner`,
       defaultVisibility: 'public',
       guestAccess: 'read',
@@ -429,7 +426,7 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
     await store.setPageVisibility(hidden.id, 'public');
 
     const hub = new PageHub();
-    const a = createApp(store, undefined, hub, {identity: new IdentityService(store)});
+    const a = createApp(store, undefined, hub, {identity: new IdentityService(store, accountKeys(jwks))});
     const openedUrls: string[] = [];
     const visitor = new HttpDataClient('', undefined, {
       fetchImpl: appFetch(a),
@@ -471,7 +468,6 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
 
   it('removes a listed→false page from an open hub stream in the next list frame', async () => {
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}],
       ownerSubject: `${ISS}#owner`,
       defaultVisibility: 'public',
     });
@@ -480,7 +476,7 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
     await store.setPageVisibility(page.id, 'public');
 
     const hub = new PageHub();
-    const a = createApp(store, undefined, hub, {identity: new IdentityService(store)});
+    const a = createApp(store, undefined, hub, {identity: new IdentityService(store, accountKeys(jwks))});
     const waiters: Array<(event: ListEvent) => void> = [];
     const unsubscribe = hub.subscribeList(
       (event) => waiters.shift()?.(event),

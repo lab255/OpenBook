@@ -14,7 +14,7 @@ import {expect, test, openInfoTip, WORKER_DATA_DIR_PREFIX} from './fixtures';
  * the irreversible instance claim isolated from every shared-worker spec.
  */
 const FORM_EPIC_BASE_PORT = 4680;
-const ISSUER = 'https://account.book.pub';
+const ISSUER = 'https://sign-in.example';
 /** Per-run local-owner secret: owner-only setup writes (trusting the e2e issuer
  * while UNCLAIMED) authenticate as the machine owner via the trusted transport. */
 const FORM8_LOCAL_OWNER_SECRET = 'openbook-web-e2e-form8-local-owner';
@@ -99,7 +99,7 @@ async function startClaimedInstance(workerIndex: number): Promise<ClaimedInstanc
     const trust = await fetch(`${url}/api/instance`, {
       method: 'PUT',
       headers: {...anonymousHeaders, [LOCAL_OWNER_HEADER]: FORM8_LOCAL_OWNER_SECRET},
-      body: JSON.stringify({trustedIssuers: [{issuer: ISSUER, jwks: {keys: [keys.publicJwk]}}]}),
+      body: JSON.stringify({trustedIssuers: [{issuer: 'https://account.book.pub'}, {issuer: ISSUER, jwks: {keys: [keys.publicJwk]}}]}),
     });
     if (!trust.ok) throw new Error(`could not trust FORM-8 issuer: ${trust.status}`);
     const claim = await fetch(`${url}/api/instance`, {

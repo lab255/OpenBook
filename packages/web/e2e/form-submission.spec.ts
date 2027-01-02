@@ -10,7 +10,7 @@ const FORM_BASE_PORT = 4620;
 /** Per-run local-owner secret: owner-only setup writes (trusting the e2e issuer
  * while UNCLAIMED) authenticate as the machine owner via the trusted transport. */
 const FORM5_LOCAL_OWNER_SECRET = 'openbook-web-e2e-form5-local-owner';
-const ISSUER = 'https://account.book.pub';
+const ISSUER = 'https://sign-in.example';
 
 interface PublishedInstance {
   url: string;
@@ -77,7 +77,7 @@ async function startPublishedInstance(workerIndex: number): Promise<PublishedIns
     const trust = await fetch(`${url}/api/instance`, {
       method: 'PUT',
       headers: {...anonymousHeaders, [LOCAL_OWNER_HEADER]: FORM5_LOCAL_OWNER_SECRET},
-      body: JSON.stringify({trustedIssuers: [{issuer: ISSUER, jwks: {keys: [keys.publicJwk]}}]}),
+      body: JSON.stringify({trustedIssuers: [{issuer: 'https://account.book.pub'}, {issuer: ISSUER, jwks: {keys: [keys.publicJwk]}}]}),
     });
     if (!trust.ok) throw new Error(`could not trust FORM-5 issuer: ${trust.status}`);
     const claim = await fetch(`${url}/api/instance`, {

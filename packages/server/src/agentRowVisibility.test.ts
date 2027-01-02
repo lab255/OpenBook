@@ -14,6 +14,7 @@ import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
 
@@ -35,9 +36,9 @@ beforeAll(async () => {
   store = new PageStore(await PgliteDb.create(dir));
   await store.migrate();
   const keys = await mintIdentityKeypair('k1');
-  await store.updateInstanceConfig({trustedIssuers: [{issuer, jwks: {keys: [keys.publicJwk]}}], ownerSubject: subject});
+  await store.updateInstanceConfig({ownerSubject: subject});
   await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
-  const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]}))});
   const as = (headers: () => Promise<Record<string, string>>) => new HttpDataClient('http://book.test', undefined, {
     fetchImpl: async (input, init) => {
       const all = new Headers(init?.headers);

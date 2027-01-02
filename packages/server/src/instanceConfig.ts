@@ -9,9 +9,10 @@
  * makes verification fully offline (and is how the dev issuer registers).
  */
 
-import {verifyRevocations, type Jwks, type RevocationSet} from '@book.dev/sdk';
+import {verifyRevocations, type Jwks, type RevocationSet, type TrustedIssuerConfig} from '@book.dev/sdk';
 import type {PageStore} from './store';
 import type {IdentityProvider} from './principal';
+import {isAccountService, withOwnKey} from './signInServices';
 
 export interface IdentityServiceOptions {
   /** `fetch` for JWKS refresh (injectable for tests). */
@@ -54,9 +55,17 @@ export class IdentityService implements IdentityProvider {
     };
   }
 
+  /** The entry for an issuer the library accepts sign-ins from, with the key this server
+   * keeps for it, if it does. Read each time, like the policy. */
+  private async trusted(issuer: string): Promise<TrustedIssuerConfig | undefined> {
+    const entry = (await this.store.getInstanceConfig()).trustedIssuers.find((i) => i.issuer === issuer);
+    if (!entry || isAccountService(issuer)) return entry;
+    const own = await this.store.getAbleOidcBridgeKey(issuer);
+    return own ? withOwnKey(entry, own.publicJwk) : entry;
+  }
+
   async jwks(issuer: string): Promise<Jwks | null> {
-    const config = await this.store.getInstanceConfig();
-    const trusted = config.trustedIssuers.find((i) => i.issuer === issuer);
+    const trusted = await this.trusted(issuer);
     if (!trusted) return null;
     // Inline / cached-in-config JWKS → fully offline-capable.
     if (trusted.jwks) return trusted.jwks;
@@ -88,8 +97,7 @@ export class IdentityService implements IdentityProvider {
    * (fail-open), with the short token TTL as the backstop.
    */
   async revocations(issuer: string): Promise<RevocationSet | null> {
-    const config = await this.store.getInstanceConfig();
-    const trusted = config.trustedIssuers.find((i) => i.issuer === issuer);
+    const trusted = await this.trusted(issuer);
     if (!trusted) return null;
     // Inline / cached-in-config set → config-trusted, fully offline-capable.
     if (trusted.revocations) return trusted.revocations;

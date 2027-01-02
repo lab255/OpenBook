@@ -11,6 +11,7 @@ import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {documentOnly} from './pageContent';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
@@ -73,11 +74,11 @@ async function whereSeen(caller: Caller): Promise<string[]> {
 beforeAll(async () => {
   db = await PgliteDb.create('memory://'); store = new PageStore(db); await store.migrate();
   keys = await mintIdentityKeypair('k1');
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [keys.publicJwk]}}], ownerSubject: OWNER, agentEdits: 'direct'});
+  await store.updateInstanceConfig({ownerSubject: OWNER, agentEdits: 'direct'});
   await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
   await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
   hub = new PageHub();
-  app = createApp(store, undefined, hub, {identity: new IdentityService(store)});
+  app = createApp(store, undefined, hub, {identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]}))});
   callers.guest = {headers: {}, principal: {kind: 'guest', subject: 'guest', issuer: '', name: 'Guest', verifiedVia: 'guest'} as unknown as Principal};
   for (const name of ['stranger', 'viewer', 'reader', 'editor', 'owner']) callers[name] = await person(name);
   callers.readingAgent = await agent('read');

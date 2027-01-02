@@ -19,6 +19,7 @@ import {PageHub} from './hub';
 import {createApp} from './app';
 import {AiUsageLog} from './ai/usage';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 // PVH-3 (OB-26) — the version routes + SDK client over the snapshot-on-save history
@@ -78,7 +79,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const makeApp = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const makeApp = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
 /** An HttpDataClient whose transport is the in-process Hono app. */
 function client(getJws?: () => string | undefined) {
@@ -198,7 +199,7 @@ describe('PVH-3 — version access is page-capability-gated (claimed instance)',
     a.request(path, {method: 'POST', headers: {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})}});
 
   beforeEach(async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+    await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
     await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
     // A members-scoped page with one captured version (owner setup, via the store).
     mem = (await store.upsertPage({name: `mem-${seq}`, data: snapshot('a')})).id;
@@ -294,7 +295,7 @@ describe('PVH-3 — restore rejects a server-managed page (403)', () => {
     const hostPage = usage.hostPage;
     expect(hostPage).not.toBeNull();
 
-    const a = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), aiUsage: usage});
+    const a = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), aiUsage: usage});
     // rejectManagedPage runs before the version lookup, so any vid is rejected 403.
     const res = await a.request(`/api/pages/${hostPage}/versions/${randomUUID()}/restore`, {method: 'POST', headers: {'X-OpenBook-Client': '1'}});
     expect(res.status).toBe(403);

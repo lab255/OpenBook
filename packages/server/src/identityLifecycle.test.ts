@@ -34,6 +34,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -66,7 +67,7 @@ beforeEach(async () => {
   jwks = {keys: [kp.publicJwk]};
   // Trust the issuer so a presented assertion is VERIFIED (not merely claimed) —
   // no audience binding, so an expired/absent identity is the only failure axis.
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+  await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
 });
 
 afterEach(async () => {
@@ -74,7 +75,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 type App = ReturnType<typeof app>;
 
 const get = (a: App, path: string, jws?: string) =>

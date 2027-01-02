@@ -34,7 +34,7 @@ beforeAll(async () => {
   }
   store = new PageStore(f.db);
   await store.migrate();
-  await store.updateInstanceConfig({trustedIssuers: [{issuer, jwks: {keys: []}}], ownerSubject: owner.subject, emailAuthority: issuer});
+  await store.updateInstanceConfig({ownerSubject: owner.subject, emailAuthority: issuer});
 }, 60_000);
 afterAll(() => f.destroy());
 

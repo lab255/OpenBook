@@ -8,6 +8,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -47,8 +48,7 @@ describe('offline attribution through sync/merge (OB-170)', () => {
     // Instance A: a verified user (alice) edits a page.
     const a = await freshStore('a');
     stores.push(a);
-    await a.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}]});
-    const appA = createApp(a, undefined, new PageHub(), {identity: new IdentityService(a)});
+    const appA = createApp(a, undefined, new PageHub(), {identity: new IdentityService(a, accountKeys({keys: [kp.publicJwk]}))});
     const jws = await signIdentity(
       kp.privateKey,
       {iss: ISS, sub: 'alice', name: 'Alice', exp: Math.floor(Date.now() / 1000) + 3600, jti: 'j-a'},
@@ -78,7 +78,7 @@ describe('offline attribution through sync/merge (OB-170)', () => {
   it('carries nothing for a guest edit (only verified identity travels)', async () => {
     const a = await freshStore('guest');
     stores.push(a);
-    const appA = createApp(a, undefined, new PageHub(), {identity: new IdentityService(a)});
+    const appA = createApp(a, undefined, new PageHub(), {identity: new IdentityService(a, accountKeys({keys: [kp.publicJwk]}))});
     const page: StoredPage = await (
       await appA.request('/api/pages', {
         method: 'POST',

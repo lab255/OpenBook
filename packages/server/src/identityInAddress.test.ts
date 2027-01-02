@@ -19,6 +19,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER, resolvePrincipal} from './principal';
 import routes from './access-route-inventory.json';
 
@@ -56,7 +57,7 @@ const streams = () => [API.live, API.stream, API.pageStream(page), API.databaseS
 const asked = async (method: string, path: string, headers: Record<string, string> = {}): Promise<string> => {
   const probe = new Hono();
   probe.all('*', async (c) => {
-    const resolved = await resolvePrincipal(c, new IdentityService(store));
+    const resolved = await resolvePrincipal(c, new IdentityService(store, accountKeys({keys: [keys.publicJwk]})));
     return c.body(null, 200, {who: 'reject' in resolved ? 'rejected' : resolved.principal.kind === 'guest' ? 'guest' : resolved.principal.subject});
   });
   return (await probe.request(path, {method, headers})).headers.get('who')!;
@@ -77,7 +78,7 @@ beforeEach(async () => {
   await store.migrate();
   keys = await mintIdentityKeypair('k');
   await store.updateInstanceConfig({
-    trustedIssuers: [{issuer: ISSUER, jwks: {keys: [keys.publicJwk]}}], ownerSubject: OWNER,
+    ownerSubject: OWNER,
   });
   owner = await identity();
   const data = {editorjs: {blocks: []}, values: [], names: []};
@@ -85,7 +86,7 @@ beforeEach(async () => {
   await store.setPageVisibility(page, 'restricted');
   database = (await store.createDatabase({pageId: page, name: null, schema: {properties: [], views: []}})).id;
   await store.createRow(database, {name: 'Private row'});
-  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]}))});
 });
 
 afterEach(() => store.close());

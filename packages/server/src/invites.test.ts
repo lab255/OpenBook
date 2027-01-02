@@ -24,6 +24,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {resolveInvitee, InviteResolutionError, type HandleResolver} from './invites';
 
@@ -67,11 +68,11 @@ afterEach(async () => {
 });
 
 const app = (handleResolver?: HandleResolver) =>
-  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), handleResolver});
+  createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), handleResolver});
 
 /** Trust the dev issuer and claim the instance under `${ISS}#owner` + an admin. */
 const claim = async (): Promise<void> => {
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+  await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
   await store.addMember({subject: `${ISS}#admin`, role: 'admin', status: 'active'});
 };
 

@@ -28,6 +28,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {fenceExportPath, LedgerAutoExporter} from './ledgerAutoExport';
 import type {UnrefTimer} from './parentDeath';
@@ -453,7 +454,8 @@ describe('LGR-7 — ledger auto-export', () => {
     // The S1 hole: the general policy gate only engages once `ownerSubject` is
     // set, so on an unclaimed instance (the documented headless --access-token
     // LAN posture) an ANONYMOUS caller could point the export at any file.
-    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+    const kp = await mintIdentityKeypair('k-unclaimed');
+    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [kp.publicJwk]}))});
     const victim = join(dir, 'victim.txt');
     writeFileSync(victim, 'original contents');
     expect((await store.getInstanceConfig()).ownerSubject).toBeUndefined(); // unclaimed
@@ -467,8 +469,6 @@ describe('LGR-7 — ledger auto-export', () => {
     expect((await store.getInstanceConfig()).ledgerAutoExportPath).toBeUndefined();
 
     // …and it cannot ride in on the one-time ownership CLAIM either.
-    const kp = await mintIdentityKeypair('k-unclaimed');
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: 'https://account.book.pub', jwks: {keys: [kp.publicJwk]}}]});
     const jws = await signIdentity(
       kp.privateKey,
       {
@@ -494,9 +494,8 @@ describe('LGR-7 — ledger auto-export', () => {
   it('ledgerAutoExportPath is owner-only once claimed (403 non-owner, 200 owner, 400 bad value)', async () => {
     const ISS = 'https://account.book.pub';
     const kp: IdentityKeypair = await mintIdentityKeypair('k1');
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}]});
     await store.claimOwnership(`${ISS}#owner`);
-    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [kp.publicJwk]}))});
 
     const idFor = (sub: string, over: Partial<IdentityClaims> = {}): Promise<string> =>
       signIdentity(

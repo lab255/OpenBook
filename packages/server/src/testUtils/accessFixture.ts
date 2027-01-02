@@ -7,6 +7,7 @@ import { PageStore } from '../store';
 import { PageHub } from '../hub';
 import { createApp, type AppOptions } from '../app';
 import { IdentityService } from '../instanceConfig';
+import { accountKeys } from './accountKeys';
 import { IDENTITY_HEADER } from '../principal';
 import { generateAgentToken } from '../agentTokens';
 import { AiService, ModelDownloadConfigError } from '../ai/service';
@@ -23,7 +24,7 @@ export async function accessFixture() {
   await store.migrate();
   const kp = await mintIdentityKeypair('access');
   await store.updateInstanceConfig({
-    ownerSubject: `${ISS}#owner`, trustedIssuers: [{ issuer: ISS, jwks: { keys: [kp.publicJwk] } }], guestAccess: 'read'
+    ownerSubject: `${ISS}#owner`, guestAccess: 'read'
   });
   for (const role of ['admin', 'viewer'] as const) {
     await store.addMember({ subject: `${ISS}#${role}`, role, status: 'active' });
@@ -53,7 +54,7 @@ export async function accessFixture() {
   ai.startDownload = async () => { throw new ModelDownloadConfigError('fixture: downloads disabled'); };
   const hub = new PageHub();
   const app = (overrides: Partial<AppOptions> = {}) => createApp(store, ai, hub, {
-    identity: new IdentityService(store), localOwnerSecret: 'fixture-secret', uiDir: dir,
+    identity: new IdentityService(store, accountKeys({keys: [kp.publicJwk]})), localOwnerSecret: 'fixture-secret', uiDir: dir,
     ableOidc: {
       clientId: 'fixture', clientSecret: 'fixture', fetchImpl: async () => new Response('', { status: 503 })
     }, ...overrides,

@@ -29,6 +29,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {AGENT_API_SETTING_KEY, generateAgentToken} from './agentTokens';
 
@@ -57,8 +58,8 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
-const claim = () => store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: OWNER});
+const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
+const claim = () => store.updateInstanceConfig({ownerSubject: OWNER});
 /** Turn the LOCAL PAT feature on (remote still off). */
 const enableAgentApi = () => store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
 /** Turn the WHOLE stack on: local PAT + remote MCP. */

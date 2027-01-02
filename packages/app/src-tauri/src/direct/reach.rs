@@ -177,7 +177,7 @@ impl Reach {
             library: &library,
             connection: &tls::connection_value(stream.get_ref().1).map_err(|_| Fault::Unreachable)?,
         });
-        let shown = Shown { number, computer: passing::plain_name(&allows_computer), library: passing::plain_name(&library) };
+        let shown = Shown { number, computer: crate::names::plain_name(&allows_computer), library: crate::names::plain_name(&library) };
         let (say, said) = oneshot::channel();
         let (confirm, confirmed) = oneshot::channel();
         let (finish, done) = oneshot::channel();

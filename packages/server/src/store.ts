@@ -63,9 +63,10 @@ import type {
   SuggestionStatus,
   SuggestionTarget,
   SuggestionUpdate,
+  TrustedIssuerConfig,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, FULLWIDTH_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin, VERIFICATION_PROPERTY_ID, type PageMoveAccess, type PageSharing, asksForNewDatabase, snapshotBlocks} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, FULLWIDTH_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin, VERIFICATION_PROPERTY_ID, type PageMoveAccess, type PageSharing, asksForNewDatabase, snapshotBlocks} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {canonicalId, ROW_LINKS_MAX, RowLinksError, suggestedRow, suggestionFit, WEB_PAGE_LIMITS} from '@book.dev/sdk';
@@ -86,6 +87,7 @@ import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
 import {ManagedPages} from './managedPages';
+import {policyFrom, requireAccountServiceAsIs, requireOwnersServiceAsIs, requireOwnKeyAsIs, withOwnKey} from './signInServices';
 import {verifyLedger, type LedgerVerifyReport} from './ledgerVerify';
 import {deleteUnusedAssets, type UnusedAssets} from './unusedAssets';
 
@@ -5928,8 +5930,7 @@ export class PageStore {
     const rows = await this.db.query<{value: InstanceConfig | string}>(
       'SELECT value FROM settings WHERE key = \'instance\'',
     );
-    const stored = rows.length > 0 ? parseJson<Partial<InstanceConfig>>(rows[0].value, {}) : {};
-    return {...DEFAULT_INSTANCE_CONFIG, ...stored};
+    return policyFrom(parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}));
   }
 
   /**
@@ -5947,6 +5948,31 @@ export class PageStore {
     return instanceId;
   }
 
+  /** Refuse a list of sign-in services that gives other values to one whose keys come with
+   * the app or are kept by this server. */
+  async requireSignInServices(next: TrustedIssuerConfig[], current: TrustedIssuerConfig[]): Promise<void> {
+    requireAccountServiceAsIs(next);
+    for (const entry of next) {
+      const own = await this.getAbleOidcBridgeKey(entry.issuer);
+      if (own) requireOwnKeyAsIs(entry, own.publicJwk, current);
+    }
+  }
+
+  /** A list of sign-in services as it counts: with the keys that come with the app, and those
+   * that this server keeps. */
+  private async asItCounts(list: TrustedIssuerConfig[]): Promise<TrustedIssuerConfig[]> {
+    return Promise.all(policyFrom({trustedIssuers: list}).trustedIssuers.map(async (entry) => {
+      const own = await this.getAbleOidcBridgeKey(entry.issuer);
+      return own ? withOwnKey(entry, own.publicJwk) : entry;
+    }));
+  }
+
+  /** Refuse a list of sign-in services that changes the one the owner signs in through. */
+  async requireOwnersService(next: TrustedIssuerConfig[]): Promise<void> {
+    const {ownerSubject, trustedIssuers} = await this.getInstanceConfig();
+    if (ownerSubject) requireOwnersServiceAsIs(await this.asItCounts(next), await this.asItCounts(trustedIssuers), ownerSubject);
+  }
+
   /** Atomically shallow-merge a patch into the instance policy and persist it. */
   async updateInstanceConfig(patch: Partial<InstanceConfig>, still?: StillAllowed): Promise<InstanceConfig> {
     const next = await this.db.begin(async (tx) => {
@@ -5960,11 +5986,14 @@ export class PageStore {
         'SELECT value FROM settings WHERE key = \'instance\' FOR UPDATE',
       );
       await still?.(new PageStore(tx));
-      const current: InstanceConfig = {
-        ...DEFAULT_INSTANCE_CONFIG,
-        ...parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}),
-      };
-      const merged = {...current, ...patch, usualBefore: current.usualBefore, webAddressSignInTurn: current.webAddressSignInTurn};
+      const current = policyFrom(parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}));
+      if (patch.trustedIssuers !== undefined) {
+        const then = new PageStore(tx);
+        await then.requireSignInServices(patch.trustedIssuers, current.trustedIssuers);
+        // An older version reads the keys from here.
+        patch = {...patch, trustedIssuers: await then.asItCounts(patch.trustedIssuers)};
+      }
+      const merged = policyFrom({...current, ...patch, usualBefore: current.usualBefore, webAddressSignInTurn: current.webAddressSignInTurn});
       if (patch.webAddressSignIn) merged.webAddressSignInTurn = randomUUID();
       else if (patch.webAddressSignIn === false) {
         // Whoever turns it off saw it as it was before. By now somebody may have turned it on again.
@@ -6016,12 +6045,13 @@ export class PageStore {
    * `emailAuthority` to account.book.pub. Existing policy (trustedIssuers,
    * audience, …) is preserved. Returns the resulting config and whether THIS call
    * won the claim (`claimed:false` ⇒ already owned — the caller should 409/observe
-   * the winner). Caller verifies the subject is its own jws subject (route).
+   * the winner). Caller verifies the subject is its own jws subject (route). `confirm` throws
+   * unless a person said yes to this change from the owner there is.
    */
-  async claimOwnership(subject: string): Promise<{config: InstanceConfig; claimed: boolean}> {
+  async claimOwnership(subject: string, confirm?: (owner: string | null) => void): Promise<{config: InstanceConfig; claimed: boolean}> {
     return this.db.begin(async (tx) => {
       // Ensure a settings row exists to target, without clobbering any stored
-      // policy (an empty `{}` merges under DEFAULT_INSTANCE_CONFIG on read).
+      // policy (an empty `{}` is read as the defaults).
       await tx.query(
         'INSERT INTO settings (key, value) VALUES (\'instance\', \'{}\'::jsonb) ON CONFLICT (key) DO NOTHING',
       );
@@ -6031,10 +6061,8 @@ export class PageStore {
       const rows = await tx.query<{value: InstanceConfig | string}>(
         'SELECT value FROM settings WHERE key = \'instance\' FOR UPDATE',
       );
-      const current: InstanceConfig = {
-        ...DEFAULT_INSTANCE_CONFIG,
-        ...parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}),
-      };
+      const current = policyFrom(parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}));
+      confirm?.(current.ownerSubject ?? null);
       // Already claimed ⇒ this caller lost the race (or it's a re-claim attempt).
       if (current.ownerSubject) return {config: current, claimed: false};
 
@@ -6060,7 +6088,7 @@ export class PageStore {
           'SELECT value FROM settings WHERE key = \'instance\'',
         );
         return {
-          config: {...DEFAULT_INSTANCE_CONFIG, ...parseJson<Partial<InstanceConfig>>(after[0]?.value, {})},
+          config: policyFrom(parseJson<Partial<InstanceConfig>>(after[0]?.value, {})),
           claimed: false,
         };
       }
@@ -6081,21 +6109,19 @@ export class PageStore {
    * their own verified subject only — never clearable, so the rule-0
    * anonymous-world-write short-circuit can never be re-opened by a repair).
    * Repairing an UNCLAIMED instance is refused — that's a claim, and claims go
-   * through the {@link claimOwnership} CAS.
+   * through the {@link claimOwnership} CAS, which also explains `confirm`.
    */
-  async repairOwnership(subject: string): Promise<InstanceConfig> {
+  async repairOwnership(subject: string, confirm?: (owner: string | null) => void): Promise<InstanceConfig> {
     return this.db.begin(async (tx) => {
       const rows = await tx.query<{value: InstanceConfig | string}>(
         'SELECT value FROM settings WHERE key = \'instance\' FOR UPDATE',
       );
-      const current: InstanceConfig = {
-        ...DEFAULT_INSTANCE_CONFIG,
-        ...parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}),
-      };
+      const current = policyFrom(parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}));
       if (!current.ownerSubject) {
         throw new HTTPException(409, {message: 'this instance is unclaimed — ownership must be claimed, not repaired'});
       }
       if (current.ownerSubject === subject) return current; // idempotent no-op
+      confirm?.(current.ownerSubject);
       const next: InstanceConfig = {...current, ownerSubject: subject};
       await tx.query(
         'UPDATE settings SET value = $1::jsonb WHERE key = \'instance\'',
@@ -7979,7 +8005,9 @@ export type AclKey = {subject: string} | {email: string};
  */
 function assertEmailAuthorityTrusted(config: InstanceConfig): void {
   if (config.emailAuthority && !config.trustedIssuers.some((i) => i.issuer === config.emailAuthority)) {
-    throw new Error(`emailAuthority ${config.emailAuthority} must be one of trustedIssuers (OB-182 §2.4)`);
+    throw new HTTPException(400, {
+      message: `emailAuthority ${config.emailAuthority} must be one of trustedIssuers: set emailAuthority to one of them too`,
+    });
   }
 }
 

@@ -25,6 +25,7 @@ import {
 } from '@book.dev/sdk';
 import type {PageStore} from './store';
 import {AbleOidcError, AbleStateError} from './ableOidcError';
+import {isAccountService} from './signInServices';
 
 export {AbleOidcError};
 
@@ -316,7 +317,7 @@ export class AbleOidcService {
     private readonly opts: AbleOidcOptions,
   ) {
     this.issuer = (opts.issuer ?? ABLE_OIDC_ISSUER).replace(/\/+$/, '');
-    if (this.issuer === DEFAULT_ACCOUNT_URL) {
+    if (isAccountService(this.issuer)) {
       throw new AbleOidcError(400, 'able OIDC issuer must differ from the default account issuer');
     }
     this.discoveryUrl = opts.discoveryUrl ??
@@ -537,12 +538,13 @@ export class AbleOidcService {
     subject: string,
     person: Pick<BridgeClaims, 'name'> & EmailClaims,
   ): Promise<{assertion: string; jti: string}> {
-    const key = await this.bridgeKey();
     const config = await this.store.getInstanceConfig();
     const currentBridge = config.trustedIssuers.find((entry) => entry.issuer === this.issuer);
-    if (currentBridge?.jwksUrl) {
+    // The owner's own entry for able comes first, until this server has a key for it.
+    if (currentBridge?.jwksUrl && !await this.store.getAbleOidcBridgeKey(this.issuer)) {
       throw new AbleOidcError(502, 'able OIDC issuer conflicts with a configured JWKS URL');
     }
+    const key = await this.bridgeKey();
     const trustedIssuers = [
       ...config.trustedIssuers.filter((entry) => entry.issuer !== this.issuer),
       {issuer: this.issuer, jwks: {keys: [key.publicJwk]}},
