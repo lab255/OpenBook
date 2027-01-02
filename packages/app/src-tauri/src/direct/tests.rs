@@ -1265,7 +1265,8 @@ struct ReadsLate {
     go: Notify,
 }
 
-/// Begins an answer before the request has been read.
+/// Begins an answer before the request has been read. An answer to nothing would be a fault, so
+/// the request has to have begun.
 async fn answer_early(wire: &mut (impl AsyncWrite + Unpin)) {
     wire.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n").await.unwrap();
     wire.flush().await.unwrap();
@@ -1311,6 +1312,7 @@ fn the_connection_of_a_save_that_was_given_up_ends_with_it() {
                 let wire = listener.accept().await.unwrap().0;
                 let mut wire = tokio_rustls::TlsAcceptor::from(tls::server(&other).unwrap()).accept(wire).await.unwrap();
                 if how == GivenUp::AnswerDropped {
+                    wire.get_ref().0.peek(&mut [0]).await.unwrap(); // the request has begun to come
                     answer_early(&mut wire).await;
                 }
                 side.read(wire.into_inner().0).await // as it is on the wire, so that nothing is missed
@@ -1346,6 +1348,7 @@ fn a_save_that_was_given_up_doesnt_reach_the_library_later() {
             let reading = tokio::spawn(async move {
                 let mut wire = listener.accept().await.unwrap().0;
                 if answers {
+                    wire.readable().await.unwrap(); // the request has begun to come
                     answer_early(&mut wire).await;
                 }
                 side.read(wire).await
@@ -1354,8 +1357,9 @@ fn a_save_that_was_given_up_doesnt_reach_the_library_later() {
             let request = hyper::Request::post("/api/pages").body(full("x".repeat(SAVE))).unwrap();
             let device = self::ben().2.fingerprint;
             let key = library.key().unwrap();
-            let asked = tokio::time::timeout(Duration::from_millis(500), library.as_device(&key, &device, request)).await;
-            assert_eq!(asked.is_ok(), answers);
+            let limit = Duration::from_millis(if answers { 20_000 } else { 500 });
+            let asked = tokio::time::timeout(limit, library.as_device(&key, &device, request)).await;
+            assert_eq!(matches!(asked, Ok(Ok(_))), answers);
             drop(asked);
             let got = late.got(reading).await;
             assert!(got < SAVE, "{answers}: {got}");
