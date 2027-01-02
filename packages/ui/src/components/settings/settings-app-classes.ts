@@ -2,7 +2,7 @@
  *  file out of its Tailwind scan so exported documents don't carry them. */
 
 /** The segmented control until the Able one loads: the same track, height and colours. */
-export const SEGMENT_TRACK = 'flex h-control-sm gap-0.5 rounded-md bg-muted p-0.5 contrast-more:border contrast-more:border-foreground';
+export const SEGMENT_TRACK = 'ob-ring-inside flex h-control-sm gap-0.5 rounded-md bg-muted p-0.5 contrast-more:border contrast-more:border-foreground';
 export const SEGMENT = 'flex h-full min-w-0 flex-auto basis-auto cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
 /** Forced colours drop fills and shadows, so the segment gets a system outline there. */
 export const SEGMENT_ON = 'bg-background text-foreground shadow-xs ring-1 ring-foreground/15 contrast-more:ring-foreground dark:bg-foreground/15 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';

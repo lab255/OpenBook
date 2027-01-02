@@ -1,3 +1,5 @@
+import {giveFocus} from './focus-ring';
+
 // Controlled dialogs mounted at the app root have no Radix DialogTrigger.
 // Keep the actual launcher per dialog, outside persisted HUD state.
 function dialogFocus() {
@@ -13,7 +15,7 @@ function dialogFocus() {
       if (document.activeElement && document.activeElement !== document.body) return;
       if (!target?.isConnected) return;
       event.preventDefault();
-      target.focus({preventScroll: true});
+      giveFocus(target);
     },
   };
 }

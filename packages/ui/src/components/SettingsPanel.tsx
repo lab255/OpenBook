@@ -10,6 +10,7 @@ import {
 } from '@radix-ui/react-icons';
 import {ArchiveBoxIcon, ArrowDownCircleIcon, CpuChipIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
 import {FluidHover} from '@/components/ui/fluid-hover';
+import {giveFocus} from '@/components/ui/focus-ring';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Input} from '@/components/ui/input';
@@ -131,7 +132,7 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
         const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
         el.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'start'});
         if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.tabIndex = -1;
-        (el as HTMLElement).focus({preventScroll: true});
+        giveFocus(el);
         setHud((draft) => {
           draft.settings.section = null;
           return draft;

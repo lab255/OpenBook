@@ -36,6 +36,7 @@ const BASE = 'html.ob-app .ob-accent-chrome';
 const DARK = 'html.ob-app.dark .ob-accent-chrome';
 const ACCENT = 'html.ob-app[data-sidebar=\'accent\'] .ob-accent-chrome';
 const ACCENT_DARK = 'html.ob-app.dark[data-sidebar=\'accent\'] .ob-accent-chrome';
+const RING = Number(readFileSync('src/lib/focusRing.css', 'utf8').match(/hsl\(var\(--ring\)\) (\d+)%/)![1]) / 100;
 
 describe('sidebar selection and hover', () => {
   for (const scheme of ['light', 'dark'] as const) for (const mixLook of [false, true]) for (const mode of ['neutral', 'tinted', 'accent'] as const) {
@@ -57,6 +58,13 @@ describe('sidebar selection and hover', () => {
         expect.soft(ratio(wash, sheet), `${theme.id}: selected on the sidebar`).toBeGreaterThanOrEqual(full ? 1.16 : 1.18);
         expect.soft(ratio(wash, sheet) / ratio(hover, sheet), `${theme.id}: selected over hover`).toBeGreaterThanOrEqual(full ? 1.06 : 1.1);
         expect.soft(ratio(label, wash), `${theme.id}: label`).toBeGreaterThanOrEqual(4.5);
+        // focusRing.css: the ring lies on the row, and in a full-accent sidebar it takes the row's ink.
+        const ring = full ? ink : mix(rgb(tokens.ring), rgb(tokens.foreground), RING);
+        expect.soft(ratio(ring, sheet), `${theme.id}: ring on the sidebar`).toBeGreaterThanOrEqual(3);
+        // In the settings rail the hover fill goes with the keyboard, and lies under the selection.
+        const lit = full ? mix(veil, hover, accentShare)
+          : hover.map((c, i) => c * (1 - accentShare - inkShare) + primary[i] * accentShare + ink[i] * inkShare) as Rgb;
+        for (const fill of [wash, lit]) expect.soft(ratio(ring, fill), `${theme.id}: ring on the current row`).toBeGreaterThanOrEqual(3);
       }
     });
   }

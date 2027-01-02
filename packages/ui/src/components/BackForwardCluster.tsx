@@ -11,7 +11,7 @@ export default function BackForwardCluster() {
     'ob-compact flex h-7 w-7 items-center justify-center text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:text-muted-foreground/35';
 
   return (
-    <div className="flex items-center overflow-hidden rounded-md">
+    <div className="ob-ring-inside flex items-center overflow-hidden rounded-md">
       <button
         type="button"
         onClick={goBack}
