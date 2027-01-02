@@ -3537,6 +3537,7 @@ export const zh: PartialMessages = {
       bookFilesDescription: '资料库在磁盘上的镜像文件夹，每份文档对应一个可阅读的 HTML 页面，便于备份和外部同步。',
       bookFolder: '文件夹',
       changeFolder: '更改…',
+      folderCopyOff: 'OpenBook 无法在此文件夹中保存副本。请选择其他文件夹。',
       reveal: '在访达中显示',
     }),
     title: '连接',

@@ -3545,6 +3545,7 @@ export const de: PartialMessages = {
       bookFilesDescription: 'Ordner für die lokale Kopie deiner Bibliothek. Jedes Dokument liegt als lesbare HTML-Datei für Backups und externe Synchronisierung vor.',
       bookFolder: 'Ordner',
       changeFolder: 'Ändern…',
+      folderCopyOff: 'OpenBook kann in diesem Ordner keine Kopie speichern. Wähle einen anderen.',
       reveal: 'Im Finder anzeigen',
     }),
     title: 'Verbindung',

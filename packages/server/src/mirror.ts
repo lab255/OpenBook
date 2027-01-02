@@ -48,8 +48,11 @@ export function mirrorNeedsReader(data: StoredPage['data']): boolean {
 /** One enqueue generation with volatile retry state (journal format stays v1). */
 interface PendingEntry {
   op: 'write' | 'delete';
-  retry?: {attempts: number; at: number; reason: string};
+  retry?: {attempts: number; at: number; reason: string; disk: boolean};
 }
+
+/** An error of the operating system (it names the call), as opposed to the store or the budget. */
+const isDiskError = (err: unknown): boolean => typeof (err as NodeJS.ErrnoException | null)?.syscall === 'string';
 
 /** What the mirror last wrote for a page — drives dedup + own-write filtering. */
 interface IndexEntry {
@@ -296,6 +299,8 @@ export class BookMirror {
   private importsStopped = false;
   private imports = new Set<Promise<void>>();
   private importTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** How many times in a row the disk refused the journal. */
+  private stateFailures = 0;
   private closed = false;
   /** True only during {@link close}'s authorized final drain (lets it bypass the closed-guard). */
   private closing = false;
@@ -368,6 +373,7 @@ export class BookMirror {
       // teardown() clears that timer (+ import timers + watchers) and marks closed;
       // then release the lock so the caller can degrade to running without a mirror.
       mirror.teardown();
+      await mirror.statePersist;
       await mirror.releaseLock();
       throw err;
     }
@@ -405,9 +411,15 @@ export class BookMirror {
     };
     this.statePersist = this.statePersist
       .then(() => this.atomicWrite(this.statePath, JSON.stringify(state)))
+      .then(() => {
+        this.stateFailures = 0;
+      })
       // Best-effort: the journal is re-derived from the (canonical) DB on boot,
       // so a failed persist (e.g. the dir was removed) must never crash the app.
-      .catch((err) => this.log(`book mirror: state persist failed: ${String(err)}`));
+      .catch((err) => {
+        if (isDiskError(err)) this.stateFailures += 1;
+        this.log(`book mirror: state persist failed: ${String(err)}`);
+      });
     return this.statePersist;
   }
 
@@ -516,12 +528,13 @@ export class BookMirror {
    * {@link DirLock}. Throws {@link MirrorLockedError} when another **live** process
    * already holds it; a stale lock (the holder's pid is gone, or it's our own
    * crashed prior instance) is taken over. The lock file name starts with `.` so
-   * the watcher ignores it. `DirLock` claims atomically (write-temp + `link`), so
-   * two simultaneous starts can't both win (TOCTOU closed).
+   * the watcher ignores it. `DirLock` claims atomically (write-temp + `link`, or an
+   * exclusive open where the folder refuses links), so two simultaneous starts
+   * can't both win (TOCTOU closed).
    */
   private async acquireLock(): Promise<void> {
     try {
-      this.lock = await DirLock.acquire(this.lockPath);
+      this.lock = await DirLock.acquire(this.lockPath, {withoutLinks: true});
     } catch (err) {
       // Translate to the mirror's public error type (the bootstrap caller catches
       // it to degrade to running without a mirror).
@@ -533,6 +546,13 @@ export class BookMirror {
   private async releaseLock(): Promise<void> {
     await this.lock?.release();
     this.lock = null;
+  }
+
+  /** The folder refuses what the mirror writes, twice in a row: one refusal may only be a file in use. */
+  get failing(): boolean {
+    if (this.stateFailures > 1) return true;
+    for (const {retry} of this.pending.values()) if (retry?.disk && retry.attempts > 1) return true;
+    return false;
   }
 
   // ── Write-amplification metrics + budget (ER-2) ──────────────────────────────
@@ -685,7 +705,7 @@ export class BookMirror {
           if (budget && this.budget) {
             at = Math.max(at, this.window.start + this.budget.intervalMs + 1);
           }
-          entry.retry = {attempts, at, reason};
+          entry.retry = {attempts, at, reason, disk: isDiskError(err)};
           if (previous?.reason !== reason) {
             const label = budget ? 'scheduled flush failed; deferred' : 'failed to';
             this.log(`book mirror: ${label} ${entry.op} ${pageId}: ${String(err)}`);
@@ -915,7 +935,7 @@ export class BookMirror {
           if (!name.endsWith('.html')) return;
           this.scheduleImport(join(target, name));
         });
-        this.watchers.push(w);
+        this.keepWatcher(w, target);
       } catch (err) {
         this.log(`book mirror: cannot watch ${target}: ${String(err)}`);
       }
@@ -940,10 +960,25 @@ export class BookMirror {
         const name = filename.toString();
         if (name.endsWith('.html')) this.scheduleImport(join(abs, name));
       });
-      this.watchers.push(w);
+      this.keepWatcher(w, abs);
     } catch {
       this.attachedFolders.delete(abs);
     }
+  }
+
+  /**
+   * A watcher reports a folder it can no longer follow (removed, disk gone) as an
+   * `error` event, which ends the process if nobody listens. Drop the watcher
+   * instead; the next write into a book's folder attaches a new one.
+   */
+  private keepWatcher(w: FSWatcher, target: string): void {
+    w.on('error', (err) => {
+      this.log(`book mirror: no longer watching ${target}: ${String(err)}`);
+      this.watchers = this.watchers.filter((other) => other !== w);
+      this.attachedFolders.delete(target);
+      w.close();
+    });
+    this.watchers.push(w);
   }
 
   /** Stop watcher input while still allowing completed imports to enqueue writes. */

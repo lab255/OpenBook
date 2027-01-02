@@ -1,4 +1,5 @@
-import {link, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {link, open, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {hostname} from 'node:os';
 
@@ -53,6 +54,24 @@ const MAX_BREAKER_ATTEMPTS = 16;
  */
 const BREAKER_STALE_MS = 30_000;
 
+/**
+ * {@link DirLockOptions.withoutLinks} only. There a lock can be seen in the moment
+ * between its creation and its body, so a lock without a readable body counts as
+ * left behind only after this long. Its writer gives the claim up when writing took
+ * half of it, so a lock that a reader gives up on never has an owner.
+ */
+const UNREADABLE_GRACE_MS = 2_000;
+const UNREADABLE_POLL_MS = 20;
+
+export interface DirLockOptions {
+  /**
+   * Also work in folders that refuse hard links, by creating the lock directly
+   * (exclusive open) when `link` fails. For folders whose loss costs nothing, such
+   * as the book folder; a database directory keeps the strict form.
+   */
+  withoutLinks?: boolean;
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Whether two lock bodies identify the same acquisition (the full triple). */
@@ -91,6 +110,16 @@ const sameIdentity = (a: DirLockInfo, b: DirLockInfo): boolean =>
  *     is recovered only when its owner is dead **and** it is older than
  *     {@link BREAKER_STALE_MS} (see above), which terminates the recursion.
  *
+ * ## Folders without hard links ({@link DirLockOptions.withoutLinks})
+ * When `link` fails for any reason but `EEXIST`, the lock is created with an
+ * exclusive open instead. Which error means "no hard links here" differs between
+ * systems and disks, so none is singled out: the temp file was just written beside
+ * the lock, and a folder that refuses the lock itself fails the open as well, whose
+ * error is thrown. The lock then exists for a moment without its body. Readers give
+ * it {@link UNREADABLE_GRACE_MS}, and a writer that took half of that doesn't count
+ * as the owner. A *breaker* that stays unreadable is never removed, since nothing
+ * tells its recoverers apart: the claim fails.
+ *
  * ## Liveness + takeover policy
  * Desktop data directories are single-machine state, and hostnames drift during
  * ordinary renames/network changes, so `host` is informational: every pid is
@@ -109,14 +138,17 @@ export class DirLock {
   /** The exact body we wrote when we acquired — release() removes the lock only if disk still matches this. */
   private mine: DirLockInfo | null = null;
 
-  private constructor(readonly path: string) {}
+  private constructor(
+    readonly path: string,
+    private readonly withoutLinks: boolean,
+  ) {}
 
   /**
    * Claim exclusive ownership of `path`. Resolves with the held lock, or rejects
    * with {@link DirLockedError} when a live process already owns it.
    */
-  static async acquire(path: string): Promise<DirLock> {
-    const lock = new DirLock(path);
+  static async acquire(path: string, opts: DirLockOptions = {}): Promise<DirLock> {
+    const lock = new DirLock(path, opts.withoutLinks ?? false);
     await lock.claim();
     return lock;
   }
@@ -153,9 +185,27 @@ export class DirLock {
   }
 
   /**
+   * {@link readInfo}, giving a lock that may still be without its body the time to
+   * get it. One that never does reads as no usable holder, or throws if `strict`.
+   */
+  private async readSettled(p: string, strict = false): Promise<DirLockInfo | null> {
+    const started = performance.now();
+    for (;;) {
+      const info = await this.readInfo(p);
+      if (info || !this.withoutLinks || !existsSync(p)) return info;
+      if (performance.now() - started > UNREADABLE_GRACE_MS) {
+        if (strict) throw new Error(`dir lock: ${p} cannot be read`);
+        return null;
+      }
+      await sleep(UNREADABLE_POLL_MS);
+    }
+  }
+
+  /**
    * Atomic create-or-fail at `dest` with `body`. Returns true if we created it,
    * false on `EEXIST` (already held); other errors propagate. The body is written
-   * to a temp file first then `link`ed, so `dest` never exists half-written.
+   * to a temp file first then `link`ed, so `dest` never exists half-written
+   * (except in folders without hard links, see {@link createDirectly}).
    */
   private async exclusiveCreate(dest: string, body: DirLockInfo): Promise<boolean> {
     const tmp = `${dest}.${randomUUID()}.tmp`;
@@ -164,11 +214,38 @@ export class DirLock {
       await link(tmp, dest);
       return true;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      return false;
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      if (!this.withoutLinks) throw err;
+      return await this.createDirectly(dest, body);
     } finally {
-      await rm(tmp, {force: true});
+      const removed = rm(tmp, {force: true});
+      await (this.withoutLinks ? removed.catch(() => undefined) : removed);
     }
+  }
+
+  /** Create `dest` by exclusive open, then write its body. False when it exists, or when writing took too long. */
+  private async createDirectly(dest: string, body: DirLockInfo): Promise<boolean> {
+    const started = performance.now();
+    const inTime = (): boolean => performance.now() - started < UNREADABLE_GRACE_MS / 2;
+    let file;
+    try {
+      file = await open(dest, 'wx');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      throw err;
+    }
+    try {
+      try {
+        await file.writeFile(JSON.stringify(body), 'utf8');
+      } finally {
+        await file.close();
+      }
+    } catch (err) {
+      // Later than that, the path may already be someone else's.
+      if (inTime()) await rm(dest, {force: true}).catch(() => undefined);
+      throw err;
+    }
+    return inTime();
   }
 
   private async claim(): Promise<void> {
@@ -181,7 +258,7 @@ export class DirLock {
         return;
       }
       // 2. Occupied — decline against a live holder.
-      const prior = await this.readInfo(this.path);
+      const prior = await this.readSettled(this.path);
       if (prior && DirLock.isLive(prior)) throw new DirLockedError(this.path, prior);
       // 3. Stale/corrupt → take over, but ONLY while holding the breaker so two
       //    claimants can't both remove the stale lock and both win.
@@ -190,7 +267,7 @@ export class DirLock {
         continue;
       }
       try {
-        const cur = await this.readInfo(this.path);
+        const cur = await this.readSettled(this.path);
         if (cur && DirLock.isLive(cur)) throw new DirLockedError(this.path, cur); // became live under us
         // Remove the stale lock, then reclaim by atomic create. A cold-`link` peer
         // can only slip into the brief free window atomically (one winner); if it
@@ -207,7 +284,7 @@ export class DirLock {
           }
           return;
         }
-        const won = await this.readInfo(this.path);
+        const won = await this.readSettled(this.path);
         if (won && DirLock.isLive(won)) throw new DirLockedError(this.path, won);
         // Re-staled in the window (cold winner already died) — loop and retry.
       } finally {
@@ -239,7 +316,7 @@ export class DirLock {
     for (let i = 0; i < MAX_BREAKER_ATTEMPTS; i += 1) {
       // Cold path: create the breaker on a free slot.
       if (await this.exclusiveCreate(this.breakerPath, this.info())) return true;
-      const b = await this.readInfo(this.breakerPath);
+      const b = await this.readSettled(this.breakerPath, true);
       if (!b) {
         await sleep(2); // mid-create / just-removed — settle then retry
         continue;

@@ -27,6 +27,7 @@ import {writePageIcon, DEFAULT_PAGE_ICON} from '@/lib/pageIcon';
 import {ICON_PROPERTY_ID} from '@book.dev/sdk';
 import {downloadText} from '@/lib/download';
 import {useLibraryClosed} from '@/lib/libraryClosed';
+import {isThisComputersLibrary} from '@/lib/networkAudience';
 import {exportBookFolderInBrowser, importBookFolderInBrowser} from '@/lib/bookFolderTransfer';
 import {backupAccessDelta, bundleRoots, closure, overwriteCount, parseBackup} from '@/lib/backupBundle';
 import {t as bareT} from '@/i18n';
@@ -326,9 +327,11 @@ export default function BackupSettings() {
  * Storage section, so it emits fields only (no section wrapper of its own).
  */
 function BookFilesFields() {
+  const client = useData();
   const {serverControls} = usePlatformCapabilities();
   const {t} = useTranslation();
   const [info, setInfo] = useState<ServerInfo | null>(null);
+  const [copyOff, setCopyOff] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(() => {
@@ -344,6 +347,27 @@ function BookFilesFields() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  // The server knows whether the copy works. A chosen folder starts it again, so ask
+  // until it has an answer. Another library's server says nothing about this folder.
+  useEffect(() => {
+    setCopyOff(false);
+    if (!info?.managed || !isThisComputersLibrary(client)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const ask = async (failures: number): Promise<void> => {
+      const copy = await client.getBackupStatus().then((status) => status.folderCopy ?? 'on', () => 'unknown' as const);
+      if (stopped) return;
+      setCopyOff(copy === 'off');
+      const failed = copy === 'unknown' ? failures + 1 : 0;
+      if (copy === 'starting' || (failed > 0 && failed < 10)) timer = setTimeout(() => void ask(failed), 1000);
+    };
+    void ask(0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [client, info]);
 
   const runControl = useCallback(async (fn: () => Promise<ServerInfo>) => {
     setBusy(true);
@@ -366,6 +390,7 @@ function BookFilesFields() {
           {info?.bookDir ?? '—'}
         </code>
       </SettingsField>
+      {copyOff && <p role="alert" className="text-sm text-destructive">{t('connection.folderCopyOff')}</p>}
       <div className="flex gap-2">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void runControl(() => serverControls.chooseBookDir!())}>
           {t('connection.changeFolder')}

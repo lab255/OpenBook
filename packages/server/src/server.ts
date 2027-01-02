@@ -6,7 +6,7 @@ import {createApp, type AppWithCollab} from './app';
 import {type Db, createPgliteDb, PostgresDb} from './db';
 import {PageStore, PAGE_VERSION_KEEP, PAGE_VERSION_MAX_AGE_MS} from './store';
 import {PageHub} from './hub';
-import {BookMirror, MirrorLockedError, WriteBudgetError} from './mirror';
+import {BookMirror} from './mirror';
 import {AiService} from './ai/service';
 import {ManagedRuntime} from './ai/runtime';
 import {LocalWhisper} from './ai/whisper';
@@ -650,12 +650,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // One hub is shared between the HTTP/SSE app and the disk mirror, so a
   // re-imported page fans out to every connected client too.
   const hub = new PageHub();
+  let mirror: BookMirror | null = null;
+  let mirrorStarting = !!opts.bookDir;
   const app = createApp(store, ai, hub, {
     ableOidc,
     accessToken: opts.accessToken,
     embedded: !opts.databaseUrl,
     identity,
     backups,
+    folderCopy: !opts.bookDir ? undefined : () => {
+      if (mirrorStarting) return 'starting';
+      return mirror && !mirror.failing ? 'on' : 'off';
+    },
     roster,
     serverPersist,
     // C1: the AI usage-attribution log — routes log through it, and the database
@@ -748,7 +754,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   opts.onListening?.(url);
 
   // On-disk book-file mirror: write-through + watch + re-import (OB-134/135/136).
-  let mirror: BookMirror | null = null;
   let mirrorUnsub: (() => void) | null = null;
   let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   if (opts.bookDir) {
@@ -770,22 +775,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         log: (m) => console.log(`[book-mirror] ${m}`),
       });
     } catch (err) {
-      // Another live process already owns this book folder (OB-241): run without a
-      // mirror rather than fight it. The owning process keeps the folder in sync.
-      if (err instanceof MirrorLockedError) {
-        console.warn(`OpenBook: ${err.message} — running without the on-disk mirror.`);
-        mirror = null;
-      } else if (err instanceof WriteBudgetError) {
-        // A tight write budget (ER-2) tripped during the awaited bootstrap reconcile
-        // (create → reconcileAll → flush). The mirror is a derived convenience, not
-        // the canonical store, so a budget trip must degrade to running without it —
-        // never crash startup. (The runaway it guards is still surfaced by the log.)
-        console.warn(`OpenBook: ${err.message} — running without the on-disk mirror.`);
-        mirror = null;
-      } else {
-        throw err;
-      }
+      // The folder is only a copy of the library, so nothing that goes wrong with it
+      // stops the server: another process keeps it (OB-241), a write budget tripped
+      // (ER-2), or the disk refuses it. `create` has already undone what it began.
+      console.warn(`OpenBook: ${err instanceof Error ? err.message : String(err)} — running without the on-disk mirror.`);
     }
+    mirrorStarting = false;
   }
   if (mirror) {
     const m = mirror;
@@ -837,7 +832,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Flush-on-exit (OB-132): drain the mirror journal before the store closes,
     // so no committed write is lost. The mirror still needs the store to render.
     mirrorUnsub?.();
-    if (mirror) await mirror.close();
+    try {
+      await mirror?.close();
+    } catch (err) {
+      console.error('OpenBook mirror shutdown failed:', err);
+    }
     // Final WAL checkpoint before releasing the store (embedded mode only), so a
     // hard kill right after exit always finds a recent valid checkpoint to
     // recover from — the crash this guards (OB-164). External Postgres
