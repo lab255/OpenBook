@@ -875,21 +875,28 @@ pub fn tidy(app: &AppHandle) {
 fn delete_storage(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await; // WebKit lets go of a closed page a little later.
-        let all = lock(&app.state::<Windows>().book).delete.clone();
-        let app_ = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            for id in all {
-                let app = app_.clone();
-                page::delete_store(*id.as_bytes(), move |gone| {
-                    if gone {
-                        let windows = app.state::<Windows>();
-                        lock(&windows.book).delete.retain(|one| *one != id);
-                        windows.write();
-                    }
-                });
+        // WebKit lets go of a closed page a little later, and on a busy computer later still.
+        // What can't be deleted now goes at the next start (`tidy`).
+        for wait in [500, 1000, 2000, 4000, 8000] {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let all = lock(&app.state::<Windows>().book).delete.clone();
+            if all.is_empty() {
+                return;
             }
-        });
+            let app_ = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                for id in all {
+                    let app = app_.clone();
+                    page::delete_store(*id.as_bytes(), move |gone| {
+                        if gone {
+                            let windows = app.state::<Windows>();
+                            lock(&windows.book).delete.retain(|one| *one != id);
+                            windows.write();
+                        }
+                    });
+                }
+            });
+        }
     });
 }
 

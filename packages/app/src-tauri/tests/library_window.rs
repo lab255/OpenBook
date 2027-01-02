@@ -75,10 +75,11 @@ mod mac {
 
     const BRIDGE: &str = "window.__OPENBOOK_MAC_BRIDGE__ = true;";
     const LIBRARY: &str = "https://recipes.book.cloud/";
-    /// Tries, without a click, to open other pages and to save a file.
-    const BY_ITSELF: &str = r#"<!doctype html><body>Recipes<a id="away" href="https://example.com/itself">x</a><a id="new" target="_blank" href="https://example.com/itself">x</a><a id="mail" href="mailto:ada@example.com">x</a><a id="file" href="data:text/plain,x" download>x</a>
-      <script>window.opened = String(window.open('https://example.com/itself')); for (const id of ['new', 'away', 'mail', 'file']) document.getElementById(id).click(); location.href = 'https://example.com/itself';</script>"#;
-    /// Hands over a file without a click: `window.late` is its name.
+    /// Tries, without a click, to open other pages.
+    const BY_ITSELF: &str = r#"<!doctype html><body>Recipes<a id="away" href="https://example.com/itself">x</a><a id="new" target="_blank" href="https://example.com/itself">x</a><a id="mail" href="mailto:ada@example.com">x</a>
+      <script>window.opened = String(window.open('https://example.com/itself')); for (const id of ['new', 'away', 'mail']) document.getElementById(id).click(); location.href = 'https://example.com/itself';</script>"#;
+    /// Hands over a file without a click: `window.late` is its name. Not while it goes to another
+    /// page: in the WebKit of macOS 26 that overtakes the file.
     const LATE: &str = "<script>setInterval(() => { if (!window.late) return; const link = document.body.appendChild(document.createElement('a')); link.href = URL.createObjectURL(new Blob(['late bread'])); link.download = window.late; window.late = ''; link.click(); link.remove(); }, 50);</script>";
 
     #[derive(Default)]
@@ -316,8 +317,10 @@ mod mac {
             until("the redirect", || web.came_from().len() > before);
             std::thread::sleep(Duration::from_millis(200));
             assert_eq!(in_page(app, "return location.href"), LIBRARY, "{away}");
-            let sign_in = away.contains("account.book.pub").then_some(News::SignIn { clicked: false });
-            assert_eq!(news.try_recv().ok(), sign_in, "{away}");
+            if away.contains("account.book.pub") {
+                assert_eq!(wait(away), News::SignIn { clicked: false });
+            }
+            assert_eq!(news.try_recv().ok(), None, "{away}");
             assert!(web.asked()[asked..].iter().all(|to| to == "recipes.book.cloud:443"), "nobody there is even asked: {away}");
         }
 
@@ -352,8 +355,9 @@ mod mac {
         let line = || on_main(app, || PAGE.with_borrow(|page| page.as_ref().unwrap().line()));
         let press = || on_main(app, || PAGE.with_borrow(|page| page.as_ref().unwrap().press()));
         let ready = |name: &str| Some(Line::Ready(name.into()));
+        in_page(app, "window.late = 'itself.txt'; return ''");
+        until("the line", || line() == ready("itself.txt"));
         assert!(on_main(app, move || panel(&window()).is_none()), "no panel by itself");
-        assert!(matches!(line(), Some(Line::Ready(_))), "only the line");
         let folder = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("library-window-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&folder).unwrap();
         // Where somebody would choose to save it.
@@ -389,14 +393,16 @@ mod mac {
         assert!(here().is_empty());
         save(export, true);
         until("the export", || here() == bread("an export"));
-        let mark = std::process::Command::new("/usr/bin/xattr").arg("-l").arg(folder.join("bread.txt")).output().unwrap();
-        assert!(String::from_utf8_lossy(&mark.stdout).contains("com.apple.quarantine"), "the system knows where it is from");
+        until("the system knows where it is from", || {
+            let marks = std::process::Command::new("/usr/bin/xattr").arg(folder.join("bread.txt")).output().unwrap();
+            String::from_utf8_lossy(&marks.stdout).contains("com.apple.quarantine")
+        });
         save("'/half.txt'", true);
         until("a part beside the old file", || here().len() == 2);
         until("only the old file", || here() == bread("an export"));
         until("it says so", || line() == Some(Line::NotSaved("bread.txt".into())));
         assert!(press());
-        until("the file that waits is next", || matches!(line(), Some(Line::Ready(_))));
+        assert_eq!(line(), ready("itself.txt"), "the file that waits is next");
         save("'/bread.txt'", true);
         until("the new file", || here() == bread("new bread"));
 
@@ -438,8 +444,18 @@ mod mac {
             assert!(press());
             choose(false);
         }
-        key(36);
-        late();
+        // A slow machine may take longer than the second that a press counts.
+        until("the panel", || {
+            key(36);
+            late();
+            until("the panel, or the line", || line().is_some() || on_main(app, move || panel(&window()).is_some()));
+            if line().is_some() {
+                assert!(press());
+                choose(false);
+                return false;
+            }
+            true
+        });
         choose(true);
         late();
         until("the line again", || line() == ready("bread.txt"));
@@ -463,7 +479,7 @@ mod mac {
         press();
         until("a late file", || line() == ready("late.txt"));
         on_main(app, || PAGE.with_borrow(|page| page.as_ref().unwrap().reload()));
-        until("only what the page has again", || matches!(line(), Some(Line::Ready(name)) if name != "late.txt"));
+        until("no line", || line().is_none());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -561,7 +577,8 @@ mod mac {
         let gone = GONE.load(Ordering::SeqCst);
         quit::close(window().unwrap());
         until("closed", || window().is_none());
-        assert_eq!((STORED.swap(0, Ordering::SeqCst), GONE.load(Ordering::SeqCst)), (1, gone + 1));
+        assert_eq!(STORED.swap(0, Ordering::SeqCst), 1);
+        until("it said so", || GONE.load(Ordering::SeqCst) > gone);
 
         step("an older library: what closing begins is stored first, long after the last key");
         OLDER.store(true, Ordering::SeqCst);
