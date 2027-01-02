@@ -41,7 +41,7 @@ test('every route says whether another computer may ask for it, and a new one ha
   const allowed = inventory.filter((r) => r.device === 'yes');
   expect(allowed.map((r) => `${r.method} ${r.path}`).sort()).toEqual([...DEVICE_ROUTES].sort());
   // Managing the library stays on the computer that keeps it.
-  expect(allowed.filter((r) => ['admin', 'owner', 'owner-here', 'door', 'roster', 'inference', 'PAT-only', 'ledger'].includes(r.gate))).toEqual([]);
+  expect(allowed.filter((r) => ['admin', 'owner', 'owner-here', 'door', 'roster', 'AI', 'AI status', 'PAT-only', 'ledger'].includes(r.gate))).toEqual([]);
 });
 
 // Scope eligibility, not a path-family regex, determines the behavioural sweep.

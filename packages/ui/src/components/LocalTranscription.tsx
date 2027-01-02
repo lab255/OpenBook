@@ -59,9 +59,10 @@ export function LocalTranscription({status, refresh}: {status: AiStatus; refresh
         </p>
       ))}
       {current && <p className="text-sm text-muted-foreground">{t('ai.transcription.ready')}</p>}
-      {!current && (actionable || active) && <Button size="sm" disabled={active || Boolean(status.download && !status.download.done && !status.download.error)} onClick={() => void enable()}>
+      {!current && (actionable || active) && <Button size="sm" disabled={!!status.changeIn || active || Boolean(status.download && !status.download.done && !status.download.error)} onClick={() => void enable()}>
         {t(active ? 'ai.transcription.enabling' : partialUnsupported ? 'ai.transcription.downloadAvailable' : update ? 'ai.transcription.update' : 'ai.transcription.enable')}
       </Button>}
+      {!current && actionable && !active && status.changeIn && <p className="text-xs text-muted-foreground">{t(`ai.changeIn.${status.changeIn}`)}</p>}
       {download?.error && (!download.done || !runtimeFailed) && <p role="alert" className="text-sm text-destructive">{t('ai.transcription.stageLine', {stage: t('ai.transcription.modelStage'), state: download.error})}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{t('ai.transcription.setupFailed', {detail: error})}</p>}
     </div>

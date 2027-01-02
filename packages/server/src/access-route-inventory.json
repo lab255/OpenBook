@@ -2,7 +2,7 @@
   {
     "method": "GET",
     "path": "/api/ai/status",
-    "gate": "authenticated",
+    "gate": "AI status",
     "device": "no",
     "enumeration": false,
     "patScopes": []
@@ -44,38 +44,38 @@
   {
     "method": "POST",
     "path": "/api/ai/tasks",
-    "gate": "inference",
+    "gate": "AI",
     "device": "no",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+    "unexercised": "AI provider is off; successful engine execution is not exercised."
   },
   {
     "method": "POST",
     "path": "/api/ai/generate",
-    "gate": "inference",
+    "gate": "AI",
     "device": "no",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+    "unexercised": "AI provider is off; successful engine execution is not exercised."
   },
   {
     "method": "POST",
     "path": "/api/ai/complete",
-    "gate": "inference",
+    "gate": "AI",
     "device": "no",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+    "unexercised": "AI provider is off; successful engine execution is not exercised."
   },
   {
     "method": "POST",
     "path": "/api/ai/transcribe",
-    "gate": "asset-read+paid-inference",
+    "gate": "AI",
     "device": "no",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+    "unexercised": "AI provider is off; successful engine execution is not exercised."
   },
   {
     "method": "POST",
@@ -89,11 +89,11 @@
   {
     "method": "POST",
     "path": "/api/agent/chat",
-    "gate": "inference",
+    "gate": "AI",
     "device": "no",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+    "unexercised": "AI provider is off; successful engine execution is not exercised."
   },
   {
     "method": "GET",

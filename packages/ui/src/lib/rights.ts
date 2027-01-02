@@ -28,7 +28,7 @@ export type Need =
   | 'change'
   /** What belongs to the whole library: emptying its trash, importing, settings and backups. */
   | 'manage'
-  /** Asking the assistant, which works for nobody on a computer that connects directly. */
+  /** Using AI: for the owner and members, and for nobody on a computer that connects directly. */
   | 'ask'
   /** Being one of the library's people. */
   | 'member'
@@ -46,7 +46,7 @@ export interface LibraryRights {
   manage: boolean;
   /** Deleting a page for good, which a computer that connects directly never does either. */
   erase: boolean;
-  /** Asking the assistant, where the library has one. */
+  /** Using AI, where the library has it. */
   ask: boolean;
   member: boolean;
   person: boolean;
@@ -63,7 +63,9 @@ export function useLibraryRights(): LibraryRights {
   const open = !viewOnly && refusal === null;
   const change = open && access === 'yes';
   const erase = open && !info?.device;
-  const ask = erase;
+  // A library without an owner has no members yet. Until it has said who is here, this is as
+  // for what else belongs to the library.
+  const ask = erase && (own || (!info ? change : !(info.claimed ?? info.ownerSubject != null) || !!info.localOwner || info.youRole !== null));
   const manage = change && erase;
   const member = open && (change || info?.youRole === 'viewer' || !!info?.device?.member);
   const person = open && (change || info?.you?.verifiedVia === 'jws' || !!info?.device);
@@ -92,13 +94,12 @@ export function useRights(pageId: string | null | undefined): Rights {
 }
 
 /** What each settings screen is about. */
-const TABS: Record<SettingsTab, 'anybody' | 'person' | 'signed in' | 'library' | 'computer' | 'updates'> = {
+const TABS: Record<SettingsTab, 'anybody' | 'person' | 'AI' | 'library' | 'computer' | 'updates'> = {
   general: 'anybody', appearance: 'anybody', customisation: 'anybody', libraries: 'anybody', diagnostics: 'anybody',
   // Nobody signs in to a library on the local network.
   profile: 'person', signin: 'person',
-  // Whoever can't change the library sets only which AI features show on this device. The
-  // assistant answers nobody without a sign-in.
-  ai: 'signed in',
+  // Whoever can't change the library sets only which AI features show on this device.
+  ai: 'AI',
   // Extensions run only for those who can change the library.
   extensions: 'library', admin: 'library', agents: 'library',
   // In the desktop app this is also about the computer's own web address and network.
@@ -109,7 +110,7 @@ const TABS: Record<SettingsTab, 'anybody' | 'person' | 'signed in' | 'library' |
 
 /** Whether a settings screen can do anything for whoever is here. */
 export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
-  const {manage, person} = useLibraryRights();
+  const {manage, person, ask} = useLibraryRights();
   const viewOnly = useNetworkViewOnly();
   const {serverControls, updates} = usePlatformCapabilities();
   const inApp = !!serverControls;
@@ -117,7 +118,7 @@ export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
   return useCallback((tab) => {
     const about = TABS[tab];
     if (about === 'updates') return canUpdate;
-    return about === 'anybody' || (about === 'library' ? manage : about === 'signed in' ? person : about === 'person' ? inApp || !viewOnly : inApp || manage);
-  }, [manage, person, viewOnly, inApp, canUpdate]);
+    return about === 'anybody' || (about === 'library' ? manage : about === 'AI' ? ask : about === 'person' ? inApp || !viewOnly : inApp || manage);
+  }, [manage, person, ask, viewOnly, inApp, canUpdate]);
 }
 

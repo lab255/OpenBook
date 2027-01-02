@@ -57,7 +57,7 @@ export function MeetingBlockView({block, editor, pageReadOnly, children, summary
         }} />} />
     {exportError && <p role="alert">{t('meetingBlock.exportAudioFailed')}</p>}
     {session.error && <p role="alert">{session.error}</p>}
-    {!canTranscribe && <p>{t('meetingBlock.noAI')}</p>}
+    {!canTranscribe && <p>{t(!__OB_SAFE_EXPORT_VIEWER__ && assetBridge.target()?.notAllowed ? 'meetingBlock.notAllowed' : 'meetingBlock.noAI')}</p>}
     <MeetingTabs selected={selectedTab} onSelect={showTab} status={status} attention={session.unsaved || session.chunks.some((c) => !!c.error)} hasSummary={hasMeetingSummary(block)}
       transcript={<MeetingTranscript saved={saved} completed={completed} transcript={transcript} session={session} readOnly={readOnly} canTranscribe={canTranscribe} />}
       summary={summary.content}

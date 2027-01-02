@@ -132,6 +132,28 @@ export function isPaidProvider(provider: AiProvider): boolean {
   return provider === 'openai' || provider === 'claude';
 }
 
+/**
+ * Whether the server loads this provider's model on its own computer. It only ever loads the
+ * one saved in the settings; a chat can't name another.
+ */
+export function isLocalModelProvider(provider: AiProvider): boolean {
+  return provider === 'llama' || provider === 'mlx';
+}
+
+/** Whether an address is of a service elsewhere. Any other may be the library's own computer or network. */
+export const isHttps = (address: unknown): boolean => /^https:/i.test(String(address ?? '').trim());
+
+/**
+ * Whether the model that a provider uses may run on the library's own computer or network, where
+ * naming one can load or download it. Only an https address counts as a service elsewhere.
+ */
+export function isLocalModel(config: AiConfig, provider: AiProvider): boolean {
+  if (isLocalModelProvider(provider)) return true;
+  const {baseUrl} = providerSettings(config, provider);
+  if (provider === 'claude' && !baseUrl?.trim()) return false; // Anthropic's own
+  return isPaidProvider(provider) && !isHttps(baseUrl);
+}
+
 // ── Usage attribution pricing (admin-editable) ─────────────────────────────────
 
 /**
@@ -213,6 +235,9 @@ export interface AiUsageResponse {
 }
 
 export interface AiStatus {
+  /** Where to change what runs on the library's computer: the MLX model, and a model to download.
+   *  Absent for whoever may do it here, and from an older server. */
+  changeIn?: 'app' | 'computer';
   /** Local audio capability is independent of the chat provider. */
   transcription?: {
     model: string; modelPresent: boolean; modelUpdateAvailable?: boolean; runtimeAvailable: boolean; ready: boolean; downloadUrl: string; detail?: string;

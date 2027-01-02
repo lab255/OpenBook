@@ -93,12 +93,13 @@ the inventory: **54 of 135 protected entries are unexercised for admission**;
 only for demonstrating successful admission. The status JSON is solely a change
 detector and is regenerated only after declared checks pass.
 
-Transcription is `asset-read+paid-inference`: it first hides inaccessible assets,
-then checks paid-inference authority after choosing the backend. The old malformed
-fixture failed before both gates; accepting arbitrary 4xx had hidden the inaccurate
-class. Provider-off requests do not establish paid inference coverage. Optional
-services and business payloads not exercised are identified per route, not treated
-as successful authorization evidence. `ALL /api/mcp` is exercised as POST.
+Everything that runs a model has the gate `AI`: it is for the owner and members,
+whatever guests may do and whichever pages somebody was given. Transcription then
+also hides inaccessible assets. Search is open to everybody for the pages they can
+read, and ranks by meaning only for those who may use AI. Provider-off requests do
+not establish that a model runs. Optional services and business payloads not
+exercised are identified per route, not treated as successful authorization
+evidence. `ALL /api/mcp` is exercised as POST.
 
 The inventory drives all 11 marked enumeration surfaces, including list, trash,
 graph, backlinks, search, database rows and initial live/list/row stream frames;

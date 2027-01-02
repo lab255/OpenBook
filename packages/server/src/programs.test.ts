@@ -3,7 +3,7 @@ import {chmodSync, existsSync, globSync, mkdtempSync, readFileSync, rmSync, writ
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {promisify} from 'node:util';
-import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MlxEngine} from './ai/providers';
 import {runWhisperProcess} from './ai/whisper';
 import {runCli} from './cli';
@@ -115,6 +115,57 @@ it.skipIf(process.platform === 'win32')('gives the local AI server only that, al
     vi.unstubAllGlobals();
     Object.defineProperties(process, {platform: {value: real.platform}, arch: {value: real.arch}});
   }
+});
+
+describe.skipIf(process.platform === 'win32')('the local AI server', () => {
+  const real = {platform: process.platform, arch: process.arch};
+  beforeEach(() => {
+    Object.defineProperties(process, {platform: {value: 'darwin'}, arch: {value: 'arm64'}});
+    vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
+    vi.stubGlobal('fetch', async () => { throw new Error('not there yet'); });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Object.defineProperties(process, {platform: {value: real.platform}, arch: {value: real.arch}});
+  });
+  /** A stand-in that writes down the number of each of its processes. */
+  const counted = (): (() => number[]) => {
+    const pids = join(dir, 'pids');
+    writeFileSync(join(dir, 'mlx_lm.server'), `#!/bin/sh\necho $$ >> "${pids}"\nexec sleep 20\n`, {mode: 0o755});
+    return () => existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : [];
+  };
+  const runs = (pid: number): boolean => { try { return process.kill(pid, 0); } catch { return false; } };
+
+  it('is started once for everybody who waits, and one of them can leave', async () => {
+    const started = counted();
+    const engine = new MlxEngine('http://127.0.0.1:9', 'model', true);
+    const leaves = new AbortController();
+    const first = engine.ensureReady(leaves.signal);
+    const others = [engine.ensureReady(), engine.ensureReady()];
+    await expect.poll(started, {timeout: 10_000}).toHaveLength(1);
+    leaves.abort(new Error('left'));
+    await expect(first).rejects.toThrow('left');
+    vi.stubGlobal('fetch', async () => new Response('{}'));
+    await Promise.all(others);
+    expect(started()).toHaveLength(1);
+    expect(runs(started()[0])).toBe(true);
+    await engine.dispose();
+    await expect.poll(() => runs(started()[0]), {timeout: 10_000}).toBe(false);
+  });
+
+  it('ends with the service, also while it starts', async () => {
+    const started = counted();
+    const engine = new MlxEngine('http://127.0.0.1:9', 'model', true);
+    const early = engine.ensureReady().catch((error: Error) => error.message);
+    await engine.dispose();
+    expect(await early).toBe('The MLX server was stopped.');
+    const waits = engine.ensureReady().catch((error: Error) => error.message);
+    await expect.poll(started, {timeout: 10_000}).toHaveLength(1);
+    await engine.dispose();
+    expect(await waits).toBe('The MLX server was stopped.');
+    await expect.poll(() => runs(started()[0]), {timeout: 10_000}).toBe(false);
+    expect(started()).toHaveLength(1);
+  });
 });
 
 it('takes its private settings from the environment, and leaves none of them there', async () => {

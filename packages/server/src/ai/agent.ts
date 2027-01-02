@@ -142,7 +142,7 @@ export interface AgentRunOptions {
   signal?: AbortSignal;
   effort?: AiEffort;
   /** Per-conversation provider/model override (else the configured default). */
-  engineOverride?: {provider?: AiProvider; model?: string};
+  engineOverride?: {provider?: AiProvider; model?: string; atComputer?: boolean};
   /** Surface reasoning to the UI (default true). */
   thinking?: boolean;
   /** Prompt/recipe skills to inline into the system prompt. */

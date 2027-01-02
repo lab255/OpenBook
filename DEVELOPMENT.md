@@ -44,6 +44,8 @@ OPENBOOK_DATABASE_URL=postgres://user:pass@host:5432/openbook \
 
 Without `OPENBOOK_DATABASE_URL`, the development server uses embedded PGlite.
 
+Claim the library before you put the server behind your own proxy.
+
 ### able OIDC sign-in delegation
 
 Set both `ABLE_OAUTH_CLIENT_ID` and `ABLE_OAUTH_CLIENT_SECRET` on the server to

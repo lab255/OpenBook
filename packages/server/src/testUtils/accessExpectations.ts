@@ -44,7 +44,6 @@ export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcom
   proposal: (who, route) => !writers.includes(who) ? denied(404, 'proposal not found')
     : route.path.endsWith('/accept') && !creators.includes(who) ? denied(403, 'Someone who can add pages to this library has to accept it.') : admitted,
   'asset-read': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
-  'asset-read+paid-inference': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
   authenticated: (who) => who === 'guest' ? denied(401, 'sign in to view this on this instance') : admitted,
   create: (who) => creators.includes(who) ? admitted : denied(403, 'you do not have write access on this instance'),
   admin: (who) => admins.includes(who) ? admitted
@@ -59,8 +58,8 @@ export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcom
   door: () => ({...denied(401, 'this request didn\'t come in the way it says'), code: 'device-mark'} as Outcome),
   'PAT-only': (who) => who.endsWith('-pat') ? admitted : denied(401, 'unauthorized'),
   capability: () => denied(404, 'form not found'),
-  // Provider off: paid-inference admission itself is not exercised.
-  inference: () => admitted,
+  AI: (who) => [...admins, 'viewer'].includes(who) ? admitted : denied(403, 'Only the owner and members of this library can use AI here.'),
+  'AI status': (who, route) => who === 'guest' ? denied(401, 'sign in to view this on this instance') : gates.AI!(who, route),
   enumeration: () => admitted,
   public: () => admitted,
   'public-oidc': () => admitted,

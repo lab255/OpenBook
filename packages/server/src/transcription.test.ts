@@ -6,11 +6,14 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {API, FORWARDED_HEADER, LOCAL_OWNER_HEADER, HttpDataClient} from '@book.dev/sdk';
+import {API, FORWARDED_HEADER, LOCAL_OWNER_HEADER, HttpDataClient, mintIdentityKeypair, signIdentity} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
+import {IdentityService} from './instanceConfig';
+import {IDENTITY_HEADER} from './principal';
+import {accountKeys} from './testUtils/accountKeys';
 import {downloadPinned} from './ai/pinnedDownload';
 import {AiService} from './ai/service';
 import {MockEngine, OpenAiCompatEngine} from './ai/providers';
@@ -125,12 +128,14 @@ describe('transcription contract', () => {
     expect((await usage.report()).rows).toHaveLength(1);
   });
 
-  it('defaults to local, leaves it ungated, and gives explicit cloud configuration precedence', async () => {
+  it('defaults to local, and gives explicit cloud configuration precedence', async () => {
     const local = vi.fn(async () => new MockEngine());
     const service = new AiService(db, dir, local);
     await store.updateInstanceConfig({ownerSubject: 'test#owner', guestAccess: 'write'});
     await store.setPageVisibility(pageId, 'public');
-    expect((await post(appWith(service), undefined, true)).status).toBe(200);
+    expect((await post(appWith(service), undefined, true)).status).toBe(403); // not for guests
+    expect(local).not.toHaveBeenCalled();
+    expect((await post(appWith(service))).status).toBe(200);
     expect(local).toHaveBeenCalledOnce();
     await service.setConfig({provider: 'off', transcription: {provider: 'openai-compat'}});
     expect((await service.transcriptionBackend()).provider).toBe('openai-compat');
@@ -168,9 +173,7 @@ describe('transcription contract', () => {
     await service.dispose();
   });
 
-  it('caps parallel local HTTP jobs across anonymous readers at two, returning 429 with Retry-After', async () => {
-    await store.updateInstanceConfig({ownerSubject: 'test#owner', guestAccess: 'read'});
-    await store.setPageVisibility(pageId, 'public');
+  it('caps parallel local HTTP jobs of everybody together at two, returning 429 with Retry-After', async () => {
     const ffmpeg = join(dir, 'ffmpeg');
     const whisper = join(dir, 'whisper');
     const release = join(dir, 'release');
@@ -185,7 +188,7 @@ describe('transcription contract', () => {
     const service = new AiService(db, dir, () => local.resolve(), local);
     const app = appWith(service);
     const request = (ip: string) => app.request(API.aiTranscribe, {
-      method: 'POST', headers: {...headers, [FORWARDED_HEADER]: '1'}, body: JSON.stringify({assetId, pageId}),
+      method: 'POST', headers: {...headers, [LOCAL_OWNER_HEADER]: secret}, body: JSON.stringify({assetId, pageId}),
     }, {incoming: {socket: {remoteAddress: ip}}});
     const accepted = [request('192.0.2.1'), request('192.0.2.2')];
     try {
@@ -297,10 +300,15 @@ describe('transcription contract', () => {
 
   it('returns identical 404s for missing, unreadable, unreferenced, and unrelated assets/pages', async () => {
     await ai.setConfig({provider: 'mock'});
-    await store.updateInstanceConfig({ownerSubject: 'test#owner', guestAccess: 'read'});
+    await store.updateInstanceConfig({ownerSubject: 'test#owner', guestAccess: 'read', emailAuthority: 'https://account.book.pub'});
     await store.setPageVisibility(pageId, 'restricted');
-    const app = appWith();
-    const unreadable = await post(app, undefined, true);
+    await store.addMember({subject: 'https://account.book.pub#member', role: 'viewer', status: 'active'});
+    const keys = await mintIdentityKeypair('k1');
+    const app = createApp(store, ai, new PageHub(), {localOwnerSecret: secret,
+      identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]}))});
+    const now = Math.floor(Date.now() / 1000);
+    const member = await signIdentity(keys.privateKey, {iss: 'https://account.book.pub', sub: 'member', name: 'Member', iat: now - 30, exp: now + 3600, jti: 'one'}, 'k1');
+    const unreadable = await app.request(API.aiTranscribe, {method: 'POST', headers: {...headers, [IDENTITY_HEADER]: member}, body: JSON.stringify({assetId, pageId})});
     expect(unreadable.status).toBe(404);
     expect(await unreadable.json()).toEqual({error: 'asset not found'});
     const other = (await store.upsertPage({name: 'Other', data: snapshot()})).id;

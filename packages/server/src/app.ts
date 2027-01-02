@@ -1334,7 +1334,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   // Optional local-AI subsystem (status/search/generate). Mounted only when
   // the host passed a service; document APIs never depend on it.
-  if (ai) mountAiRoutes(app, ai, store, broadcastList, opts.aiUsage, opts.mcp, opts.shutdownSignal);
+  if (ai) mountAiRoutes(app, ai, store, broadcastList, opts.aiUsage, opts.mcp, opts.shutdownSignal, opts.appStarted);
   // Remote streamable-HTTP MCP transport (AGENT-5). The `/api/*` middleware stack
   // registered above (bearer gate, forwarded-reject, PAT resolution + guest floor,
   // scope-gate) runs before this handler. DARK by default and structurally loopback/

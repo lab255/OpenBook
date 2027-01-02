@@ -1,6 +1,8 @@
-import {useEffect} from 'react';
+import {useEffect, useRef} from 'react';
 import {useData} from '@/data';
-import {setAssetBridge} from '@/lib/assetBridge';
+import {setAssetBridge, type AssetBridgeImpl} from '@/lib/assetBridge';
+import {useLibraryRights} from '@/lib/rights';
+import {useInstanceAnswer} from '@/lib/useCanWrite';
 
 /**
  * Installs the asset bridge (lib/assetBridge) for the provider-less block editor,
@@ -10,14 +12,29 @@ import {setAssetBridge} from '@/lib/assetBridge';
  */
 export function AssetBridgeHost() {
   const client = useData();
+  const {ask} = useLibraryRights();
+  const {info} = useInstanceAnswer(false);
+  // Only what the library has said. While it can't be reached, a recording waits for it.
+  const notAllowed = info !== null && !ask;
+  const transcribes = !notAllowed && client.supportsTranscription !== false;
+  const bridge = useRef<AssetBridgeImpl | null>(null);
   useEffect(() => {
-    setAssetBridge({
+    bridge.current = {
       putAsset: (bytes, mime, pageId) => client.putAsset(bytes, mime, pageId),
       getAsset: (id) => client.getAsset(id),
-      transcribeAsset: client.supportsTranscription === false ? undefined : (id, pageId) => client.transcribeAsset(id, pageId),
-    });
-    return () => setAssetBridge(null);
+    };
+    return () => {
+      bridge.current = null;
+      setAssetBridge(null);
+    };
   }, [client]);
+  // The same bridge as before: for a recording that goes on, another one is another library.
+  useEffect(() => {
+    if (!bridge.current) return;
+    bridge.current.notAllowed = notAllowed;
+    bridge.current.transcribeAsset = transcribes ? (id, pageId) => client.transcribeAsset(id, pageId) : undefined;
+    setAssetBridge(bridge.current);
+  }, [client, notAllowed, transcribes]);
   return null;
 }
 

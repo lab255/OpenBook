@@ -2,6 +2,8 @@ import {DATA_CHIP_CLASS} from '@/lib/dataColorVars';
 import {useEffect, useLayoutEffect, useRef, useSyncExternalStore} from 'react';
 import {ArrowUp, Bot, Brain, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Loader2, Pencil, Plus, Sparkles, Square} from 'lucide-react';
 import {
+  isLocalModel,
+  isLocalModelProvider,
   providerSettings,
   type AiEffort,
   type AiProvider,
@@ -24,6 +26,7 @@ import {ApprovalCard, ChangeList} from './AgentApproval';
 import {agentConversation, type InterviewDraft} from '@/lib/agentConversation';
 import {isComposing} from '@/lib/composing';
 import {shownName} from '@/lib/shownName';
+import {useInstanceAnswer} from '@/lib/useCanWrite';
 import {lastSelection} from '@/lib/selection';
 import {copyText} from '@/lib/pageActions';
 import {cn} from '@/lib/utils';
@@ -50,8 +53,8 @@ const EFFORTS: Array<{value: AiEffort; key: TKey}> = [
 ];
 
 /** Friendly model presets per provider for the conversation picker. Providers
- *  with free-form model ids (llama/mlx/openai) have none — the custom field
- *  below the presets covers them. */
+ *  with free-form model ids (openai) have none — the custom field below the
+ *  presets covers them. A model that the server runs itself (llama/mlx) is chosen in Settings only. */
 const MODEL_PRESETS: Partial<Record<AiProvider, Array<{value: string; label: string}>>> = {
   claude: [
     {value: 'claude-opus-4-8', label: 'Opus 4.8'},
@@ -71,6 +74,8 @@ export function AgentPanel() {
   const {setHud} = useHud();
   const {t} = useTranslation();
   const client = useData();
+  const {info, said} = useInstanceAnswer(false);
+  const atComputer = info?.localOwner === true;
   // Act on the PRIMARY (left) pane's document, not the focused pane — opening
   // the assistant focuses its own (secondary) pane, so `currentPageId` would be
   // the agent pane itself. The home pseudo-page carries no document.
@@ -177,6 +182,13 @@ export function AgentPanel() {
     return short === `ai.providerShort.${p}` ? t(`ai.provider.${p}` as TKey) : short;
   };
   const presets = MODEL_PRESETS[provider];
+  // The server takes another name only for a model elsewhere, or from the person at its computer.
+  const namesModel = !isLocalModelProvider(provider) && (atComputer || !config || !isLocalModel(config, provider));
+  // Where there is no field for it, another name would only be refused.
+  const unnamed = said && config && !namesModel ? providerSettings(config, provider).model ?? '' : model;
+  useEffect(() => {
+    if (unnamed !== model) chat.pickEngine({model: unnamed});
+  }, [chat, unnamed, model]);
   const effortLabel = t(EFFORTS.find((e) => e.value === effort)?.key ?? 'agent.effortMed');
   const modelLabel = presets?.find((m) => m.value === model)?.label ?? (model || t('agent.modelAuto'));
   const barSummary = [providerShortLabel(provider), `${modelLabel} (${effortLabel})`, ...(thinking ? [t('agent.thinkingToggle')] : [])].join('  ·  ');
@@ -493,7 +505,7 @@ export function AgentPanel() {
                     </button>
                   ))}
                 </div>
-                {presets && presets.length > 0 && (
+                {namesModel && presets && presets.length > 0 && (
                   <div className="mt-2 flex flex-col gap-0.5">
                     <p className="px-1 pb-0.5 text-[10px] font-medium text-muted-foreground">{t('agent.model')}</p>
                     {presets.map((m) => (
@@ -512,20 +524,22 @@ export function AgentPanel() {
                     ))}
                   </div>
                 )}
-                <div className="mt-2 flex flex-col gap-1">
-                  <p className="px-1 text-[10px] font-medium text-muted-foreground">
-                    {presets ? t('agent.modelCustom') : t('agent.model')}
-                  </p>
-                  <Input
-                    inputSize="sm"
-                    value={model}
-                    onChange={(e) => chat.pickEngine({model: e.target.value})}
-                    placeholder={t('agent.modelPlaceholder')}
-                    data-agent-model
-                    aria-label={t('agent.model')}
-                    className="text-xs"
-                  />
-                </div>
+                {namesModel && (
+                  <div className="mt-2 flex flex-col gap-1">
+                    <p className="px-1 text-[10px] font-medium text-muted-foreground">
+                      {presets ? t('agent.modelCustom') : t('agent.model')}
+                    </p>
+                    <Input
+                      inputSize="sm"
+                      value={model}
+                      onChange={(e) => chat.pickEngine({model: e.target.value})}
+                      placeholder={t('agent.modelPlaceholder')}
+                      data-agent-model
+                      aria-label={t('agent.model')}
+                      className="text-xs"
+                    />
+                  </div>
+                )}
                 <div className="mt-2 flex flex-col gap-1">
                   <p className="px-1 text-[10px] font-medium text-muted-foreground">{t('ai.effort')}</p>
                   <div className="flex gap-1" data-agent-effort aria-label={t('ai.effort')}>

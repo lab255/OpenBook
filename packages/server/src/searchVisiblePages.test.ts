@@ -119,7 +119,7 @@ const answers = async (provider: AiProvider, guestAccess: GuestAccess = 'write')
     for (const query of QUERIES) {
       for (const limit of [1, 3, 25]) all[`${who}: ${query} (${limit})`] = await request(who, '/api/ai/search', {query, limit});
     }
-    if (who === 'member' || who === 'stranger') all[`${who}: status`] = await request(who, '/api/ai/status');
+    if (who === 'member') all[`${who}: status`] = await request(who, '/api/ai/status');
   }
   for (const [who, principal] of [['guest', guestPrincipal()], ['member', person('member')], ['agent', person('stranger', {verifiedVia: 'pat'})]] as const) {
     for (const query of QUERIES) all[`the assistant of ${who}: ${query}`] = await assistant(principal, query);
@@ -141,7 +141,7 @@ describe('search', () => {
     const stranger = JSON.parse(before.readOnly['stranger: tomatoes in the morning (25)']).results as Array<{title: string; score: number}>;
     expect(stranger.map(({title}) => title)).toEqual(['Garden', 'Journal', 'Beans', 'Recipes']);
     expect(stranger.every(({score}) => score > 0)).toBe(true);
-    expect(JSON.parse(before.readOnlyMock['stranger: coffee (25)'])).toMatchObject({mode: 'hybrid', results: [{title: 'Journal'}]});
+    expect(JSON.parse(before.readOnlyMock['stranger: coffee (25)'])).toMatchObject({mode: 'lexical', results: [{title: 'Journal'}]});
 
     for (let n = 0; n < 40; n += 1) {
       await page('Water tomatoes', 'restricted', 'Water water tomatoes coffee garlic basil submarine.', 'The submarine in the morning.');
@@ -288,7 +288,7 @@ describe('a search while pages change', () => {
         if (fails) throw new Error('no model');
         return embed(texts, signal);
       };
-      expect(await found('guest', 'echidna')).toEqual([stays]);
+      expect(await found('member', 'echidna')).toEqual([stays]);
       await ai.setConfig({provider: 'mock', providers: {}});
       expect((await found('owner', 'echidna')).sort()).toEqual([stays, closes].sort());
     }

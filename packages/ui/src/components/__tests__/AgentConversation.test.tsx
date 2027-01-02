@@ -153,6 +153,7 @@ it('sends one keepalive cancellation to the original library as the person signi
     },
   });
   client.aiStatus = library().aiStatus;
+  client.getInstanceInfo = async () => ({}) as never;
   world.client = client;
   const {show} = await start();
   ask('Tell me');
@@ -277,6 +278,68 @@ it('keeps the chosen engine, and otherwise follows Settings', async () => {
   await show(true);
   ask('Hello');
   expect(replies[0].options.model).toBe('my-pick');
+});
+
+it('uses the local model from Settings, and offers no field for another', async () => {
+  const {reopen} = await start();
+  vi.mocked((world.client as DataClient).aiStatus)
+    .mockResolvedValue({ready: true, config: {provider: 'mlx', providers: {mlx: {model: 'saved'}}}} as never);
+  await reopen();
+  const bar = document.querySelector('[data-agent-modelbar]')!;
+  expect(bar.textContent).toContain('saved');
+  fireEvent.click(bar);
+  expect(document.querySelector('[data-agent-provider]')).toBeTruthy();
+  expect(document.querySelector('[data-agent-model]')).toBeNull();
+  ask('Hello');
+  expect(replies[0].options).toMatchObject({provider: 'mlx', model: undefined});
+});
+
+it.each([
+  ['http://127.0.0.1:11434', false, false], ['http://127.0.0.1:11434', true, true], ['https://ai.example', false, true],
+])('with a model at %s, at the library\'s computer: %s, offers a field for another: %s', async (baseUrl, localOwner, offered) => {
+  Object.assign(world.client as object, {getInstanceInfo: vi.fn(async () => ({localOwner, youRole: 'owner', you: {verifiedVia: localOwner ? 'local' : 'jws'}}))});
+  const {reopen} = await start();
+  vi.mocked((world.client as DataClient).aiStatus)
+    .mockResolvedValue({ready: true, config: {provider: 'openai', providers: {openai: {baseUrl, model: 'saved'}}}} as never);
+  await reopen();
+  fireEvent.click(document.querySelector('[data-agent-modelbar]')!);
+  const field = document.querySelector('[data-agent-model]');
+  expect(!!field).toBe(offered);
+  if (field) fireEvent.change(field, {target: {value: 'another'}});
+  ask('Hello');
+  // The saved one goes without a name.
+  expect(replies[0].options).toMatchObject({provider: 'openai', model: offered ? 'another' : undefined});
+});
+
+it('drops another model once its address takes only the saved one', async () => {
+  Object.assign(world.client as object, {getInstanceInfo: vi.fn(async () => ({localOwner: false, youRole: 'owner', you: {verifiedVia: 'jws'}}))});
+  const {reopen} = await start();
+  const settings = (baseUrl: string) => vi.mocked((world.client as DataClient).aiStatus)
+    .mockResolvedValue({ready: true, config: {provider: 'openai', providers: {openai: {baseUrl, model: 'saved'}}}} as never);
+  settings('https://ai.example');
+  await reopen();
+  fireEvent.click(document.querySelector('[data-agent-modelbar]')!);
+  fireEvent.change(document.querySelector('[data-agent-model]')!, {target: {value: 'another'}});
+  settings('http://ai.example');
+  await reopen();
+  expect(document.querySelector('[data-agent-modelbar]')!.textContent).toContain('saved');
+  ask('Hello');
+  expect(replies[0].options).toMatchObject({provider: 'openai', model: undefined});
+});
+
+it('shows the saved local model after it changed, also when something else was picked', async () => {
+  const {reopen} = await start();
+  const settings = (model: string) => vi.mocked((world.client as DataClient).aiStatus)
+    .mockResolvedValue({ready: true, config: {provider: 'mlx', providers: {mlx: {model}}}} as never);
+  settings('saved');
+  await reopen();
+  fireEvent.click(document.querySelector('[data-agent-modelbar]')!);
+  fireEvent.click(screen.getByRole('button', {name: 'High'}));
+  settings('changed');
+  await reopen();
+  const bar = document.querySelector('[data-agent-modelbar]')!.textContent;
+  expect(bar).toContain('changed');
+  expect(bar).toContain('High');
 });
 
 it('keeps what it knows of the engine when a later check fails', async () => {

@@ -182,15 +182,18 @@ function LibraryAi() {
     ...draft,
     transcription: {...audio, ...patch},
   });
+  const elsewhere = !!status?.changeIn;
+  const changeHint = status?.changeIn && t(`ai.changeIn.${status.changeIn}`);
   const showAudioKeySet = Boolean(audio.apiKeySet) && audio.apiKey == null;
-  const modelInput = (p: AiProvider, placeholder: string, hint: string) => (
+  const modelInput = (p: AiProvider, placeholder: string, hint: string, readOnly = false) => (
     <SettingsField label={t('ai.modelName')} hint={hint}>
       <input
         className={SETTINGS_CONTROL_CLASS}
         value={providerSettings(draft, p).model ?? ''}
         placeholder={placeholder}
+        readOnly={readOnly}
         onChange={(e) => setDraft(set(p, {model: e.target.value}))}
-        onBlur={() => apply(draft)}
+        onBlur={readOnly ? undefined : () => apply(draft)}
       />
     </SettingsField>
   );
@@ -219,13 +222,14 @@ function LibraryAi() {
               />
             </SettingsField>
             <div className="flex items-center gap-3">
-              <Button size="sm" variant="outline" disabled={downloading} onClick={() => void client.aiDownloadModel().then(() => refresh())}>
+              <Button size="sm" variant="outline" disabled={downloading || elsewhere} onClick={() => void client.aiDownloadModel().then(() => refresh()).catch((e) => setSaveError(e instanceof Error ? e.message : String(e)))}>
                 {downloading
                   ? progress !== null
                     ? t('ai.downloading', {progress: String(progress)})
                     : t('ai.downloadingNoPct')
                   : t('ai.downloadDefault')}
               </Button>
+              {changeHint && <span className="text-xs text-muted-foreground">{changeHint}</span>}
               {download?.error && <span className="text-xs text-destructive">{download.error}</span>}
               {download?.done && <span className="text-xs text-muted-foreground">{t('ai.downloadDone')}</span>}
             </div>
@@ -233,16 +237,17 @@ function LibraryAi() {
         )}
         {p === 'mlx' && (
           <>
-            <SettingsField label={t('ai.baseUrl')} hint={t('ai.mlxUrlHint')}>
+            <SettingsField label={t('ai.baseUrl')} hint={changeHint ?? t('ai.mlxUrlHint')}>
               <input
                 className={SETTINGS_CONTROL_CLASS}
                 value={s.baseUrl ?? ''}
                 placeholder="http://127.0.0.1:8080"
+                readOnly={elsewhere}
                 onChange={(e) => setDraft(set(p, {baseUrl: e.target.value}))}
-                onBlur={() => apply(draft)}
+                onBlur={elsewhere ? undefined : () => apply(draft)}
               />
             </SettingsField>
-            {modelInput(p, 'mlx-community/Qwen2.5-1.5B-Instruct-4bit', t('ai.mlxModelHint'))}
+            {modelInput(p, 'mlx-community/Qwen2.5-1.5B-Instruct-4bit', changeHint ?? t('ai.mlxModelHint'), elsewhere)}
           </>
         )}
         {p === 'openai' && (
