@@ -131,6 +131,21 @@ describe('turning it on', () => {
     expect(screen.getByText(`It belongs to another account now. After the move it belongs to ${FIRM} only.`)).toBeTruthy();
   });
 
+  it.each([
+    ['no', 'Nothing was changed, because you didn’t confirm it.'],
+    ['not-again', 'OpenBook asked three times and got no yes. To be asked again, quit OpenBook and open it again.'],
+    ['busy', 'OpenBook is already asking, maybe in another window. Answer there first.'],
+    ['account-changed', 'The library has its new owner. The web address stayed off, because your sign-in changed in the meantime.'],
+  ])('says why the address stayed off when the app asked (%s), and not once more later', async (claimRefusal, text) => {
+    const forgetRefusal = vi.fn();
+    show({claimRefusal, forgetRefusal});
+    expect(screen.queryByText(text)).toBeNull();
+    fireEvent.click(toggle());
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(forgetRefusal).toHaveBeenCalledTimes(1);
+    await screen.findByRole('button', {name: 'Turn on web address'}); // it can be tried again
+  });
+
   it('can’t be turned on for a library that is not in view, but can be turned off', () => {
     show({otherLibrary: 'https://other.example'}, {unknown: true});
     expect(toggle().disabled).toBe(true);

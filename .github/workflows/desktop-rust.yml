@@ -18,6 +18,7 @@ on:
       - 'packages/server/src/listeners.ts'
       - 'packages/server/scripts/programs.test.mjs'
       - 'packages/server/src/programs.ts'
+      - 'packages/server/src/testUtils/fixtures/ownerChange.json'
   push:
     branches: [main]
     paths:
@@ -35,6 +36,7 @@ on:
       - 'packages/server/src/listeners.ts'
       - 'packages/server/scripts/programs.test.mjs'
       - 'packages/server/src/programs.ts'
+      - 'packages/server/src/testUtils/fixtures/ownerChange.json'
 
 permissions:
   contents: read

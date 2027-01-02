@@ -45,6 +45,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {LocalDataClient} from './localClient';
 import {SEED_ACTOR, seedLedgerFromFixture} from './ledgerFixtureSeed';
@@ -359,7 +360,7 @@ describe('LX-4 — export section → island wire → replay restore', () => {
     const target = await freshStore();
     const ISS = 'https://account.book.pub';
     const kp: IdentityKeypair = await mintIdentityKeypair('k1');
-    await target.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}], ownerSubject: `${ISS}#owner`});
+    await target.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
     await target.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
     const idFor = (sub: string, over: Partial<IdentityClaims> = {}): Promise<string> =>
       signIdentity(
@@ -367,7 +368,7 @@ describe('LX-4 — export section → island wire → replay restore', () => {
         {iss: ISS, sub, name: sub, iat: Math.floor(Date.now() / 1000) - 30, exp: Math.floor(Date.now() / 1000) + 3600, jti: `jti-${sub}-${Math.random()}`, ...over},
         kp.publicJwk.kid,
       );
-    const app = createApp(target, undefined, new PageHub(), {identity: new IdentityService(target)});
+    const app = createApp(target, undefined, new PageHub(), {identity: new IdentityService(target, accountKeys({keys: [kp.publicJwk]}))});
     const post = async (jws: string) =>
       app.request(API.ledgerRestoreSection, {
         method: 'POST',

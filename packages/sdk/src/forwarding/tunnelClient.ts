@@ -10,7 +10,7 @@
 
 import {globalFetch, type FetchLike} from '../client.js';
 import {DEVICE_MARK_HEADER, DOOR_CALL_HEADER} from '../devices.js';
-import {LOCAL_OWNER_HEADER} from '../identity.js';
+import {LOCAL_OWNER_HEADER, OWNER_CHANGE_HEADER} from '../identity.js';
 import {buildRelayAttachMessage} from './challenge.js';
 import {signWithSiteKey} from './siteKey.js';
 import {decodeBody, decodeControl, encodeBody, encodeControl, FORWARDED_HEADER, type ControlFrame} from './tunnelProtocol.js';
@@ -304,7 +304,7 @@ export class TunnelClient {
     const url = `${this.opts.localOrigin.replace(/\/$/, '')}${frame.path}`;
     const headers = new Headers();
     const forwardedLk = FORWARDED_HEADER.toLowerCase();
-    const localOwnerLk = LOCAL_OWNER_HEADER.toLowerCase();
+    const ownerLks = [LOCAL_OWNER_HEADER, OWNER_CHANGE_HEADER].map((name) => name.toLowerCase());
     const doorLks = [DEVICE_MARK_HEADER, DOOR_CALL_HEADER].map((name) => name.toLowerCase());
     for (const [k, v] of frame.headers) {
       const lk = k.toLowerCase();
@@ -313,11 +313,11 @@ export class TunnelClient {
       // client-supplied. The origin's exposure backstop trusts it precisely because
       // only this client sets it (OB-209).
       if (lk === forwardedLk) continue;
-      // Likewise drop any inbound local-owner secret: it authenticates the app's own
-      // webview to the local server, and a remote viewer must never be able to replay
-      // one through the tunnel (belt-and-braces — the origin also ignores it on any
-      // request carrying the forwarded marker).
-      if (lk === localOwnerLk) continue;
+      // Likewise drop any inbound local-owner secret, and a yes to a new owner. They are
+      // between the app and its server, so a remote viewer must never be able to send one
+      // through the tunnel (belt-and-braces — the origin also ignores them on any request
+      // carrying the forwarded marker).
+      if (ownerLks.includes(lk)) continue;
       // And what stands for a computer that connects directly: only the app's own door says that.
       if (doorLks.includes(lk)) continue;
       headers.append(k, v);

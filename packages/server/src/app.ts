@@ -17,6 +17,7 @@ import {
   AGENT_EDITS_POLICIES,
   safeAssetMime,
   CLIENT_HEADER,
+  OWNER_CHANGE_HEADER,
   AGENT_TOKEN_REACH_HEADER,
   LOCAL_CREATE_HEADER,
   WEB_SOURCE_LOCKED,
@@ -152,6 +153,7 @@ import {fromElsewhere} from './elsewhere';
 import {networkViewGuard} from './networkView';
 import {portKeyGuard} from './portKey';
 import {webAddress} from './webAddress';
+import {confirmsOwnerChange, OwnerChangeRefused} from './ownerChange';
 import {InviteResolutionError, resolveInvitee, type HandleResolver} from './invites';
 import type {BackupController} from './backups';
 import type {RosterController} from './rosterSync';
@@ -521,6 +523,9 @@ export interface AppOptions {
    * the in-browser client) ⇒ the hatch is inert.
    */
   localOwnerSecret?: string;
+  /** The desktop app started this server. A new owner, also the first one, then needs a yes
+   *  in the app (ownerChange.ts), which {@link localOwnerSecret} is needed for. */
+  appStarted?: boolean;
   /** What the desktop app's door for other computers signs with (doorMark.ts). Without it no
    *  device connects. */
   doorSecret?: Uint8Array;
@@ -574,6 +579,9 @@ function resolveAssetStorageBudgetBytes(opt: number | undefined): number {
 }
 
 export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new PageHub(), opts: AppOptions = {}): Hono<AppEnv> {
+  if (opts.appStarted && !opts.localOwnerSecret) throw new Error('createApp: a server that the app started needs the local owner\'s secret');
+  /** A yes to a new owner counts once. They end with this server, as the next one gets another secret. */
+  const usedProofs = new Set<string>();
   // STAB-7 invariant: serving the LAN web UI and the shared-secret gate are
   // MUTUALLY EXCLUSIVE. The `accessToken` gate runs before `guestAccess` and would
   // 401 every `/api` call the served (tokenless) shell makes — the shipped-empty-
@@ -2389,6 +2397,19 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       }
     }
 
+    // On a server that the app started, a person says yes to a new owner in the app, whoever
+    // asks. That takes the place of the local owner's proof, and covers nothing else.
+    const moves = patch.ownerSubject !== undefined && patch.ownerSubject !== current.ownerSubject;
+    const proof = c.req.header(OWNER_CHANGE_HEADER);
+    const confirm = opts.appStarted && moves
+      ? (owner: string | null): void => {
+        if (fromElsewhere(c) || usedProofs.has(proof!) || !confirmsOwnerChange(proof, opts.localOwnerSecret!, principal.subject, owner)) {
+          throw new OwnerChangeRefused('owner-change-unconfirmed');
+        }
+      }
+      : undefined;
+    if (confirm && Object.keys(patch).length !== 1) throw new OwnerChangeRefused('owner-change-alone');
+
     // SEC-1: EVERY instance-policy field is owner-only and must fail closed while
     // unclaimed. The sole exception is an ownerSubject-only one-time claim, whose
     // verified-JWS + CAS path below establishes the owner. In particular, a remote
@@ -2397,7 +2418,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       !current.ownerSubject &&
       patch.ownerSubject !== undefined &&
       Object.keys(patch).every((key) => key === 'ownerSubject');
-    if (!ownerSubjectOnlyClaim) await requireInstanceOwner(c, store);
+    if (!ownerSubjectOnlyClaim && !confirm) await requireInstanceOwner(c, store);
+    // Before a claim or repair below has begun: either the whole request counts, or none of it.
+    if (patch.trustedIssuers !== undefined) await store.requireSignInServices(patch.trustedIssuers, current.trustedIssuers);
 
     // Owner-claim (OB-182 §2.6 B2). Setting `ownerSubject` on a still-unclaimed
     // instance is the ONE-TIME claim: route it through the atomic compare-and-set
@@ -2414,7 +2437,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
         return c.json({error: 'ownership can only be claimed for your own verified identity'}, 403);
       }
       const response = await executeDurableWrite(c, async (activeStore) => {
-        const {config, claimed} = await activeStore.claimOwnership(principal.subject);
+        const {config, claimed} = await activeStore.claimOwnership(principal.subject, confirm);
         if (!claimed) return {status: 409, body: {error: 'this instance has already been claimed'}};
         // Apply any other policy fields carried by a gate-passing local-owner claimer
         // (the CAS owns `ownerSubject` + the §2.6 bootstrap, so it's stripped here).
@@ -2424,6 +2447,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
         return {status: 200, body: next};
       });
       if (!response.replayed && response.status === 200) {
+        if (confirm) usedProofs.add(proof!);
         logEdit(c, null, 'instance.claim', principal.subject);
       }
       return durableWriteResponse(c, response);
@@ -2439,13 +2463,13 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // however credentialed, cannot re-point ownership.
     // Engages only over the trusted local transport: every other caller falls
     // through to the normal owner gate + the store's un-claim guard (409), so the
-    // remote contract is unchanged.
-    if (current.ownerSubject && patch.ownerSubject !== undefined && patch.ownerSubject !== current.ownerSubject && c.get('localOwner')) {
+    // remote contract is unchanged. Where the app started the server, its yes is what counts.
+    if (current.ownerSubject && patch.ownerSubject !== undefined && patch.ownerSubject !== current.ownerSubject && (confirm || c.get('localOwner'))) {
       if (principal.verifiedVia !== 'jws' || patch.ownerSubject !== principal.subject) {
         return c.json({error: 'ownership can only be repaired to your own verified identity'}, 403);
       }
       const response = await executeDurableWrite(c, async (activeStore) => {
-        const repaired = await activeStore.repairOwnership(principal.subject);
+        const repaired = await activeStore.repairOwnership(principal.subject, confirm);
         const rest: Partial<InstanceConfig> = {...patch};
         delete rest.ownerSubject;
         return {
@@ -2456,6 +2480,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
         };
       });
       if (!response.replayed) {
+        if (confirm) usedProofs.add(proof!);
         logEdit(c, null, 'instance.repair', `${current.ownerSubject} -> ${principal.subject}`);
       }
       return durableWriteResponse(c, response);
@@ -2466,7 +2491,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // transport escape hatch for the machine owner.
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 200,
-      body: await activeStore.updateInstanceConfig(patch, (then) => requireInstanceOwner(c, then)),
+      body: await activeStore.updateInstanceConfig(patch, async (then) => {
+        await requireInstanceOwner(c, then);
+        if (opts.appStarted && patch.trustedIssuers !== undefined) await then.requireOwnersService(patch.trustedIssuers);
+      }),
     }));
     const next = response.body;
     if (next.webAddressOff) web.endOpen('all');
@@ -4128,6 +4156,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // HTTPException; surface them as the JSON `{error}` shape the API uses,
     // preserving the gate's 403/404 (never collapse them to a 500 below).
     if (err instanceof HTTPException) {
+      if (err instanceof OwnerChangeRefused) return c.json({error: err.message, code: err.code}, err.status);
       return c.json({error: err.message}, err.status);
     }
     // Ledger rejections (LGR-3): the store-level guards + LedgerStore invariants

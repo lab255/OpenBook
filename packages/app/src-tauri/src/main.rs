@@ -30,6 +30,9 @@ mod edit_menu;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod keep_awake;
+mod names;
+mod ownership;
+mod question;
 mod quit;
 mod sidecar_env;
 mod sidecar_supervision;
@@ -1269,6 +1272,7 @@ fn main() {
         // `platform.updates` (packages/app/src/data/updates.ts).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(quit::Quit::default())
+        .manage(ownership::Ownership::default())
         .on_page_load(|webview, page| {
             // A reload starts without the save step until the new page brings its own.
             if page.event() == tauri::webview::PageLoadEvent::Started {
@@ -1381,6 +1385,7 @@ fn main() {
             sidecar_state,
             restart_sidecar,
             restart_app,
+            ownership::library_own,
             quit::quit_ready,
             quit::quit_reply,
             quit::save_before_install,

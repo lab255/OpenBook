@@ -8,6 +8,7 @@ import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
 
@@ -33,8 +34,7 @@ beforeAll(async () => {
   store = new PageStore(await PgliteDb.create(dir));
   await store.migrate();
   kp = await mintIdentityKeypair('k1');
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}]});
-  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), localOwnerSecret: SECRET});
+  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [kp.publicJwk]})), localOwnerSecret: SECRET});
 });
 afterAll(async () => {
   await store.close();

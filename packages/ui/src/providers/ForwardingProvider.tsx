@@ -3,6 +3,7 @@ import {
   ForwardingApiError,
   ForwardingClient,
   SiteReattachError,
+  decodeIdentity,
   onIdentityChange,
   setForwardingAudience,
   type SiteVisibility,
@@ -35,6 +36,7 @@ import {useData} from '@/data/DataProvider';
 import {push as pushError} from '@/lib/errorLog';
 import {setShareLinkOrigin} from '@/lib/pageActions';
 import {otherLibraryAddress} from '@/lib/otherLibrary';
+import {askToOwn, type OwnRefusal} from '@/lib/ownLibrary';
 import {showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 
@@ -173,6 +175,7 @@ async function closeGate(client: ForwardingClient, to: SiteVisibility, onlyOpen 
 /** Combined provisioning/tunnel status. `idle` = never started this session. */
 export type ForwardingStatus = TunnelStatus | 'idle';
 
+type ClaimRefusal = Extract<ForwardingClaimOutcome, {status: 'refused'}>['code'] | OwnRefusal;
 type MayMove = (account: string) => Promise<boolean>;
 type StillSo = () => Promise<boolean>;
 
@@ -248,9 +251,14 @@ interface ForwardingContextValue {
    * identity — render it muted, like {@link signInHint}); `issuance-disabled` is that
    * precondition made terminal (the account server can't mint identities — 501 — so
    * don't offer the refresh affordance); `claim-failed` is a genuine failure (render
-   * it as an error). `null` when there's nothing to show.
+   * it as an error). `unconfirmed`: see {@link needsTurn}. An {@link OwnRefusal} is why the
+   * library didn't get its new owner when the app asked, so that the address stayed off.
+   * `null` when there's nothing to show.
    */
-  claimRefusal: 'unverified' | 'issuance-disabled' | 'claim-failed' | null;
+  claimRefusal: ClaimRefusal | null;
+  /** Forgets why the address stayed off, once that was read. Optional for the same reason as
+   *  {@link siteVisibilityUnread}. */
+  forgetRefusal?: () => void;
   /**
    * A signed-out flip started the sign-in handoff and the enable will auto-resume
    * the moment the account connects (this session only — the intent is NOT
@@ -274,12 +282,14 @@ interface ForwardingContextValue {
    *  because a person agreed to that. Only said while the address is online. */
   ownedByOther?: {account: string; id: string; pending: boolean} | null;
   /** Nobody knows for whom the address was turned on, and confirming the account in use
-   *  can't tell. It takes turning it off and on again. `owner`: whose the library is, or
+   *  can't tell, or nobody has said yet whom the library belongs to. It takes turning it off
+   *  and on again. `owner`: whose the library is, or
    *  null when it has none or doesn't say. */
   needsTurn?: {owner: string | null} | null;
   /** Turn forwarding on: claim the address (sign-in first if needed) + dial out.
    *  `mayMove` asks the person before the library leaves another owner for the account
-   *  named. A no turns nothing on. Without it the library stays with its owner. `stillSo` says
+   *  named. A no turns nothing on. Without it the library stays with its owner. Where the
+   *  app asks itself, `mayMove` isn't used: nobody is asked twice. `stillSo` says
    *  whether what somebody agreed to still holds, right before it is turned on. */
   enable: (mayMove?: MayMove, stillSo?: StillSo) => Promise<void>;
   /** Turn forwarding off: drop the tunnel but keep the site key (stable address). */
@@ -343,7 +353,7 @@ const clearAllPendingUnbinds = (): void => {
 };
 
 export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
-  const {forwarding} = usePlatformCapabilities();
+  const {forwarding, ownLibrary} = usePlatformCapabilities();
   const {setHud} = useHud();
   const {
     connected, token, accountUrl, activeAccountId, status: accountStatus, signIn, signInPending: accountSignInPending,
@@ -397,7 +407,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const [error, setError] = useState<string | null>(null);
   const [errorClass, setErrorClass] = useState<ForwardingErrorClass | null>(null);
   const [audienceNotice, setAudienceNotice] = useState<{code: AudienceNoticeCode; detail?: string} | null>(null);
-  const [claimRefusal, setClaimRefusal] = useState<'unverified' | 'issuance-disabled' | 'claim-failed' | null>(null);
+  const [claimRefusal, setClaimRefusal] = useState<ClaimRefusal | null>(null);
   const [siteVisibility, setSiteVis] = useState<SiteVisibility | null>(null);
   const [siteVisibilityUnread, setSiteVisUnread] = useState(false);
   const [siteVisibilityBehind, setSiteVisBehind] = useState<'open' | 'unread' | null>(null);
@@ -451,8 +461,9 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       remintIdentity: remintHere, // the open library's is another one, and stays as it is
       setLocalAudience: setForwardingAudience,
       identityIssuance: () => identityIssuanceRef.current,
+      appAsks: !!ownLibrary,
     }),
-    [here, remintHere],
+    [here, remintHere, ownLibrary],
   );
 
   // Bind the instance's identity audience to the canonical forwarded host (OB-202).
@@ -595,6 +606,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     }
     if (!current()) return null;
     updateSharer({id: sharer.id, name: sharer.email ?? sharer.name, subject, print: subject ? undefined : print});
+    if (ownLibrary) updateSharer({takes: undefined}); // agreed to before the app asked itself
     const agreed = readSharer()?.takes;
     const claim = await ensureClaimedForForwarding(audienceDeps, {subject, now: entry(), takes: agreed});
     // What the person agreed to is done, even if the account has left by now.
@@ -609,7 +621,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     if (claim.status !== 'refused') setOtherOwner(!owner ? null : readSharer()?.takes ? 'pending' : 'stays');
     setNameless(subject || claim.status !== 'refused' ? null : {sameKey, owner: owner ?? null});
     return claim;
-  }, [keyOf, audienceDeps, here]);
+  }, [keyOf, audienceDeps, here, ownLibrary]);
 
   const startTunnel = useCallback(async () => {
     if (!forwarding || clientRef.current || startingRef.current) return;
@@ -848,7 +860,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     [splitId, splitName, otherOwner],
   );
   const needsTurn = useMemo(
-    () => (enabled && claimRefusal === 'unverified' && nameless && (!nameless.sameKey || sharer?.id !== activeAccountId) ? {owner: nameless.owner} : null),
+    () => (enabled && claimRefusal === 'unconfirmed' ? {owner: null}
+      : enabled && claimRefusal === 'unverified' && nameless && (!nameless.sameKey || sharer?.id !== activeAccountId) ? {owner: nameless.owner} : null),
     [enabled, claimRefusal, nameless, sharer?.id, activeAccountId],
   );
 
@@ -977,13 +990,14 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
 
   /** Turned on by a person: the address is that of the account in use. One that is on
    *  already keeps its account, and is only tried again. */
-  const shareAsActive = useCallback((takes?: string) => {
+  const shareAsActive = useCallback((takes?: string, subject?: string) => {
     if (enabledRef.current) {
       cancelStartRetry();
       void startTunnelRef.current();
       return;
     }
-    writeSharer(accountsRef.current.find((account) => account.id === activeAccountIdRef.current) ?? null, takes);
+    const account = accountsRef.current.find((one) => one.id === activeAccountIdRef.current);
+    writeSharer(account ? {...account, subject: account.subject ?? subject ?? null} : null, takes);
     recordedKeyRef.current = tokenRef.current;
     setOwnerAway(null);
     turnRef.current += 1;
@@ -1004,9 +1018,33 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     turningOnRef.current = true;
     try {
       let takes: string | undefined;
+      let subject: string | undefined;
       const id = activeAccountIdRef.current;
       const account = accountsRef.current.find((one) => one.id === id);
-      if (!enabledRef.current && mayMove && account?.subject) {
+      if (!enabledRef.current && ownLibrary) {
+        setClaimRefusal(null);
+        const owner = await ownerHere(here).catch(() => undefined);
+        if (!owner || owner !== account?.subject) {
+          if (otherLibrary) return false; // the question is about the library on this computer
+          if (stillSo && !(await stillSo() && activeAccountIdRef.current === id)) return false;
+          // Right after a sign-in there may be none yet.
+          const identity = await askIdentity().then(async (kept) => kept ?? (await remintHere(), await askIdentity())).catch(() => null);
+          const refusal = identity ? await askToOwn(ownLibrary, identity)
+            : identityIssuanceRef.current === 'unconfigured' ? 'issuance-disabled' : 'unverified';
+          if (refusal) {
+            setClaimRefusal(refusal);
+            return false;
+          }
+          if (activeAccountIdRef.current !== id) { // it was asked about that one
+            setClaimRefusal('account-changed');
+            return false;
+          }
+          const claims = decodeIdentity(identity!)?.claims;
+          if (claims) subject = `${claims.iss}#${claims.sub}`;
+          // With its first owner it opens to others than before, as was said above.
+          if (owner === null) stillSo = undefined;
+        }
+      } else if (!enabledRef.current && mayMove && account?.subject) {
         const owner = await ownerHere(here).catch(() => null);
         if (owner && owner !== account.subject) {
           if (!await mayMove(account.email ?? account.name)) return false;
@@ -1017,12 +1055,13 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       if (!enabledRef.current && stillSo && !(await stillSo() && activeAccountIdRef.current === id)) return false;
       clearAllPendingUnbinds();
       terminalStartErrorRef.current = false;
-      shareAsActive(takes);
+      shareAsActive(takes, subject);
       return true;
     } finally {
       turningOnRef.current = false;
     }
-  }, [here, shareAsActive]);
+  }, [here, shareAsActive, ownLibrary, otherLibrary, askIdentity, remintHere]);
+  const forgetRefusal = useCallback(() => { if (!enabledRef.current) setClaimRefusal(null); }, []);
   const askedRef = useRef<[MayMove?, StillSo?]>([]);
 
   const enable = useCallback(async (mayMove?: MayMove, stillSo?: StillSo) => {
@@ -1233,12 +1272,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     () => ({
       supported, enabled, status, host, publishedHost, otherLibrary,
       siteVisibility, siteVisibilityUnread, siteVisibilityBehind, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
-      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
+      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, forgetRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     }),
     [
       supported, enabled, status, host, publishedHost, otherLibrary,
       siteVisibility, siteVisibilityUnread, siteVisibilityBehind, siteVisibilityBusy, setSiteVisibility, readSiteVisibility,
-      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
+      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, forgetRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     ],
   );
 

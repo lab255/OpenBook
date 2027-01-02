@@ -13,6 +13,7 @@ import {LocalWhisper} from './ai/whisper';
 import {McpClientManager} from './ai/mcpClients';
 import {AiUsageLog} from './ai/usage';
 import {IdentityService} from './instanceConfig';
+import {isSidecarMode} from './parentDeath';
 import {BackupScheduler} from './backups';
 import {LedgerAutoExporter} from './ledgerAutoExport';
 import {RosterSyncer, httpRosterFetcher, type RosterAssertionProvider} from './rosterSync';
@@ -208,6 +209,9 @@ export interface StartOptions {
    * Unset ⇒ the hatch is inert (headless/server mode, tests).
    */
   localOwnerSecret?: string;
+  /** The desktop app started this server, so a new owner needs a yes there (ownerChange.ts).
+   *  Default: what the app says in the environment. */
+  appStarted?: boolean;
   /** The secret that the desktop app gave at this start, for its door for other computers
    *  (`doorMark.ts`). Its marks count only on the listener that the app itself uses. */
   doorSecret?: Uint8Array;
@@ -353,6 +357,10 @@ export class PortTakenError extends Error {
 }
 
 export async function startServer(opts: StartOptions): Promise<RunningServer> {
+  const appStarted = opts.appStarted ?? isSidecarMode();
+  const localOwnerSecret = opts.localOwnerSecret ?? process.env.OPENBOOK_LOCAL_OWNER_SECRET;
+  // Before anything is opened: without it nobody could say yes to a new owner.
+  if (appStarted && !localOwnerSecret) throw new Error('startServer: the app must give its server the local owner\'s secret');
   let db: Db;
   if (opts.databaseUrl) {
     db = new PostgresDb(opts.databaseUrl, {max: opts.poolMax});
@@ -658,7 +666,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     mcp,
     // Loopback-owner hatch: the spawning host (the desktop app) shares its per-run
     // secret via env; a dev setup can export the same value to both processes.
-    localOwnerSecret: opts.localOwnerSecret ?? process.env.OPENBOOK_LOCAL_OWNER_SECRET,
+    localOwnerSecret,
+    appStarted,
     doorSecret: opts.doorSecret,
     // STAB-7: serve the LAN web UI from this dir when set (option or env). Unset ⇒
     // API-only. The desktop passes its bundled resource dir while sharing is on.

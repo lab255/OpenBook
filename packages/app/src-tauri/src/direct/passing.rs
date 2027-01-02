@@ -100,15 +100,6 @@ fn pick(headers: &HeaderMap, names: &[&'static str]) -> Option<HeaderMap> {
     Some(kept)
 }
 
-/// A name from the other side: shown as plain text, shortened, and never decides anything.
-pub fn plain_name(name: &str) -> String {
-    let hidden = |c: char| {
-        c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{61c}' | '\u{ad}')
-    };
-    let words: String = name.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !hidden(*c)).collect();
-    words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect::<String>().trim_end().to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,12 +178,5 @@ mod tests {
         }
         assert!(target(&format!("/api/{}", "a".repeat(MAX_TARGET))).is_none());
         assert!(target("/api/devicesx").is_some());
-    }
-
-    #[test]
-    fn a_name_is_plain_and_short() {
-        assert_eq!(plain_name("  Ben's\n\tMacBook \u{202e}gnp.\u{200b} "), "Ben's MacBook gnp.");
-        assert_eq!(plain_name(&"é".repeat(100)).chars().count(), 60);
-        assert_eq!(plain_name("\u{7}\u{feff}"), "");
     }
 }

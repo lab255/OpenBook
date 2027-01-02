@@ -47,7 +47,7 @@ beforeAll(async () => {
   db = await PgliteDb.create('memory://');
   store = new PageStore(db);
   await store.migrate();
-  await store.updateInstanceConfig({trustedIssuers: [{issuer, jwks: {keys: []}}], ownerSubject: owner.subject!, emailAuthority: issuer});
+  await store.updateInstanceConfig({ownerSubject: owner.subject!, emailAuthority: issuer});
   await store.addMember({subject: user('mia').subject!, issuer, role: 'viewer', status: 'active'});
 }, 60_000);
 afterAll(() => store.close());

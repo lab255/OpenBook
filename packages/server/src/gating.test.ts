@@ -19,6 +19,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -45,7 +46,7 @@ beforeEach(async () => {
   await store.migrate();
   kp = await mintIdentityKeypair('k1');
   jwks = {keys: [kp.publicJwk]};
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+  await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
   await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
 });
 
@@ -54,7 +55,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const app = (embedded = false) => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), embedded});
+const app = (embedded = false) => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), embedded});
 
 const req = (a: ReturnType<typeof app>, method: string, path: string, jws?: string, body?: unknown) =>
   a.request(path, {

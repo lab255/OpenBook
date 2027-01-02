@@ -177,6 +177,15 @@ export function localPrincipal(name = 'Local'): Principal {
  */
 export const LOCAL_OWNER_HEADER = 'X-OpenBook-Local';
 
+/**
+ * The desktop app's proof that a person said yes to a new owner of the library, in a dialog
+ * of the system. Only the app itself sends it: its bridge drops a copy from the page, and the
+ * tunnel one from elsewhere.
+ */
+export const OWNER_CHANGE_HEADER = 'X-OpenBook-Owner-Change';
+/** What the server answers without it. */
+export const OWNER_CHANGE_UNCONFIRMED = 'confirm this in the OpenBook app on the computer that has the library';
+
 /** On every answer to an agent token: `local`, or `remote` for a token that also works over the internet. */
 export const AGENT_TOKEN_REACH_HEADER = 'X-OpenBook-Token-Reach';
 

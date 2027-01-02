@@ -18,6 +18,9 @@ pnpm dev
 `pnpm dev` starts the SDK, server, UI, web, and desktop development loops.
 `pnpm build` is a full production build.
 
+Don't give development builds to others. They use a server that you start by hand, and
+such a server takes a new owner without the question that the released app asks.
+
 ## Storage and server
 
 OpenBook stores documents as pages: a UUID, an optional name, and JSON data in
@@ -107,6 +110,15 @@ What a change does to earlier email invitations:
 An able session whose renewals don't confirm the address again keeps it for about a
 day. After that, and after an update from an earlier release, a role given by email can
 pause until the person signs in again.
+
+#### Other sign-in services
+
+The services a library accepts sign-ins from are its `trustedIssuers`. The entry for
+`https://account.book.pub` comes with the app and can't have other values. When you
+send the list, name that entry by its `issuer` alone, next to your own entries. Leave it
+out to accept only your own services. Then also set `emailAuthority` to one of them. The
+server needs to reach `https://account.book.pub` for the keys the service publishes. To
+sign in with test keys during development, add an issuer of your own with them.
 
 ## Further reading
 

@@ -17,6 +17,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {
   RosterSyncer,
@@ -668,14 +669,14 @@ describe('roster sync route (/api/library/sync + legacy /api/workspace/sync)', (
   beforeEach(async () => {
     kp = await mintIdentityKeypair('k1');
     jwks = {keys: [kp.publicJwk]};
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: sub('owner')});
+    await store.updateInstanceConfig({ownerSubject: sub('owner')});
     await store.updateInstanceConfig({libraryBinding: {libraryId: 'ws1'}});
     await store.addMember({subject: sub('admin'), role: 'admin', status: 'active'});
     await store.addMember({subject: sub('viewer'), role: 'viewer', status: 'active'});
   });
 
   const app = () =>
-    createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), roster: syncer()});
+    createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), roster: syncer()});
 
   const post = (a: ReturnType<typeof app>, path: string, jws?: string) =>
     a.request(path, {method: 'POST', headers: {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})}});

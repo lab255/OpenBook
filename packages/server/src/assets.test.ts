@@ -28,6 +28,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -396,7 +397,7 @@ describe('asset routes — open instance', () => {
 // ── Routes: claimed instance — the read-gate + the upload write-gate ────────────
 
 describe('asset routes — claimed instance read-gate (no leak)', () => {
-  const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  const app = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
   const req = (a: ReturnType<typeof app>, path: string, jws?: string) =>
     a.request(path, {headers: {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})}});
 
@@ -404,7 +405,7 @@ describe('asset routes — claimed instance read-gate (no leak)', () => {
   let assetId: string; // an asset referenced ONLY by `restr`
 
   beforeEach(async () => {
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+    await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
     await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
     restr = (await store.upsertPage({name: `restr-${seq}`, data: snapshot()})).id;
     await store.setPageVisibility(restr, 'restricted');

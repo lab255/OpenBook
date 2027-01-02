@@ -45,6 +45,7 @@ import {PendingApprovals} from './ai/approvals';
 import type {AiEngine} from './ai/providers';
 import {BackupScheduler} from './backups';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -88,14 +89,14 @@ const aiService = () => new AiService(db, join(dir, 'models'));
 
 const appWith = (opts: {ai?: AiService; backups?: BackupScheduler; localOwnerSecret?: string} = {}) =>
   createApp(store, opts.ai, new PageHub(), {
-    identity: new IdentityService(store),
+    identity: new IdentityService(store, accountKeys(jwks)),
     backups: opts.backups,
     localOwnerSecret: opts.localOwnerSecret,
   });
 
 /** Trust the dev issuer + claim the instance under `${ISS}#owner` (no claimOwnership
  *  downgrade — guestAccess stays at the default so public pages stay guest-readable). */
-const claim = () => store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+const claim = () => store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
 
 const post = (app: ReturnType<typeof appWith>, path: string, body: unknown, jws?: string, extraHeaders: Record<string, string> = {}) =>
   app.request(path, {

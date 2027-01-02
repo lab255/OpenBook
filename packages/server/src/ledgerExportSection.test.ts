@@ -35,6 +35,7 @@ import {PageHub} from './hub';
 import {createApp} from './app';
 import {LocalDataClient} from './localClient';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 
 const ISS = 'https://account.book.pub';
 
@@ -113,13 +114,12 @@ describe('LX-2 — authz: capture through a principal-bound HTTP client', () => 
   async function claimedWorld() {
     const store = await freshStore();
     const kp: IdentityKeypair = await mintIdentityKeypair('k1');
-    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [kp.publicJwk]}))});
     // Seed while unclaimed (legacy guest = full access), then claim.
     await app.request(API.ledger, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1'}});
     const localSeed = new LocalDataClient(store, new PageHub());
     await seedStartupBooks(localSeed);
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}],
       ownerSubject: `${ISS}#owner`,
       guestAccess: 'off',
     });

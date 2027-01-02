@@ -13,6 +13,7 @@ import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
 import {WEB_ADDRESS_OFF, WEB_ADDRESS_SIGN_IN} from './webAddress';
@@ -36,7 +37,7 @@ const person = (sub: string, aud = HOST): Promise<string> => signIdentity(kp.pri
   iss: ISS, sub, name: sub, aud, jti: `${sub}-${Math.random()}`,
   iat: Math.floor(Date.now() / 1000) - 30, exp: Math.floor(Date.now() / 1000) + 3600,
 }, kp.publicJwk.kid);
-const start = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), localOwnerSecret: SECRET});
+const start = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [kp.publicJwk]})), localOwnerSecret: SECRET});
 /** Through the web address, as the connection behind it passes a request on. */
 const web = async (path: string, init: RequestInit & {as?: string; token?: string} = {}, to = a) => {
   const {as, token, ...rest} = init;
@@ -59,7 +60,7 @@ beforeEach(async () => {
   await store.migrate();
   kp = await mintIdentityKeypair('k1');
   await store.updateInstanceConfig({
-    trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}], ownerSubject: `${ISS}#owner`, audience: HOST, requireAudience: true, guestAccess: 'write',
+    ownerSubject: `${ISS}#owner`, audience: HOST, requireAudience: true, guestAccess: 'write',
   });
   await store.addMember({subject: `${ISS}#member`, role: 'viewer', status: 'active'});
   a = start();

@@ -64,7 +64,7 @@ describe('the startup line about email invitations', () => {
   it('names able once the owner has chosen it, also after able was removed from the configuration', async () => {
     await start({issuer: CUSTOM_ISSUER});
     await choose(CUSTOM_ISSUER, {
-      trustedIssuers: [DEFAULT_ACCOUNT_URL, CUSTOM_ISSUER].map((issuer) => ({issuer, jwks: {keys: []}})),
+      trustedIssuers: [{issuer: DEFAULT_ACCOUNT_URL}, {issuer: CUSTOM_ISSUER, jwks: {keys: []}}],
     });
     const said = `confirmed by ${CUSTOM_ISSUER}. People who sign in with ${DEFAULT_ACCOUNT_URL} can't use one.`;
     expect(await start({issuer: CUSTOM_ISSUER})).toEqual([expect.stringContaining(said)]);

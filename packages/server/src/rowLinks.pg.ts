@@ -33,7 +33,7 @@ describe.skipIf(!url)('two links at once', () => {
   beforeEach(async () => {
     f = await provisionPostgres(url!);
     store = new PageStore(f.db);
-    await store.updateInstanceConfig({ownerSubject: owner.subject, trustedIssuers: [{issuer: owner.issuer!, jwks: {keys: []}}], agentEdits: 'direct'});
+    await store.updateInstanceConfig({ownerSubject: owner.subject, agentEdits: 'direct'});
     const page = await store.upsertPage({name: 'Tasks', data: emptyPageSnapshot()});
     table = (await store.createDatabase({pageId: page.id, schema: {views: [], properties: [
       {id: 'before', name: 'Before', type: 'dependency', syncedPropertyId: 'after'},

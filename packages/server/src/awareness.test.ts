@@ -22,6 +22,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {generateAgentToken} from './agentTokens';
 import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwareness';
@@ -289,9 +290,9 @@ describe('Collab T4 — identity integrity + read-gating', () => {
     const store = await freshStore();
     kp = await mintIdentityKeypair('k1');
     jwks = {keys: [kp.publicJwk]};
-    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+    await store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
     await store.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
-    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
     return {app, store};
   }
 

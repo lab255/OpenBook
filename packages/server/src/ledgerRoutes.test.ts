@@ -30,6 +30,7 @@ import {PageHub} from './hub';
 import {createApp} from './app';
 import {LocalDataClient} from './localClient';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {agentScopeAllows} from './agentTokens';
 
@@ -595,11 +596,10 @@ describe('LGR-3 — ledger access rides the restricted host pages', () => {
     await store.migrate();
     kp = await mintIdentityKeypair();
     jwks = {keys: [kp.publicJwk]};
-    app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+    app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
     // Seed the ledger while still unclaimed (guest = full access), then claim.
     await req(app, 'POST', API.ledger);
     await store.updateInstanceConfig({
-      trustedIssuers: [{issuer: ISS, jwks}],
       ownerSubject: `${ISS}#owner`,
       guestAccess: 'off',
     });

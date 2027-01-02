@@ -43,6 +43,7 @@ import {AgentRunner} from './ai/agent';
 import {AiUsageLog, DEFAULT_PRICING} from './ai/usage';
 import {AnthropicEngine, LlamaEngine, MockEngine, OpenAiCompatEngine, estimateTokens, usesAdaptiveThinking, type AiEngine, type TokenUsage} from './ai/providers';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -77,10 +78,10 @@ const principal = (sub: string): Principal => ({
 });
 
 /** Trust the dev issuer + claim the instance under `${ISS}#owner`. */
-const claim = () => store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}], ownerSubject: `${ISS}#owner`});
+const claim = () => store.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
 
 const appWith = (opts: {ai?: AiService; aiUsage?: AiUsageLog}) =>
-  createApp(store, opts.ai, new PageHub(), {identity: new IdentityService(store), aiUsage: opts.aiUsage});
+  createApp(store, opts.ai, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), aiUsage: opts.aiUsage});
 
 const post = (app: ReturnType<typeof appWith>, path: string, body: unknown, jws?: string) =>
   app.request(path, {

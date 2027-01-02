@@ -46,6 +46,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {
   SEED_ACTOR,
@@ -555,7 +556,7 @@ describe.each(backends())('LGR-15 — backup → destroy → restore → diff [$
     // three reads the source library denied and a pre-S1 restore handed out.
     const ISS = 'https://account.book.pub';
     const kp: IdentityKeypair = await mintIdentityKeypair('k1');
-    await targetStore.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}], ownerSubject: `${ISS}#owner`});
+    await targetStore.updateInstanceConfig({ownerSubject: `${ISS}#owner`});
     await targetStore.addMember({subject: `${ISS}#viewer`, role: 'viewer', status: 'active'});
     const idFor = (sub: string, over: Partial<IdentityClaims> = {}): Promise<string> =>
       signIdentity(
@@ -563,7 +564,7 @@ describe.each(backends())('LGR-15 — backup → destroy → restore → diff [$
         {iss: ISS, sub, name: sub, iat: Math.floor(Date.now() / 1000) - 30, exp: Math.floor(Date.now() / 1000) + 3600, jti: `jti-${sub}-${Math.random()}`, ...over},
         kp.publicJwk.kid,
       );
-    const app = createApp(targetStore, undefined, new PageHub(), {identity: new IdentityService(targetStore)});
+    const app = createApp(targetStore, undefined, new PageHub(), {identity: new IdentityService(targetStore, accountKeys({keys: [kp.publicJwk]}))});
     const get = async (path: string, jws: string) =>
       app.request(path, {headers: {'X-OpenBook-Client': '1', [IDENTITY_HEADER]: jws}});
 

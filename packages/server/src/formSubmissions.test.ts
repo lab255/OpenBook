@@ -20,6 +20,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp, type AppOptions} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {
   FORM_SUBMISSION_MAX_BODY_BYTES,
@@ -71,7 +72,6 @@ beforeEach(async () => {
   kp = await mintIdentityKeypair('form-k1');
   jwks = {keys: [kp.publicJwk]};
   await store.updateInstanceConfig({
-    trustedIssuers: [{issuer: ISS, jwks}],
     ownerSubject: `${ISS}#owner`,
     guestAccess: 'read',
   });
@@ -84,7 +84,7 @@ afterEach(async () => {
 
 const app = (options: AppOptions = {}) => createApp(store, undefined, new PageHub(), {
   ...options,
-  identity: new IdentityService(store),
+  identity: new IdentityService(store, accountKeys(jwks)),
 });
 
 async function seedForm(over: {

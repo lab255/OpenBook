@@ -15,6 +15,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 const ISS = 'https://account.book.pub';
@@ -51,7 +52,6 @@ beforeEach(async () => {
   kp = await mintIdentityKeypair('k1');
   jwks = {keys: [kp.publicJwk]};
   // Trust the dev issuer (inline JWKS → offline-capable).
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
 });
 
 afterEach(async () => {
@@ -59,7 +59,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
 describe('guest-access gate', () => {
   it('allows guest reads + writes by default (guestAccess=write)', async () => {

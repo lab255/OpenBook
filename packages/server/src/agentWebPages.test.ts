@@ -12,6 +12,7 @@ import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 import {PageStore} from './store';
 
@@ -94,11 +95,11 @@ afterAll(() => { vi.restoreAllMocks(); syncBuiltinESMExports(); site.close(); })
 beforeEach(async () => {
   requests = []; article = ARTICLE; location = undefined; onRequest = () => undefined; onLookup = () => undefined;
   db = await PgliteDb.create('memory://'); store = new PageStore(db); await store.migrate();
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [keys.publicJwk]}}], ownerSubject: OWNER, agentEdits: 'direct'});
+  await store.updateInstanceConfig({ownerSubject: OWNER, agentEdits: 'direct'});
   await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true, remote: true});
   await store.addMember({subject: `${ISS}#admin`, role: 'admin', status: 'active'});
   await store.addMember({subject: `${ISS}#member`, role: 'viewer', status: 'active'});
-  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [keys.publicJwk]}))});
 });
 afterEach(async () => { vi.unstubAllEnvs(); await db.close(); });
 

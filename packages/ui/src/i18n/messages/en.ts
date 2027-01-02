@@ -3444,7 +3444,7 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   }} : {}),
   forwarding: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {awake: string; awakeHint: string; waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {awake: string; awakeHint: string; waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; own: Record<'no' | 'notAgain' | 'busy' | 'noSignIn' | 'changed' | 'unreachable' | 'accountChanged' | 'inApp', string>; waitsHere: {mac: string; computer: string}} : {
       awake: 'Keep this Mac awake while plugged in',
       awakeHint: 'So your web address keeps working, even while the screen is off. On battery or with the lid closed, this Mac sleeps as usual.',
       waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
@@ -3471,6 +3471,16 @@ export const en = {
       visitorsHere: {mac: 'To change who can open this Mac’s library, open that library first.', computer: 'To change who can open this computer’s library, open that library first.'},
       moveBody: 'It belongs to another account now. After the move it belongs to {account} only.',
       move: 'Move',
+      own: {
+        no: 'Nothing was changed, because you didn’t confirm it.',
+        notAgain: 'OpenBook asked three times and got no yes. To be asked again, quit OpenBook and open it again.',
+        busy: 'OpenBook is already asking, maybe in another window. Answer there first.',
+        noSignIn: 'OpenBook couldn’t confirm your sign-in, or can’t tell whose account this is. Sign out and in again, or use another account.',
+        changed: 'The library got another owner in the meantime, so nothing was changed. Try again if you still want to.',
+        unreachable: 'The library on this computer didn’t answer. Try again in a moment.',
+        accountChanged: 'The library has its new owner. The web address stayed off, because your sign-in changed in the meantime.',
+        inApp: 'Confirm this in the OpenBook app, on the computer that keeps the library.',
+      },
     }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {title: 'Publish to the web'} : {}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {description: 'Claim a private ✦.book.cloud address that opens this library in any browser — nothing to host, nothing to expose on your network.'} : {}),

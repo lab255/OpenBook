@@ -21,7 +21,7 @@ beforeAll(async () => {
   f = url ? await provisionPostgres(url, 'ob_cwd11_') : await socketPostgres();
   store = new PageStore(f.db);
   await store.migrate();
-  await store.updateInstanceConfig({trustedIssuers: [{issuer, jwks: {keys: []}}], ownerSubject: owner.subject});
+  await store.updateInstanceConfig({ownerSubject: owner.subject});
 }, 60_000);
 afterAll(() => f.destroy());
 

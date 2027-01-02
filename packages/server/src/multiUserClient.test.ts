@@ -15,6 +15,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 
 const ISS = 'https://account.book.pub';
 let store: PageStore;
@@ -31,7 +32,6 @@ beforeEach(async () => {
   store = new PageStore(await PgliteDb.create(dir));
   await store.migrate();
   kp = await mintIdentityKeypair('k1');
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}]});
 });
 
 afterEach(async () => {
@@ -41,7 +41,7 @@ afterEach(async () => {
 
 /** An HttpDataClient whose transport is the in-process Hono app, with a settable identity. */
 function clientWithIdentity(getId: () => IdentityCredential | undefined) {
-  const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+  const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys({keys: [kp.publicJwk]}))});
   const captured: Array<{path: string; headers: Record<string, string>}> = [];
   const fetchImpl = (input: string, init?: RequestInit): Promise<Response> => {
     captured.push({path: input, headers: {...((init?.headers as Record<string, string>) ?? {})}});

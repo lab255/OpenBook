@@ -1,10 +1,12 @@
 import {WARN_SURFACE_CLASS, STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useCallback, useEffect, useState} from 'react';
-import {getForwardingAudience, type InstanceInfo} from '@book.dev/sdk';
+import {getForwardingAudience, OWNER_CHANGE_UNCONFIRMED, type InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data/DataProvider';
 import {useAccount, useConfirm, useForwarding, usePlatformCapabilities, useTranslation, type IdentityIssuance} from '@/providers';
 import {Button} from '@/components/ui/button';
 import {SettingsScreen, SettingsSection} from '@/components/settings/primitives';
+import type {TKey} from '@/i18n';
+import {askToOwn, OWN_TEXT} from '@/lib/ownLibrary';
 import {cn} from '@/lib/utils';
 
 /**
@@ -50,6 +52,8 @@ export interface DiagnosticsBodyProps {
   issuance?: IdentityIssuance;
   /** Re-mint the identity token (the account provider's remint), when available. */
   onRefreshIdentity?: () => Promise<unknown>;
+  /** The identity for the library on this computer. */
+  askIdentity?: () => Promise<string | null>;
 }
 
 /**
@@ -57,18 +61,18 @@ export interface DiagnosticsBodyProps {
  * provider) so it stays unit-testable over just the data client + i18n. The
  * default export wires the account context in.
  */
-export function DiagnosticsBody({issuance, onRefreshIdentity}: DiagnosticsBodyProps) {
+export function DiagnosticsBody({issuance, onRefreshIdentity, askIdentity}: DiagnosticsBodyProps) {
   const data = useData();
   const forwarding = useForwarding();
   const confirm = useConfirm();
   const {t} = useTranslation();
-  const sidecar = usePlatformCapabilities().sidecar;
+  const {sidecar, ownLibrary} = usePlatformCapabilities();
 
   const [info, setInfo] = useState<InstanceInfo | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
   const [localAudience, setLocalAudience] = useState<string | null>(null);
-  const [repair, setRepair] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
+  const [repair, setRepair] = useState<'idle' | 'busy' | 'done' | TKey>('idle');
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [restartingSidecar, setRestartingSidecar] = useState(false);
@@ -112,6 +116,15 @@ export function DiagnosticsBody({issuance, onRefreshIdentity}: DiagnosticsBodyPr
 
   const repairOwnership = useCallback(async () => {
     if (!you) return;
+    if (ownLibrary && !forwarding.otherLibrary) {
+      // The app asks in its own dialog, and sends the change itself.
+      setRepair('busy');
+      const identity = await askIdentity?.().catch(() => null);
+      const refusal = identity ? await askToOwn(ownLibrary, identity) : 'no-sign-in';
+      setRepair(refusal ? OWN_TEXT[refusal] : 'done');
+      await probe();
+      return;
+    }
     const confirmed = await confirm({
       title: t('diagnostics.repairConfirmTitle'),
       description: t('diagnostics.repairConfirmBody', {subject: you.subject}),
@@ -123,12 +136,13 @@ export function DiagnosticsBody({issuance, onRefreshIdentity}: DiagnosticsBodyPr
       // The server accepts this only over the trusted local transport and only
       // to the caller's OWN verified subject — see `PUT /api/instance`.
       const next = await data.setInstancePolicy({ownerSubject: you.subject});
-      setRepair(next.ownerSubject === you.subject ? 'done' : 'failed');
-    } catch {
-      setRepair('failed');
+      setRepair(next.ownerSubject === you.subject ? 'done' : 'diagnostics.repairFailed');
+    } catch (e) {
+      // That library is run by the app, perhaps on another computer.
+      setRepair(e instanceof Error && e.message.endsWith(OWNER_CHANGE_UNCONFIRMED) ? 'forwarding.own.inApp' : 'diagnostics.repairFailed');
     }
     await probe();
-  }, [confirm, data, probe, t, you]);
+  }, [askIdentity, confirm, data, forwarding.otherLibrary, ownLibrary, probe, t, you]);
 
   const copyReport = useCallback(() => {
     const report = {
@@ -286,7 +300,7 @@ export function DiagnosticsBody({issuance, onRefreshIdentity}: DiagnosticsBodyPr
                 ) : (
                   <p className="text-xs">{t('diagnostics.repairNeedsDevice')}</p>
                 )}
-                {repair === 'failed' && <p className="text-xs text-destructive">{t('diagnostics.repairFailed')}</p>}
+                {repair !== 'idle' && repair !== 'busy' && repair !== 'done' && <p role="status" className="text-xs text-destructive">{t(repair)}</p>}
               </div>
             )}
             {repair === 'done' && !drifted && (
@@ -358,10 +372,10 @@ export function DiagnosticsBody({issuance, onRefreshIdentity}: DiagnosticsBodyPr
 
 export default function DiagnosticsSettings() {
   const {t} = useTranslation();
-  const {remintIdentity, identityIssuance} = useAccount();
+  const {remintIdentity, identityIssuance, identityHere} = useAccount();
   return (
     <SettingsScreen title={t('diagnostics.title')} description={t('diagnostics.description')} scope="device">
-      <DiagnosticsBody issuance={identityIssuance} onRefreshIdentity={remintIdentity} />
+      <DiagnosticsBody issuance={identityIssuance} onRefreshIdentity={remintIdentity} askIdentity={identityHere.ask} />
     </SettingsScreen>
   );
 }

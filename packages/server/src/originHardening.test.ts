@@ -15,6 +15,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp, isAppOrigin} from './app';
 import {IdentityService} from './instanceConfig';
+import {accountKeys} from './testUtils/accountKeys';
 import {IDENTITY_HEADER} from './principal';
 
 /**
@@ -66,7 +67,6 @@ beforeEach(async () => {
   await store.migrate();
   kp = await mintIdentityKeypair('k1');
   jwks = {keys: [kp.publicJwk]};
-  await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
 });
 
 afterEach(async () => {
@@ -74,7 +74,7 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
+const appWithIdentity = () => createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks))});
 
 describe('isAppOrigin — app-origin allowlist predicate', () => {
   it('accepts the desktop webview + loopback dev origins', () => {
@@ -224,7 +224,7 @@ describe('(b) guest-write first-party-header gate', () => {
     // bearer-authed API write (curl / a headless integration, not the sdk) must not be
     // 403'd for lacking the marker — a foreign simple request can never set Authorization.
     const token = 'e2e-access-token-stab8';
-    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store), accessToken: token});
+    const app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store, accountKeys(jwks)), accessToken: token});
     const res = await app.request('/api/pages', {
       method: 'POST',
       headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`},
@@ -236,7 +236,7 @@ describe('(b) guest-write first-party-header gate', () => {
   it('a LOCAL-OWNER write is EXEMPT — the loopback secret is already non-simple', async () => {
     const secret = 'local-owner-secret-stab8';
     const app = createApp(store, undefined, new PageHub(), {
-      identity: new IdentityService(store),
+      identity: new IdentityService(store, accountKeys(jwks)),
       localOwnerSecret: secret,
     });
     const res = await app.request('/api/pages', {

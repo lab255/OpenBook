@@ -93,7 +93,7 @@ fn computer_name() -> String {
     };
     #[cfg(not(unix))]
     let name = std::env::var("COMPUTERNAME").unwrap_or_default();
-    passing::plain_name(name.trim_end_matches(".local"))
+    crate::names::plain_name(name.trim_end_matches(".local"))
 }
 
 /// Everything this module keeps while the app runs.

@@ -43,6 +43,9 @@ export interface AudienceBindDeps {
    * so non-UI callers need not wire it; absent, refusals stay `unverified`.
    */
   identityIssuance?(): 'unknown' | 'ok' | 'unconfigured';
+  /** The app asks a person before the library gets an owner, or another one. That was done
+   *  before the address was turned on, so a start changes no owner. */
+  appAsks?: boolean;
 }
 
 /**
@@ -177,9 +180,10 @@ export type ForwardingClaimOutcome =
    * the English fallback for logs / non-UI callers — the UI routes `code` through `t()`
    * (`forwarding.claimRefusedUnverified` / `forwarding.claimRefusedIssuanceDisabled` /
    * `forwarding.claimFailed`). `owner` is whose the library is, null when it is nobody's,
-   * and missing when the library didn't say.
+   * and missing when the library didn't say. `unconfirmed`: it has no owner, and only a
+   * person's yes in the app gives it one.
    */
-  | {status: 'refused'; code: 'unverified' | 'issuance-disabled' | 'claim-failed'; reason: string; owner?: string | null};
+  | {status: 'refused'; code: 'unverified' | 'issuance-disabled' | 'claim-failed' | 'unconfirmed'; reason: string; owner?: string | null};
 
 /** The account the address belongs to, as far as the claim is concerned. */
 export interface ClaimingAccount {
@@ -208,6 +212,10 @@ export const UNVERIFIED_CLAIM_REASON =
 export const ISSUANCE_DISABLED_CLAIM_REASON =
   'To publish, a verified identity is required — but the account server has identity issuance disabled.';
 
+/** English fallback when nobody has said yet whom the library belongs to. UI: `forwarding.turnWith`. */
+export const UNCONFIRMED_CLAIM_REASON =
+  'This library has no owner yet. Turn the web address off and on again to confirm whom it belongs to.';
+
 /** English fallback when the claim write did not land. UI: `forwarding.claimFailed`. */
 export const CLAIM_FAILED_REASON =
   'Couldn’t claim this device for your account, so it wasn’t published. Try again.';
@@ -227,7 +235,7 @@ export const CLAIM_FAILED_REASON =
  * `sharer` is the account the address belongs to. The library is claimed for that account,
  * never for another one that happens to be in use. One with an owner is only handed over
  * when a person agreed to that, and only from the owner it had then: a plain start changes
- * no owner. While it isn't known whom the address was recorded for, only
+ * no owner. Where the app asks ({@link AudienceBindDeps.appAsks}), no start ever does. While it isn't known whom the address was recorded for, only
  * the library's owner may put it on the web.
  */
 export async function ensureClaimedForForwarding(deps: AudienceBindDeps, sharer?: ClaimingAccount): Promise<ForwardingClaimOutcome> {
@@ -252,7 +260,7 @@ export async function ensureClaimedForForwarding(deps: AudienceBindDeps, sharer?
     // a refused/failed repair still returns `already` (the claim itself keeps the
     // exposure safe), and the downstream owner-gated steps surface their own
     // notices as before.
-    if (mine && mayTake && info.localOwner && info.you.subject !== info.ownerSubject) {
+    if (!deps.appAsks && mine && mayTake && info.localOwner && info.you.subject !== info.ownerSubject) {
       try {
         const next = await deps.setInstancePolicy({ownerSubject: info.you.subject});
         if (next.ownerSubject === info.you.subject) return {status: 'repaired'};
@@ -265,6 +273,7 @@ export async function ensureClaimedForForwarding(deps: AudienceBindDeps, sharer?
   }
   // Unclaimed: only a verified (jws) identity may claim — and publish requires one.
   if (sharer && info.claimed) return unverified(); // it has an owner, but doesn't say who
+  if (deps.appAsks) return {status: 'refused', code: 'unconfirmed', reason: UNCONFIRMED_CLAIM_REASON, owner: null};
   if (!mine) return {...unverified(), owner: null};
   try {
     // The patch value only TRIGGERS the claim; the server binds `you.subject` from the

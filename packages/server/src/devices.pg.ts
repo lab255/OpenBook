@@ -18,7 +18,7 @@ describe.skipIf(url === null)('devices on PostgreSQL', () => {
     fixture = await provisionPostgres(url!, 'ob_cwd11_');
     others = await fixture.participants(2);
     store = new PageStore(fixture.db);
-    await store.updateInstanceConfig({ownerSubject: OWNER, trustedIssuers: [{issuer: ISSUER, jwks: {keys: []}}]});
+    await store.updateInstanceConfig({ownerSubject: OWNER});
     await store.devices.setOwnerHere(OWNER);
     page = (await store.upsertPage({data: emptyPageSnapshot()})).id;
     await store.setPageAcl(page, {subject: BEN, level: 'read'});

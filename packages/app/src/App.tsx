@@ -27,6 +27,7 @@ import {getServerUrlOverride, onServerOverrideChange} from '@book.dev/sdk';
 import type {BookFolderFile, DataClient, ServerInfo} from '@book.dev/sdk';
 
 import {createDesktopClient, DEV_SERVER_URL} from './data/client';
+import {ownLibraryHere} from './data/ownLibrary';
 import {DevicesOwner} from './data/devicesOwner';
 import {tauriStreamFetch} from './data/ipc';
 import {latestClient} from './data/latestClient';
@@ -268,15 +269,18 @@ function App() {
     };
   }, []);
   const {client, connKey} = conn;
+  // Known before anything is shown that could ask for a new owner.
+  const [own, setOwn] = useState<Pick<PlatformCapabilities, 'ownLibrary'> | null>(null);
+  useEffect(() => { void ownLibraryHere().then((ownLibrary) => setOwn({ownLibrary})); }, []);
 
   return (
     <ThemeProvider>
       <I18nProvider>
         <PreferencesProvider>
           <SaveBeforeQuit />
-          <PlatformCapabilitiesProvider value={{...platform, sidecar}}>
+          <PlatformCapabilitiesProvider value={{...platform, ...own, sidecar}}>
             <SidecarDegradedBanner sidecar={sidecar} />
-            {client && (
+            {client && own && (
               <DataProvider key={connKey} client={client}>
                 <NavigationProvider>
                   <LibraryProvider>

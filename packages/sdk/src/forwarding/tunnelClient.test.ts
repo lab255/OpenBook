@@ -255,6 +255,22 @@ describe('TunnelClient request forwarding — identity + forwarded marker', () =
     expect(captured!.headers.has('X-OpenBook-Device')).toBe(false);
     expect(captured!.headers.has('X-OpenBook-Door')).toBe(false);
   });
+
+  it('leaves out what only the app and its server say to each other', async () => {
+    const calls: Headers[] = [];
+    const {client, ws} = makeClient((_url, init) => {
+      calls.push(new Headers(init?.headers));
+      return Promise.resolve(new Response('{}'));
+    });
+    client.start();
+    await vi.waitFor(() => expect(ws()).toBeTruthy());
+    ws().deliver({t: 'req', id: 1, method: 'GET', path: '/api/instance', headers: [
+      ['x-openbook-local', 'secret'], ['X-OpenBook-Owner-Change', 'v1.1.0'], ['x-other', 'kept'],
+    ]});
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(Object.fromEntries(calls[0])).toEqual({'x-other': 'kept', 'x-openbook-forwarded': '1'});
+    client.stop();
+  });
 });
 
 describe('TunnelClient stalled attach diagnostics (TUN-3)', () => {

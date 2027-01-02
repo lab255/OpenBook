@@ -1,7 +1,7 @@
-import {describe, it, expect, afterEach, vi} from 'vitest';
+import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest';
 import {render, screen, cleanup, fireEvent, waitFor, within} from '@testing-library/react';
 import type {DataClient, InstanceConfig, InstanceInfo, Principal} from '@book.dev/sdk';
-import {guestPrincipal} from '@book.dev/sdk';
+import {guestPrincipal, OWNER_CHANGE_UNCONFIRMED} from '@book.dev/sdk';
 import {DiagnosticsBody} from '../settings/DiagnosticsSettings';
 import {DataProvider} from '@/data/DataProvider';
 import {ConfirmProvider, I18nProvider, PlatformCapabilitiesProvider, type PlatformCapabilities} from '@/providers';
@@ -13,6 +13,12 @@ import {ConfirmProvider, I18nProvider, PlatformCapabilitiesProvider, type Platfo
  * repair flow — the reason the screen exists — is exercised end to end through
  * the confirm dialog.
  */
+
+const h = vi.hoisted(() => ({otherLibrary: null as string | null}));
+vi.mock('@/providers', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/providers')>();
+  return {...actual, useForwarding: () => ({...actual.useForwarding(), otherLibrary: h.otherLibrary})};
+});
 
 const jwsYou = (subject: string): Principal => ({
   kind: 'user',
@@ -40,7 +46,7 @@ const wrap = (client: Partial<DataClient>, platform?: PlatformCapabilities) =>
       <PlatformCapabilitiesProvider value={platform}>
         <ConfirmProvider>
           <DataProvider client={client as DataClient}>
-            <DiagnosticsBody />
+            <DiagnosticsBody askIdentity={async () => 'an identity'} />
           </DataProvider>
         </ConfirmProvider>
       </PlatformCapabilitiesProvider>
@@ -164,5 +170,51 @@ describe('DiagnosticsBody', () => {
     await waitFor(() => expect(screen.queryByText('Repair ownership?')).toBeNull());
     expect(stored).toBe('https://account.book.pub#old-owner');
     expect(screen.getByText('Ownership mismatch')).toBeTruthy();
+  });
+
+  describe('where the app asks itself', () => {
+    const OLD = 'https://account.book.pub#old-owner';
+    const you = jwsYou('https://account.book.pub#new-owner');
+    let stored = OLD;
+    const setInstancePolicy = vi.fn(async (): Promise<InstanceConfig> => { throw new Error(`OpenBook request failed (403): ${OWNER_CHANGE_UNCONFIRMED}`); });
+    const client: Partial<DataClient> = {getInstanceInfo: async () => info({ownerSubject: stored, you, localOwner: true}), setInstancePolicy};
+    beforeEach(() => {
+      stored = OLD;
+      h.otherLibrary = null;
+      setInstancePolicy.mockClear();
+    });
+
+    it('repairs with its yes, and the page asks nothing and changes nothing itself', async () => {
+      const ownLibrary = vi.fn(async () => {
+        stored = you.subject;
+        return 'done' as const;
+      });
+      wrap(client, {ownLibrary});
+      fireEvent.click(await screen.findByText('Repair ownership'));
+      expect(await screen.findByText('Ownership repaired — you are the owner again.')).toBeTruthy();
+      expect(ownLibrary.mock.calls).toEqual([['an identity', 'en']]);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(setInstancePolicy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a no', async () => 'no' as const, 'Nothing was changed, because you didn’t confirm it.'],
+      ['three times no', () => Promise.reject('not-again'), 'OpenBook asked three times and got no yes. To be asked again, quit OpenBook and open it again.'],
+    ])('says what became of %s', async (_, ownLibrary, text) => {
+      wrap(client, {ownLibrary});
+      fireEvent.click(await screen.findByText('Repair ownership'));
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(screen.getByText('Ownership mismatch')).toBeTruthy();
+    });
+
+    it('isn’t asked about another library, whose own app has to confirm it', async () => {
+      h.otherLibrary = 'https://other.example';
+      const ownLibrary = vi.fn();
+      wrap(client, {ownLibrary});
+      fireEvent.click(await screen.findByText('Repair ownership'));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByText('Repair ownership'));
+      expect(await screen.findByText('Confirm this in the OpenBook app, on the computer that keeps the library.')).toBeTruthy();
+      expect(ownLibrary).not.toHaveBeenCalled();
+    });
   });
 });

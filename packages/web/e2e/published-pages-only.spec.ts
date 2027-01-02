@@ -40,7 +40,7 @@ const CLAIMED_BASE_PORT = 4520;
 /** Per-run local-owner secret: owner-only setup writes (trusting the e2e issuer
  * while UNCLAIMED) authenticate as the machine owner via the trusted transport. */
 const PUB1_LOCAL_OWNER_SECRET = 'openbook-web-e2e-pub1-local-owner';
-const ISS = 'https://account.book.pub';
+const ISS = 'https://sign-in.example';
 const PUBLISHED = 'PUB1 Published Page';
 const UNPUBLISHED = 'PUB1 Private Sibling';
 const EMPTY = {editorjs: {blocks: []}, values: [], names: []};
@@ -128,7 +128,7 @@ async function startClaimedInstance(workerIndex: number): Promise<ClaimedInstanc
     const trusted = await fetch(`${url}/api/instance`, {
       method: 'PUT',
       headers: {...anon, [LOCAL_OWNER_HEADER]: PUB1_LOCAL_OWNER_SECRET},
-      body: JSON.stringify({trustedIssuers: [{issuer: ISS, jwks: {keys: [kp.publicJwk]}}]}),
+      body: JSON.stringify({trustedIssuers: [{issuer: 'https://account.book.pub'}, {issuer: ISS, jwks: {keys: [kp.publicJwk]}}]}),
     });
     if (!trusted.ok) throw new Error(`could not trust the e2e issuer: ${trusted.status}`);
 
