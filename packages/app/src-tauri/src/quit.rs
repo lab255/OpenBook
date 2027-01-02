@@ -20,6 +20,9 @@ const SAVE_LIMIT: Duration = Duration::from_secs(3);
 /// The windows hide as soon as none has a question. A page that is slow to say so doesn't
 /// hold that up for longer than this.
 const HIDE_AFTER: Duration = Duration::from_millis(150);
+/// How long a library's page may take to say that it goes.
+#[cfg(target_os = "macos")]
+const GOODBYE_LIMIT: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -194,6 +197,8 @@ pub enum Intent {
     Install,
     /// Closes one window; the app stays.
     Close,
+    /// Loads the page of a library's window again.
+    Reload,
 }
 
 /// The choice in the person's language, sent by the page. English until then.
@@ -291,7 +296,7 @@ impl Quit {
         lock(&self.rounds).open.iter().any(|round| round.question)
     }
 
-    fn leaving(&self) -> bool {
+    pub fn leaving(&self) -> bool {
         lock(&self.rounds).open.iter().any(|round| round.window.is_none() && !round.question)
     }
 
@@ -305,6 +310,11 @@ impl Quit {
 
     pub fn starts_again(&self) -> bool {
         self.reopen.load(Ordering::SeqCst)
+    }
+
+    /// The page in this window can save.
+    pub fn ready(&self, window: &str) {
+        lock(&self.ready).insert(window.into());
     }
 
     /// The window closed, or its page is being replaced.
@@ -330,6 +340,8 @@ struct Desktop {
     window: Option<WebviewWindow>,
     /// What this round hid, to bring back exactly that.
     hid: Mutex<Vec<WebviewWindow>>,
+    /// The window that the question is about.
+    about: Mutex<String>,
 }
 
 impl Host for Desktop {
@@ -343,17 +355,22 @@ impl Host for Desktop {
     }
 
     fn ask(&self, window: &str) {
+        #[cfg(target_os = "macos")]
+        if window.starts_with(crate::library_window::LABEL) {
+            let (app, round, label) = (self.app.clone(), self.round, window.to_string());
+            return crate::library_window::save(&self.app, window, round, move |reply| app.state::<Quit>().reply(round, &label, reply));
+        }
         let _ = self.app.emit_to(window, "save-before-quit", Ask { round: self.round });
     }
 
     fn hide(&self) {
         self.app.state::<Quit>().set_question(self.round, false);
+        if matches!(self.intent, Intent::Install | Intent::Reload) {
+            return; // The person is watching the update in the window, or stays in it.
+        }
         if let Some(window) = &self.window {
             let _ = window.hide();
             return;
-        }
-        if self.intent == Intent::Install {
-            return; // The person is watching the update in the window.
         }
         #[cfg(target_os = "macos")]
         let _ = self.app.hide(); // Also leaves the Dock and the menu bar.
@@ -367,6 +384,7 @@ impl Host for Desktop {
 
     fn show(&self, window: &str) {
         self.app.state::<Quit>().set_question(self.round, true);
+        *lock(&self.about) = window.into();
         if self.window.is_none() {
             #[cfg(target_os = "macos")]
             {
@@ -387,18 +405,31 @@ impl Host for Desktop {
 
     fn leave_anyway(&self) -> bool {
         let texts = lock(&self.app.state::<Quit>().texts).clone();
-        let leave = match self.intent {
+        #[allow(unused_mut)]
+        let (mut title, mut body, mut keep) = (texts.title, texts.body, texts.keep);
+        #[allow(unused_mut)]
+        let mut leave = match self.intent {
             Intent::Quit => texts.quit,
             Intent::Restart | Intent::Install => texts.restart,
-            Intent::Close => texts.close,
+            Intent::Close | Intent::Reload => texts.close,
         };
+        #[cfg(target_os = "macos")]
+        if let Some(words) = crate::library_window::question(&self.app, &lock(&self.about), self.intent) {
+            (title, body, keep, leave) = words;
+        }
         // Native, because the page may be the part that doesn't work. The first button is
         // the default one, and closing the dialog also keeps the app open.
         let dialog = rfd::AsyncMessageDialog::new()
             .set_level(rfd::MessageLevel::Warning)
-            .set_title(texts.title)
-            .set_description(texts.body)
-            .set_buttons(rfd::MessageButtons::OkCancelCustom(texts.keep, leave.clone()));
+            .set_title(title)
+            .set_description(body)
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(keep, leave.clone()));
+        // A library's window that closes has its question on it. The others stay free.
+        #[cfg(target_os = "macos")]
+        let dialog = match self.window.as_ref().filter(|window| window.label().starts_with(crate::library_window::LABEL)) {
+            Some(window) => dialog.set_parent(window),
+            None => dialog,
+        };
         let (send, receive) = channel();
         // Native dialogs have to be created on the main thread.
         let shown = self.app.run_on_main_thread(move || {
@@ -426,11 +457,17 @@ pub fn request(
     let Some((round, events)) = quit.begin(label.as_deref()) else {
         return;
     };
-    let host = Desktop { app: app.clone(), round, intent, window, hid: Mutex::default() };
+    let host = Desktop { app: app.clone(), round, intent, window, hid: Mutex::default(), about: Mutex::default() };
     std::thread::spawn(move || {
         let leave = save_first(&events, &host, SAVE_LIMIT, HIDE_AFTER);
+        // Only now: a page can't take it back. One that loads again says it by itself.
+        #[cfg(target_os = "macos")]
+        if leave && matches!(intent, Intent::Close | Intent::Quit | Intent::Restart) {
+            let libraries = host.windows().into_iter().filter(|window| window.starts_with(crate::library_window::LABEL)).collect();
+            crate::library_window::say_gone(&host.app, libraries, GOODBYE_LIMIT);
+        }
         // Once the app is on its way out, the round stays: asking again changes nothing.
-        if !leave || matches!(intent, Intent::Install | Intent::Close) {
+        if !leave || matches!(intent, Intent::Install | Intent::Close | Intent::Reload) {
             host.app.state::<Quit>().end(round);
         }
         done(&host.app, leave);
@@ -451,7 +488,7 @@ pub fn close(window: WebviewWindow) {
 #[tauri::command]
 pub fn quit_ready(window: WebviewWindow, quit: State<Quit>, texts: Texts) {
     *lock(&quit.texts) = texts;
-    lock(&quit.ready).insert(window.label().into());
+    quit.ready(window.label());
 }
 
 #[tauri::command]

@@ -13,6 +13,7 @@ import {
   HudProvider,
   I18nProvider,
   KeepAwake,
+  LibraryWindows,
   NavigationProvider,
   PlatformCapabilitiesProvider,
   PreferencesProvider,
@@ -31,6 +32,7 @@ import {ownLibraryHere} from './data/ownLibrary';
 import {DevicesOwner} from './data/devicesOwner';
 import {tauriStreamFetch} from './data/ipc';
 import {latestClient} from './data/latestClient';
+import {libraryWindows} from './data/libraryWindows';
 import {createTauriKeyStore, createLocalStorageKeyStore, createTauriAccountStore} from './data/keychain';
 import {readyToQuit} from './data/quit';
 import {createDesktopUpdates} from './data/updates';
@@ -128,6 +130,8 @@ function parseAuthCallback(raw: string): {token: string; state: string} | null {
   }
 }
 
+const LIBRARY_WINDOWS = IS_MAC && import.meta.env.VITE_OPENBOOK_LIBRARY_WINDOWS === '1';
+
 // Expose the Tauri-managed local server + in-window tabs + window controls +
 // the account.book.pub deep-link sign-in.
 const platform: PlatformCapabilities = {
@@ -182,6 +186,8 @@ const platform: PlatformCapabilities = {
   },
   // A window that has the library on the web can keep the Mac awake (keep_awake.rs).
   keepAwake: IS_MAC ? (on) => invoke<void>('keep_awake', {on}) : undefined,
+  // Until the account service gives out the links for it, these open in the browser.
+  libraryWindows: LIBRARY_WINDOWS ? libraryWindows : undefined,
   tabs: {inWindow: true, openWindow},
   windowControls,
   account: {
@@ -288,6 +294,7 @@ function App() {
                       <HudProvider>
                         <ForwardingProvider>
                           <KeepAwake />
+                          {LIBRARY_WINDOWS && getCurrentWindow().label === 'main' && <LibraryWindows />}
                           {DIRECT_DOOR && <DevicesOwner />}
                           <DefaultLayout>
                             <DocumentArea />

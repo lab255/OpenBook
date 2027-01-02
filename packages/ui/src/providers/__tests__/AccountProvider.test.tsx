@@ -674,6 +674,26 @@ describe('AccountProvider — multi-account (OB-194)', () => {
     expect([work, personal, 'guest'].map((person) => localStorage.getItem(draft(person)) !== null)).toEqual([true, false, false]);
   });
 
+  it('signs out only after the windows with libraries from the web have closed', async () => {
+    let closed!: (all: boolean) => void;
+    const only = vi.fn(() => new Promise<boolean>((resolve) => { closed = resolve; }));
+    const {result} = renderAccount({libraryWindows: {only}} as unknown as PlatformCapabilities);
+    for (const leave of ['signOut', 'removeAccount'] as const) {
+      await addAccount(result, 'tok-work');
+      const id = result.current.activeAccountId!;
+      for (const all of [false, true]) { // Somebody keeps one open, and then not.
+        only.mockClear();
+        act(() => result.current[leave](id));
+        expect(only.mock.calls).toEqual([[null]]);
+        await act(async () => { await new Promise((next) => setTimeout(next, 20)); });
+        expect(localStorage.getItem(tokenKey(id))).toBe('tok-work');
+        await act(async () => { closed(all); });
+        expect(localStorage.getItem(tokenKey(id))).toBe(all ? null : 'tok-work');
+      }
+      await waitFor(() => expect(result.current.status).toBe('disconnected'));
+    }
+  });
+
   it('signing out the only account goes fully disconnected and clears identity (single-account back-compat)', async () => {
     const {result} = renderAccount();
     await addAccount(result, 'tok-work');

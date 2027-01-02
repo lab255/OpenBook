@@ -30,6 +30,8 @@ mod edit_menu;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod keep_awake;
+#[cfg(target_os = "macos")]
+mod library_window;
 mod names;
 mod ownership;
 mod question;
@@ -1059,6 +1061,19 @@ fn write_keychain(key: String, value: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The account service's link to one library, with the app's sign-in there.
+#[cfg(target_os = "macos")]
+async fn library_link(account: String, library: String) -> Result<tauri::Url, library_window::link::No> {
+    use library_window::link::{ask, No};
+    let sign_in = tauri::async_runtime::spawn_blocking(move || read_keychain(format!("account.token.{account}"))).await;
+    match sign_in {
+        Ok(Ok(Some(sign_in))) => ask(names::ACCOUNTS, &sign_in, &library).await,
+        Ok(Ok(None)) => Err(No::SignedOut),
+        // Locked, or not allowed this time: that is no answer.
+        _ => Err(No::Later(None)),
+    }
+}
+
 #[tauri::command]
 fn keychain_get(key: String) -> Result<Option<String>, String> {
     check_public_key(&key)?;
@@ -1203,6 +1218,16 @@ fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether the browser may open now, and if so, puts down when.
+fn may_open_browser() -> bool {
+    let (last, now) = (LAST_OPEN_EXTERNAL_MS.load(Ordering::Relaxed), now_millis());
+    let may = rate_limit_allows(last, now);
+    if may {
+        LAST_OPEN_EXTERNAL_MS.store(now, Ordering::Relaxed);
+    }
+    may
+}
+
 /// Navigation backstop for EVERY webview (the config-defined main window and any
 /// JS-created secondary window): the last line of defence behind the JS
 /// `DragDropGuard`. A dropped file, a `window.open`, a `<meta http-equiv=refresh>`
@@ -1214,16 +1239,12 @@ fn now_millis() -> u64 {
 /// because wry gives no frame identity, subframe `http(s)` navigations also land
 /// here, so the opener is rate-limited to blunt tab-spam.
 fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    use std::sync::atomic::Ordering;
     tauri::plugin::Builder::new("nav-guard")
         .on_navigation(|webview, url| match nav_action(url) {
             NavAction::Allow => true,
             NavAction::Cancel => false,
             NavAction::OpenExternal => {
-                let now = now_millis();
-                let last = LAST_OPEN_EXTERNAL_MS.load(Ordering::Relaxed);
-                if rate_limit_allows(last, now) {
-                    LAST_OPEN_EXTERNAL_MS.store(now, Ordering::Relaxed);
+                if may_open_browser() {
                     use tauri_plugin_opener::OpenerExt;
                     let _ = webview
                         .app_handle()
@@ -1240,6 +1261,82 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 mod storage_bridge;
 
 fn main() {
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        server_info,
+        lan_needs_owner,
+        sidecar_state,
+        restart_sidecar,
+        restart_app,
+        ownership::library_own,
+        quit::quit_ready,
+        quit::quit_reply,
+        quit::save_before_install,
+        publish_server,
+        set_agent_local_tcp,
+        choose_book_dir,
+        reveal_book_dir,
+        export_book_folder,
+        import_book_folder,
+        keychain_set,
+        keychain_get,
+        keychain_delete,
+        #[cfg(target_os = "macos")]
+        storage_bridge::focus_update_window,
+        #[cfg(target_os = "macos")]
+        storage_bridge::save_web_settings,
+        #[cfg(target_os = "macos")]
+        storage_bridge::web_settings_status,
+        #[cfg(target_os = "macos")]
+        storage_bridge::load_web_settings,
+        #[cfg(target_os = "macos")]
+        keep_awake,
+        #[cfg(target_os = "macos")]
+        library_window::library_windows,
+        #[cfg(target_os = "macos")]
+        library_window::library_window_open,
+        #[cfg(target_os = "macos")]
+        library_window::library_window_press,
+        #[cfg(target_os = "macos")]
+        library_window::library_windows_only,
+        update_target,
+        ipc::api_request,
+        ipc::api_request_stream,
+        ipc::api_request_abort,
+        #[cfg(feature = "direct-door")]
+        direct::direct_let_in,
+        #[cfg(feature = "direct-door")]
+        direct::direct_stop_letting_in,
+        #[cfg(feature = "direct-door")]
+        direct::direct_check_number,
+        #[cfg(feature = "direct-door")]
+        direct::direct_allow,
+        #[cfg(feature = "direct-door")]
+        direct::direct_sign_out_waits,
+        #[cfg(feature = "direct-door")]
+        direct::direct_refuse,
+        #[cfg(feature = "direct-door")]
+        direct::direct_look,
+        #[cfg(feature = "direct-door")]
+        direct::direct_ask,
+        #[cfg(feature = "direct-door")]
+        direct::direct_ask_said,
+        #[cfg(feature = "direct-door")]
+        direct::direct_ask_confirm,
+        #[cfg(feature = "direct-door")]
+        direct::direct_ask_stop,
+        #[cfg(feature = "direct-door")]
+        direct::direct_connections,
+        #[cfg(feature = "direct-door")]
+        direct::direct_forget,
+        #[cfg(feature = "direct-door")]
+        direct::direct_found_at,
+        #[cfg(feature = "direct-door")]
+        direct::direct_request,
+        #[cfg(feature = "direct-door")]
+        direct::direct_request_abort,
+    ];
+    #[cfg(target_os = "macos")]
+    let commands = library_window::guarded(commands);
     let builder = tauri::Builder::default()
         // Single-instance guard (registered first): a second launch focuses the
         // running window instead of starting a competing PGlite owner.
@@ -1280,6 +1377,10 @@ fn main() {
                 #[cfg(target_os = "macos")]
                 webview.state::<keep_awake::KeepAwake>().release(webview.label());
             }
+            #[cfg(target_os = "macos")]
+            if page.event() == tauri::webview::PageLoadEvent::Finished && webview.label().starts_with(library_window::LABEL) {
+                library_window::render(webview.app_handle(), webview.label());
+            }
         })
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -1303,6 +1404,11 @@ fn main() {
             std::fs::create_dir_all(&data_dir_pb).ok();
             let config_path = data_dir_pb.join("host-config.json");
             let data_dir = data_dir_pb.to_string_lossy().to_string();
+            #[cfg(target_os = "macos")]
+            {
+                app.manage(library_window::Windows::new(data_dir_pb.join("library-windows.json"), |account, library| Box::pin(library_link(account, library))));
+                library_window::tidy(app.handle());
+            }
 
             // Load (or initialise) host config. Default the book folder to a
             // visible ~/Documents/OpenBook — it's for external sync/backup, so a
@@ -1379,72 +1485,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            server_info,
-            lan_needs_owner,
-            sidecar_state,
-            restart_sidecar,
-            restart_app,
-            ownership::library_own,
-            quit::quit_ready,
-            quit::quit_reply,
-            quit::save_before_install,
-            publish_server,
-            set_agent_local_tcp,
-            choose_book_dir,
-            reveal_book_dir,
-            export_book_folder,
-            import_book_folder,
-            keychain_set,
-            keychain_get,
-            keychain_delete,
-            #[cfg(target_os = "macos")]
-            storage_bridge::focus_update_window,
-            #[cfg(target_os = "macos")]
-            storage_bridge::save_web_settings,
-            #[cfg(target_os = "macos")]
-            storage_bridge::web_settings_status,
-            #[cfg(target_os = "macos")]
-            storage_bridge::load_web_settings,
-            #[cfg(target_os = "macos")]
-            keep_awake,
-            update_target,
-            ipc::api_request,
-            ipc::api_request_stream,
-            ipc::api_request_abort,
-            #[cfg(feature = "direct-door")]
-            direct::direct_let_in,
-            #[cfg(feature = "direct-door")]
-            direct::direct_stop_letting_in,
-            #[cfg(feature = "direct-door")]
-            direct::direct_check_number,
-            #[cfg(feature = "direct-door")]
-            direct::direct_allow,
-            #[cfg(feature = "direct-door")]
-            direct::direct_sign_out_waits,
-            #[cfg(feature = "direct-door")]
-            direct::direct_refuse,
-            #[cfg(feature = "direct-door")]
-            direct::direct_look,
-            #[cfg(feature = "direct-door")]
-            direct::direct_ask,
-            #[cfg(feature = "direct-door")]
-            direct::direct_ask_said,
-            #[cfg(feature = "direct-door")]
-            direct::direct_ask_confirm,
-            #[cfg(feature = "direct-door")]
-            direct::direct_ask_stop,
-            #[cfg(feature = "direct-door")]
-            direct::direct_connections,
-            #[cfg(feature = "direct-door")]
-            direct::direct_forget,
-            #[cfg(feature = "direct-door")]
-            direct::direct_found_at,
-            #[cfg(feature = "direct-door")]
-            direct::direct_request,
-            #[cfg(feature = "direct-door")]
-            direct::direct_request_abort,
-        ])
+        .invoke_handler(commands)
         // Closing the main window ends the app. A second window saves and closes by itself.
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -1457,8 +1498,18 @@ fn main() {
                     quit::close(second);
                 }
             }
+            #[cfg(target_os = "macos")]
+            tauri::WindowEvent::Focused(has) => library_window::focused(window.app_handle(), window.label(), *has),
+            #[cfg(target_os = "macos")]
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) if window.label().starts_with(library_window::LABEL) => {
+                library_window::moved(window);
+            }
             tauri::WindowEvent::Destroyed => {
                 window.state::<quit::Quit>().forget(window.label());
+                #[cfg(target_os = "macos")]
+                if window.label().starts_with(library_window::LABEL) {
+                    library_window::closed(window.app_handle(), window.label());
+                }
                 #[cfg(target_os = "macos")]
                 window.state::<keep_awake::KeepAwake>().release(window.label());
             }
@@ -1514,7 +1565,10 @@ fn leave(app: &AppHandle, intent: quit::Intent) {
 fn finish_leaving(app: &AppHandle, intent: quit::Intent) {
     let started = std::time::Instant::now();
     #[cfg(target_os = "macos")]
-    app.state::<keep_awake::KeepAwake>().end();
+    {
+        app.state::<keep_awake::KeepAwake>().end();
+        library_window::keep(app);
+    }
     #[cfg(target_os = "macos")]
     let flush = storage_bridge::request_flush(app);
     stop_managed_server(app);

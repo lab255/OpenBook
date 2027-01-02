@@ -26,10 +26,12 @@ import LibraryInfo from '@/components/LibraryInfo';
 import {IconPicker} from '@/components/IconPicker';
 import {ChevronUpDownIcon, Cog6ToothIcon, PlusIcon} from '@heroicons/react/24/outline';
 import {CheckIcon, GlobeIcon} from '@radix-ui/react-icons';
-import {Trash2, Cloud} from 'lucide-react';
+import {AppWindow, Trash2, Cloud} from 'lucide-react';
 import {LibraryStatusDot} from '@/components/LibraryStatusDot';
 import {useListedLibraries} from '@/components/LibraryNames';
 import {useHereName, useLibraryLabel} from '@/lib/libraryName';
+import {inAppWindow} from '@/lib/inAppWindow';
+import {hasOwnWindow, useOpenLibraryWindow, useWindowLibraries} from '@/lib/libraryWindows';
 import {useRemoveLibrary} from '@/lib/removedLibraries';
 import {isOwnSite, withHttps} from '@/lib/ownSite';
 import {cn} from '@/lib/utils';
@@ -52,8 +54,9 @@ import {
  * The dropdown contents (library list + "connect to a library") are identical.
  *
  * Connect (LM-3): "Connect to a library…" asks for an address. If a library
- * answers there, it is added and opened; if not, everything stays as it was. An
- * address this app can't sign in to is added and opened in the browser instead.
+ * answers there, it is added and opened; if not, everything stays as it was. A
+ * library from the web is added and opened in a window of its own, or in the browser
+ * where the app has no such windows.
  *
  * Discovery (LM-4): when signed in, the libraries synced to the account are shown
  * under a "From your account" group, also those that were added on another device.
@@ -147,6 +150,15 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const openWindow = useOpenLibraryWindow();
+  const windows = useWindowLibraries();
+  const inWindow = (url: string | null): url is string => openWindow !== null && hasOwnWindow(url);
+  const windowOf = (url: string) => windows.find((one) => one.open && one.address === url.replace(/\/+$/, ''));
+  const openFromWeb = (url: string, title: string) => {
+    if (inWindow(url)) void openWindow!(url, title).catch(() => openOutside(url));
+    else openOutside(url);
+  };
+
   // The library is added first: the switch can replace everything here, this menu included.
   const connectTo = async (input: string, meta: {name: string; icon: string}) => {
     const url = withHttps(input.trim().replace(/\/+$/, ''));
@@ -163,7 +175,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     if (url !== getServerUrlOverride()) {
       if (opensInBrowser(url)) {
         addLibrary({...meta, serverUrl: url});
-        openOutside(url);
+        openFromWeb(url, meta.name || libraryHostLabel(url));
         closeAdd();
         return;
       }
@@ -192,7 +204,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     openOutside(typed);
     closeAdd();
   };
-  const typedOpensInBrowser = isSafeServerUrl(typed) && typed !== '' && opensInBrowser(typed);
+  const typedOpensInBrowser = isSafeServerUrl(typed) && typed !== '' && opensInBrowser(typed) && !inWindow(typed);
 
   // ── Group the switcher list (LM-4). ─────────────────────────────────────────
   // The active account's synced libraries (empty when signed out). The local
@@ -214,11 +226,17 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
     const canRemove = !active && libraries.length > 1;
     const says = trying?.id === ws.id && sayTrying();
     const outside = !active && ws.serverUrl !== null && opensInBrowser(ws.serverUrl);
+    const shown = outside && inWindow(ws.serverUrl) ? windowOf(ws.serverUrl) : undefined;
+    const where = () => {
+      if (shown?.cantReach) return t('libraryWindow.cantReachShort');
+      if (outside && !inWindow(ws.serverUrl)) return t(isOwnSite(ws, libraries) ? 'library.yoursInBrowser' : 'library.opensInBrowser');
+      return servedLocalLabel(ws) ?? libraryHostLabel(ws.serverUrl);
+    };
     return (
       <DropdownMenuItem
         key={ws.id}
         onSelect={(event) => {
-          if (outside) openOutside(ws.serverUrl!);
+          if (outside) openFromWeb(ws.serverUrl!, nameFor(ws));
           else if (active || ws.serverUrl === null) selectLibrary(ws.id);
           else {
             event.preventDefault(); // the menu stays until the library answers
@@ -250,12 +268,14 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           </span>
           {!isForwardedLocal(ws) && !single && (
             <span className={cn('text-xs text-muted-foreground', says ? 'whitespace-normal' : 'truncate')}>
-              {says ? says : outside ? t(isOwnSite(ws, libraries) ? 'library.yoursInBrowser' : 'library.opensInBrowser') : servedLocalLabel(ws) ?? libraryHostLabel(ws.serverUrl)}
+              {says ? says : where()}
             </span>
           )}
         </span>
         {active ? (
           <CheckIcon className="h-4 w-4 shrink-0" />
+        ) : shown ? (
+          <AppWindow role="img" aria-label={t('libraryWindow.isOpen')} className="mr-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         ) : outside ? null : (
           <LibraryStatusDot serverUrl={ws.serverUrl} active={false} className="mr-1" />
         )}
@@ -277,6 +297,17 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
       </DropdownMenuItem>
     );
   };
+
+  const info = (
+    <LibraryInfo
+      icon={library.icon}
+      name={nameFor(library)}
+      url={isForwardedLocal(library) ? forwardedHost! : library.serverUrl ?? ''}
+      subtitle={servedLocalLabel(library)}
+    />
+  );
+  // A window of the app shows this one library. The others are in the app's own menu.
+  if (variant === 'sidebar' && inAppWindow()) return <div className="flex h-control-lg w-full items-center px-2">{info}</div>;
 
   return (
     <>
@@ -309,12 +340,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
             </Button>
           ) : (
             <Button ref={trigger} variant="ghost" className="flex w-full justify-start gap-1 px-2">
-              <LibraryInfo
-                icon={library.icon}
-                name={nameFor(library)}
-                url={isForwardedLocal(library) ? forwardedHost! : library.serverUrl ?? ''}
-                subtitle={servedLocalLabel(library)}
-              />
+              {info}
               <ChevronUpDownIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
             </Button>
           )}
