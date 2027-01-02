@@ -201,10 +201,10 @@ fn service(owner: &str, unknown: &str) -> Option<String> {
 /// name would show that, this does.
 fn warning(language: Language) -> &'static str {
     match language {
-        Language::En => "OpenBook can’t tell whose account this is. Choose Not Now if you didn’t just ask for this. ",
-        Language::De => "OpenBook kann nicht erkennen, wem dieses Konto gehört. Wähle „Jetzt nicht“, wenn du das nicht gerade selbst wolltest. ",
-        Language::Ja => "OpenBookには、これが誰のアカウントなのか分かりません。たった今ご自身で操作したのでなければ、「今はしない」を選んでください。",
-        Language::Zh => "OpenBook 无法判断这是谁的账户。如果这不是你刚刚发起的操作，请选择“暂不”。",
+        Language::En => "OpenBook can’t tell whose account this is. Choose Not Now if you didn’t ask for this. ",
+        Language::De => "OpenBook kann nicht erkennen, wem dieses Konto gehört. Wähle „Jetzt nicht“, wenn du das nicht wolltest. ",
+        Language::Ja => "これが誰のアカウントなのか分かりません。心当たりがなければ、「今はしない」を選んでください。",
+        Language::Zh => "OpenBook 无法判断这是谁的账户。如果不是你要这样做，请选择“暂不”。",
     }
 }
 
@@ -232,22 +232,22 @@ fn words(language: Language, Change { name, host, owner, .. }: &Change) -> Quest
         let (title, text, no, yes) = match language {
             En => (
                 format!("Make {name} the owner of this library?"),
-                "This account will decide who can open it. Other accounts, and browsers on this computer that aren’t signed in, can’t open it until it is shared. This can’t be undone: the library can only be moved to another account on this computer.",
+                "Everyone else loses access until the library is shared with them. You can change the owner later.",
                 "Not Now", "Make Owner",
             ),
             De => (
                 format!("Soll diese Bibliothek {name} gehören?"),
-                "Dieses Konto bestimmt dann, wer sie öffnen kann. Andere Konten und nicht angemeldete Browser auf diesem Computer können sie erst wieder öffnen, wenn sie geteilt wird. Das lässt sich nicht rückgängig machen: Die Bibliothek kann nur auf ein anderes Konto auf diesem Computer übertragen werden.",
+                "Alle anderen verlieren den Zugriff, bis die Bibliothek mit ihnen geteilt wird. Du kannst den Eigentümer später ändern.",
                 "Jetzt nicht", "Zuordnen",
             ),
             Ja => (
                 format!("このライブラリの所有者を{name}にしますか？"),
-                "誰が開けるかは、このアカウントが決めるようになります。ほかのアカウントや、このコンピュータのサインインしていないブラウザでは、共有されるまで開けなくなります。この操作は取り消せません。できるのは、このコンピュータで別のアカウントに移すことだけです。",
+                "ほかの人は、共有されるまでこのライブラリを開けなくなります。所有者は後から変更できます。",
                 "今はしない", "所有者にする",
             ),
             Zh => (
                 format!("要让 {name} 成为这个资料库的所有者吗？"),
-                "之后由这个账户决定谁可以打开它。在共享之前，其他账户以及这台电脑上未登录的浏览器都无法打开它。此操作无法撤销：只能在这台电脑上把资料库转移到另一个账户。",
+                "在与其他人共享之前，他们无法打开这个资料库。所有者以后可以更改。",
                 "暂不", "设为所有者",
             ),
         };
@@ -257,22 +257,22 @@ fn words(language: Language, Change { name, host, owner, .. }: &Change) -> Quest
     let (title, text, no, yes) = match language {
         En => (
             format!("Move this library to {name}?"),
-            format!("It belongs to another account{} now, which can have the same e-mail address. That account will no longer be the owner and can open only what is shared with it. To undo this, sign in with that account on this computer and move the library back.", from(" (", ")", "unknown service")),
+            format!("It belongs to another account{} now. That account will lose access. You can move it back later.", from(" (", ")", "unknown service")),
             "Not Now", "Move Library",
         ),
         De => (
             format!("Diese Bibliothek auf {name} übertragen?"),
-            format!("Sie gehört jetzt einem anderen Konto{}, das dieselbe E-Mail-Adresse haben kann. Dieses andere Konto ist dann nicht mehr Eigentümer und kann nur noch öffnen, was mit ihm geteilt ist. Um das rückgängig zu machen, melde dich auf diesem Computer mit dem anderen Konto an und übertrage die Bibliothek zurück.", from(" (", ")", "unbekannter Dienst")),
+            format!("Sie gehört jetzt einem anderen Konto{}. Das andere Konto verliert den Zugriff. Du kannst sie später zurückübertragen.", from(" (", ")", "unbekannter Dienst")),
             "Jetzt nicht", "Übertragen",
         ),
         Ja => (
             format!("このライブラリを{name}に移しますか？"),
-            format!("今は別のアカウント{}のものです。メールアドレスが同じ場合もあります。そのアカウントは所有者ではなくなり、共有されているものだけを開けるようになります。元に戻すには、このコンピュータでそのアカウントにサインインして、ライブラリを移し直してください。", from("（", "）", "不明なサービス")),
+            format!("今は別のアカウント{}のものです。そのアカウントでは開けなくなります。後から元に戻せます。", from("（", "）", "不明なサービス")),
             "今はしない", "移す",
         ),
         Zh => (
             format!("要把这个资料库转移给 {name} 吗？"),
-            format!("它现在属于另一个账户{}，两者的邮箱地址可能相同。那个账户将不再是所有者，只能打开与它共享的内容。要撤销，请在这台电脑上登录那个账户，再把资料库转移回去。", from("（", "）", "未知服务")),
+            format!("它现在属于另一个账户{}。那个账户将无法再打开它。以后可以转移回来。", from("（", "）", "未知服务")),
             "暂不", "转移",
         ),
     };

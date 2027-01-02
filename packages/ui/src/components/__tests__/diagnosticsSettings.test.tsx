@@ -198,8 +198,8 @@ describe('DiagnosticsBody', () => {
     });
 
     it.each([
-      ['a no', async () => 'no' as const, 'Nothing was changed, because you didn’t confirm it.'],
-      ['three times no', () => Promise.reject('not-again'), 'OpenBook asked three times and got no yes. To be asked again, quit OpenBook and open it again.'],
+      ['a no', async () => 'no' as const, 'Nothing changed.'],
+      ['three times no', () => Promise.reject('not-again'), 'To be asked again, restart OpenBook.'],
     ])('says what became of %s', async (_, ownLibrary, text) => {
       wrap(client, {ownLibrary});
       fireEvent.click(await screen.findByText('Repair ownership'));
@@ -213,7 +213,7 @@ describe('DiagnosticsBody', () => {
       wrap(client, {ownLibrary});
       fireEvent.click(await screen.findByText('Repair ownership'));
       fireEvent.click(within(await screen.findByRole('dialog')).getByText('Repair ownership'));
-      expect(await screen.findByText('Confirm this in the OpenBook app, on the computer that keeps the library.')).toBeTruthy();
+      expect(await screen.findByText('Confirm this in the OpenBook app on the computer with the library.')).toBeTruthy();
       expect(ownLibrary).not.toHaveBeenCalled();
     });
   });

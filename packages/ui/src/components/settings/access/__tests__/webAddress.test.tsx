@@ -132,10 +132,10 @@ describe('turning it on', () => {
   });
 
   it.each([
-    ['no', 'Nothing was changed, because you didn’t confirm it.'],
-    ['not-again', 'OpenBook asked three times and got no yes. To be asked again, quit OpenBook and open it again.'],
-    ['busy', 'OpenBook is already asking, maybe in another window. Answer there first.'],
-    ['account-changed', 'The library has its new owner. The web address stayed off, because your sign-in changed in the meantime.'],
+    ['no', 'Nothing changed.'],
+    ['not-again', 'To be asked again, restart OpenBook.'],
+    ['busy', 'OpenBook is already asking. Check your other windows.'],
+    ['account-changed', 'The library has its new owner. The web address is still off because you switched accounts.'],
   ])('says why the address stayed off when the app asked (%s), and not once more later', async (claimRefusal, text) => {
     const forgetRefusal = vi.fn();
     show({claimRefusal, forgetRefusal});
