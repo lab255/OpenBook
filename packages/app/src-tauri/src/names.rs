@@ -11,9 +11,9 @@ pub fn plain_name(name: &str) -> String {
 
 const LONGEST: usize = 60;
 
-/// An email address in the same way, but with its end, which says the most.
-pub fn plain_email(email: &str) -> String {
-    let all: Vec<char> = plain(email).chars().collect();
+/// An email address or the name of a file in the same way, but with its end, which says the most.
+pub fn plain_with_end(name: &str) -> String {
+    let all: Vec<char> = plain(name).chars().collect();
     if all.len() <= LONGEST {
         return all.into_iter().collect();
     }
@@ -43,7 +43,7 @@ fn plain(name: &str) -> String {
 /// an address.
 pub fn email_of(email: &str, issuer: &str) -> Option<String> {
     let odd = |c: char| c.is_whitespace() || is_bracket(c);
-    let email = Some(email.trim()).filter(|email| !email.contains(odd)).map(plain_email).filter(|email| !email.is_empty())?;
+    let email = Some(email.trim()).filter(|email| !email.contains(odd)).map(plain_with_end).filter(|email| !email.is_empty())?;
     if issuer == ACCOUNTS { Some(email) } else { Some(format!("{email} ({})", host_of(issuer)?)) }
 }
 
@@ -71,8 +71,8 @@ mod tests {
         assert_eq!(plain_name("  Ben's\n\tMacBook \u{202e}gnp.\u{200b} "), "Ben's MacBook gnp.");
         assert_eq!(plain_name(&"é".repeat(100)).chars().count(), 60);
         assert_eq!(plain_name("\u{7}\u{feff}"), "");
-        assert_eq!(plain_email(" ada@\u{202e}example.com\n"), "ada@example.com");
-        let long = plain_email(&format!("ada@example.com.{}.id.example", "é".repeat(100)));
+        assert_eq!(plain_with_end(" ada@\u{202e}example.com\n"), "ada@example.com");
+        let long = plain_with_end(&format!("ada@example.com.{}.id.example", "é".repeat(100)));
         assert!(long.chars().count() == 60 && long.starts_with("ada@example.com.") && long.contains('…') && long.ends_with(".id.example"));
     }
 

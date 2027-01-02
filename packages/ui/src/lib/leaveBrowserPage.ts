@@ -4,6 +4,7 @@ import {useConfirm, useTranslation} from '@/providers';
 import {conflictedPageIds} from './pageDocActions';
 import {flushPageSaves, isPageStuck, openPageIds, pageHasUnsavedEdits, sendUnsavedEdits} from './pageSaveStatus';
 import {leaveField, saveBeforeLeaving} from './saveBeforeLeaving';
+import {saveForWindow} from './saveForWindow';
 
 /**
  * In a browser nobody waits for us: a tab that closes or reloads gives one last moment to
@@ -12,8 +13,10 @@ import {leaveField, saveBeforeLeaving} from './saveBeforeLeaving';
  * the background without a word, so save as soon as the tab is out of sight, too.
  * It asks first only if that can't be trusted: a save failed or gets no answer, or there is no
  * connection. Asked each time, people would learn to click it away.
+ * A window of the app does wait, and asks the page itself.
  */
 export function saveWhenPageCloses(): () => void {
+  saveForWindow();
   let leaving = false;
   const leave = () => { leaving = true; leaveField(); sendUnsavedEdits(); sendSchemaSaves(); };
   const back = () => { leaving = false; };

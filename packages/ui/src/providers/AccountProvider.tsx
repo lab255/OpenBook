@@ -741,7 +741,7 @@ function giveListToItsAccount(): void {
 }
 
 export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}) => {
-  const {account: platform, forwarding, forwardedHost} = usePlatformCapabilities();
+  const {account: platform, forwarding, forwardedHost, libraryWindows} = usePlatformCapabilities();
   const {preferences, update: updatePreferences} = usePreferences();
   const {libraries, replaceLibraries, keeper} = useLibrary();
 
@@ -2157,9 +2157,15 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setStatus('disconnected');
     }
   }, [clearIdentity, endPending]);
+  /** Its libraries in windows of this app close first, and can save. */
+  const leaveSaved = useCallback((named: string | undefined, removed: boolean) => {
+    const id = named ?? activeIdRef.current ?? undefined;
+    if (__OB_SAFE_EXPORT_VIEWER__ || !libraryWindows || !id || id !== activeIdRef.current) return leave(named, removed);
+    void libraryWindows.only(null).catch(() => true).then((closed) => { if (closed) leave(id, removed); });
+  }, [leave, libraryWindows]);
   /** Sign out account `named`, or the ACTIVE one (forget its token; switch to another if any). */
-  const signOut = useCallback((named?: string) => leave(named, false), [leave]);
-  const removeAccount = useCallback((id: string) => leave(id, true), [leave]);
+  const signOut = useCallback((named?: string) => leaveSaved(named, false), [leaveSaved]);
+  const removeAccount = useCallback((id: string) => leaveSaved(id, true), [leaveSaved]);
 
   const syncNow = useCallback(() => {
     const id = activeIdRef.current;

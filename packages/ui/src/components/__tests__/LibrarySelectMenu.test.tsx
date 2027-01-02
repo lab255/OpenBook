@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {act, cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {getServerUrlOverride, setServerUrlOverride} from '@book.dev/sdk';
 import {ROW_BUTTON_ON_TOUCH} from '@/components/ui/menu-app-classes';
+import type {LibraryOpening, LibraryWindowsPlatform, WindowLibrary} from '@/providers';
 import LibrarySelectMenu from '../LibrarySelectMenu';
 
 const library = {id: 'local', name: 'My Library', serverUrl: null, icon: '📚'};
@@ -10,6 +11,7 @@ const removeLibrary = vi.fn(), addLibrary = vi.fn(), selectLibrary = vi.fn();
 let libraries = [library, remoteLibrary];
 let syncedLibraries: Array<typeof remoteLibrary> = [];
 const openSignIn = vi.fn();
+let libraryWindows: Partial<LibraryWindowsPlatform> | undefined;
 
 vi.mock('@/providers', () => ({
   useLibrary: () => ({
@@ -29,7 +31,7 @@ vi.mock('@/providers', () => ({
       })[key] ?? key,
   }),
   useOptionalAccount: () => ({syncedLibraries}),
-  usePlatformCapabilities: () => ({account: {openSignIn}}),
+  usePlatformCapabilities: () => ({account: {openSignIn}, libraryWindows}),
   isSafeServerUrl: (url: string) => /^https?:/.test(url),
   libraryHostLabel: (url: string | null) => (url ? new URL(url).host : 'This device'),
 }));
@@ -43,6 +45,7 @@ afterEach(() => {
   setServerUrlOverride(null);
   libraries = [library, remoteLibrary];
   syncedLibraries = [];
+  libraryWindows = undefined;
 });
 
 describe('LibrarySelectMenu titlebar trigger', () => {
@@ -343,4 +346,55 @@ describe('connecting to a library', () => {
     expect(asked).not.toHaveBeenCalled();
     expect(getServerUrlOverride()).toBeNull();
   });
+});
+
+describe('a library from the web, where the app has windows for them', () => {
+  const address = 'https://recipes.book.cloud';
+  const row = {address, name: 'Recipes', account: null, open: true, again: false, cantReach: false};
+  const open = vi.fn<(opening: LibraryOpening) => Promise<void>>(async () => undefined);
+  let tell: (all: WindowLibrary[]) => void = () => undefined;
+  beforeEach(() => {
+    libraries = [library, {...remoteLibrary, name: 'Recipes', serverUrl: address}];
+    libraryWindows = {open, list: async () => [], onChange: (told) => { tell = told; return () => undefined; }};
+  });
+  const recipes = () => screen.getByRole('menuitem', {name: /Recipes/});
+  const openMenu = () => fireEvent.contextMenu(screen.getByRole('button', {name: /My Library/}));
+
+  it('opens there, and the library here stays', async () => {
+    render(<LibrarySelectMenu variant="titlebar" />);
+    openMenu();
+    expect(recipes().textContent).toContain('recipes.book.cloud');
+    fireEvent.click(recipes());
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(open.mock.calls[0][0]).toMatchObject({address, name: 'Recipes', behind: false, account: null});
+    expect(openSignIn).not.toHaveBeenCalled();
+    expect(selectLibrary).not.toHaveBeenCalled();
+  });
+
+  it('says that it is open, and when it can’t be reached', async () => {
+    render(<LibrarySelectMenu variant="titlebar" />);
+    openMenu();
+    await act(async () => tell([row]));
+    expect(screen.getByRole('img', {name: 'libraryWindow.isOpen'})).toBeTruthy();
+    await act(async () => tell([{...row, cantReach: true}]));
+    expect(recipes().textContent).toContain('libraryWindow.cantReachShort');
+    await act(async () => tell([{...row, open: false, again: true}]));
+    expect(screen.queryByRole('img', {name: 'libraryWindow.isOpen'})).toBeNull();
+  });
+
+  it('opens in the browser if the app can’t', async () => {
+    open.mockRejectedValueOnce(new Error('no'));
+    render(<LibrarySelectMenu variant="titlebar" />);
+    openMenu();
+    fireEvent.click(recipes());
+    await waitFor(() => expect(openSignIn).toHaveBeenCalledWith(address));
+  });
+});
+
+it('is only a name in a window that shows one library', () => {
+  sessionStorage.setItem('openbook.window', '1');
+  const {container} = render(<LibrarySelectMenu />);
+  expect(container.textContent).toContain('My Library');
+  expect(screen.queryByRole('button')).toBeNull();
+  sessionStorage.clear();
 });

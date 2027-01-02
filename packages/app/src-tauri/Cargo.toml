@@ -13,7 +13,7 @@ edition = "2021"
 # Opening a library on another computer directly (src/direct). Never on by default: released
 # builds are made without it, and the release checks that.
 direct-door = [
-    "dep:futures-util", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:rustls", "dep:tokio-rustls",
+    "dep:futures-util", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio-rustls",
     "tokio/io-util", "tokio/net", "tokio/rt", "tokio/sync",
 ]
 
@@ -56,12 +56,14 @@ base64 = "0.22"
 # The value that shows a request comes from this app's own bridge (`ipc.rs`).
 hmac = "0.12"
 sha2 = "0.10"
+# Asks the account service for the link to a library on the web. Both came with the updater.
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # Only for the `direct-door` feature. All but hyper's `httpdate` came with tauri already.
 futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 hyper = { version = "1", features = ["client", "http1", "server"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"], optional = true }
 
 # On Unix we ask the server sidecar to shut down gracefully (SIGTERM) on quit so
@@ -77,9 +79,29 @@ keyring = { version = "3", features = ["apple-native"] }
 ring = "0.17"
 # Already used by tauri. For the one delegate method that tao doesn't have (terminate.rs).
 objc2 = "0.6"
+# Also already used by tauri. A library from the web is shown in a plain web view (library_window).
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "block2", "NSAccessibility", "NSAnimation", "NSAnimationContext", "NSAppearance", "NSApplication", "NSButton", "NSControl", "NSEvent",
+    "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSView", "NSWindow", "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID",
+] }
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+    "std", "block2", "objc2-app-kit", "WKContentWorld", "WKDownload", "WKDownloadDelegate", "WKFrameInfo", "WKNavigation",
+    "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKOpenPanelParameters", "WKPreferences",
+    "WKSecurityOrigin", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration",
+    "WKWebsiteDataStore", "WKWindowFeatures",
+] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service"] }
+
+# WebKit only works on the main thread, and the usual test programs don't have it.
+[[test]]
+name = "library_window"
+harness = false

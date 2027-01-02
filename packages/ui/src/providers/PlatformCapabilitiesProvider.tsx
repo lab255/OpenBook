@@ -234,6 +234,50 @@ export interface UpdatesPlatform {
   relaunch(): Promise<void>;
 }
 
+/** A library from the web that has a window, or had one when the app closed. */
+export interface WindowLibrary {
+  address: string;
+  name: string;
+  account: string | null;
+  open: boolean;
+  /** It had a window when the app closed, and has none yet. */
+  again: boolean;
+  cantReach: boolean;
+}
+
+interface WindowQuestion {title: string; body: string; leave: string}
+
+/** What the host needs to open a library in a window. It asks for the link itself. */
+export interface LibraryOpening {
+  address: string;
+  name: string;
+  /** Whose sign-in opens it, or null to open it as any visitor. */
+  account: string | null;
+  /** Behind the main window, when it opens again after a start. */
+  behind: boolean;
+  /** How the app looks now. The library's page starts the same way. */
+  look: {dark: boolean; sidebar: [number, number, number]; mode: string | null; appearance: string | null};
+  words: {
+    opening: string; cantReach: string; tryAgain: string; cantOpen: string; signInAgain: string; signIn: string; cancel: string;
+    /** `{file}` stands for its name. */
+    fileReady: string; save: string; notSaved: string; fileNotSaved: string; ok: string;
+    close: WindowQuestion; reload: WindowQuestion; quit: WindowQuestion; signOut: WindowQuestion;
+  };
+}
+
+/** Libraries from the web in windows of this app. Without it they open in the browser. */
+export interface LibraryWindowsPlatform {
+  /** Opens one, or brings its window to the front. */
+  open(opening: LibraryOpening): Promise<void>;
+  list(): Promise<WindowLibrary[]>;
+  /** Closes the windows of every other account, and deletes what their pages kept here.
+   *  Resolves to false if somebody keeps one open to save something in it. */
+  only(account: string | null): Promise<boolean>;
+  onChange(told: (all: WindowLibrary[]) => void): () => void;
+  /** The library at this address needs the person to sign in to the app. */
+  onSignIn(told: (address: string) => void): () => void;
+}
+
 export interface SidecarState {
   state: 'dead' | 'respawning' | 'running';
   attempts: number;
@@ -273,6 +317,7 @@ export interface PlatformCapabilities {
   /** Self-update checking. Desktop only; its presence is the "updates
    *  supported" capability flag the UI keys the updates section off. */
   updates?: UpdatesPlatform;
+  libraryWindows?: LibraryWindowsPlatform;
   /** Keep the computer from going to sleep by itself while it is plugged in, asked for again
    *  every minute, or let it sleep again. macOS app only; its presence shows the option. */
   keepAwake?: (on: boolean) => Promise<void>;

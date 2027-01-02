@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src ipc: http://ipc.localhost">
+  <title>OpenBook</title>
+  <style>
+    html { height: 100%; font: 14px/20px -apple-system, system-ui, sans-serif; color: #26282c; cursor: default; user-select: none; -webkit-user-select: none; }
+    html.dark { color: #e8e9eb; color-scheme: dark; }
+    body { margin: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; }
+    p { margin: 0; max-width: 32em; text-wrap: balance; }
+    button { font: inherit; height: 28px; padding: 0 12px; border: 0; border-radius: 6px; color: inherit; background: color-mix(in srgb, currentColor 10%, transparent); }
+    button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+    button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    [hidden] { display: none; }
+    /* Above the library's page, which stays. Its height is BAR in mod.rs. */
+    .bar body { height: 44px; flex-direction: row; gap: 12px; }
+  </style>
+  <p role="status"></p>
+  <button type="button" hidden></button>
+  <script>
+    // The library's page lies over this one. This one only says why it isn't there, in words
+    // from the app, and has one button.
+    const [text, button] = [document.querySelector('p'), document.querySelector('button')];
+    let waiting;
+    window.show = ({words, press, dark, bar, colour, later}) => {
+      clearTimeout(waiting);
+      const look = document.documentElement;
+      look.style.background = colour;
+      look.classList.toggle('dark', dark);
+      const say = () => {
+        look.classList.toggle('bar', bar);
+        button.textContent = press;
+        button.hidden = !press;
+        text.textContent = later ? '' : words;
+        if (later) waiting = setTimeout(() => { text.textContent = words; }, 1000);
+      };
+      // The line stays as it is until the page has slid over it (SLIDES_OUT in page.rs).
+      if (look.classList.contains('bar') && !words) waiting = setTimeout(say, 120);
+      else say();
+    };
+    button.addEventListener('click', () => void window.__TAURI_INTERNALS__.invoke('library_window_press'));
+  </script>
+</html>

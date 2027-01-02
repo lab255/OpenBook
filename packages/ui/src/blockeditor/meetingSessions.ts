@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import type {DataClient, AiTranscriptionResult} from '@book.dev/sdk';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {assetBridge} from '@/lib/assetBridge';
+import {inAppWindow} from '@/lib/inAppWindow';
 import {heldDoc, openDoc} from '@/lib/openDocs';
 import {getBlockEditorDoc, getPageIdForDoc} from '@/lib/aiBridge';
 import {isAway, lastPerson} from '@/lib/person';
@@ -353,7 +354,7 @@ export class MeetingRecorder {
     this.resolvePageId();
     if (!this.pageId || !assetBridge.ready()) { this.error = t('meetingBlock.noStore'); this.changed(); return; }
     if (!globalThis.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
-      this.error = t('meetingBlock.unsupported'); this.changed(); return;
+      this.error = t(!__OB_SAFE_EXPORT_VIEWER__ && inAppWindow() ? 'libraryWindow.recording' : 'meetingBlock.unsupported'); this.changed(); return;
     }
     if (!__OB_SAFE_EXPORT_VIEWER__) {
       if (waitsForAuthor(this)) return;

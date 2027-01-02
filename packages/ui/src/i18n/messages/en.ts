@@ -337,7 +337,32 @@ export const en = {
     noOptions: 'No options',
     moreInfo: 'More info',
   },
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {leave: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {libraryWindow: {
+    opening: string;
+    cantReach: string;
+    cantReachShort: string;
+    tryAgain: string;
+    cantOpen: string;
+    signInAgain: string;
+    signIn: string;
+    closeTitle: string;
+    closeBody: string;
+    close: string;
+    reloadTitle: string;
+    reload: string;
+    quitTitle: string;
+    quitBody: string;
+    quit: string;
+    signOutTitle: string;
+    signOut: string;
+    isOpen: string;
+    recording: string;
+    fileReady: string;
+    save: string;
+    notSaved: string;
+    fileNotSaved: string;
+    ok: string;
+  }; leave: {
     title: string;
     body: string;
     keep: string;
@@ -347,6 +372,32 @@ export const en = {
     reload: string;
   }} : {
     // Shown by the desktop app when a save can't finish before it quits.
+    libraryWindow: {
+      opening: 'Opening “{name}”…',
+      cantReach: 'Can’t reach “{name}”.',
+      cantReachShort: 'Can’t reach',
+      tryAgain: 'Try Again',
+      cantOpen: 'You can’t open “{name}” with this account.',
+      signInAgain: 'Sign in again to keep working in “{name}”.',
+      signIn: 'Sign In',
+      closeTitle: 'Close “{name}” without saving?',
+      closeBody: 'Your last changes can’t be saved without a connection.',
+      close: 'Close',
+      reloadTitle: 'Reload “{name}” without saving?',
+      reload: 'Reload',
+      quitTitle: 'Quit without saving?',
+      quitBody: '“{name}” has changes that can’t be saved without a connection.',
+      quit: 'Quit',
+      signOutTitle: 'Sign out without saving?',
+      signOut: 'Sign Out',
+      isOpen: 'Open in another window',
+      recording: 'Recording works in the browser.',
+      fileReady: '“{name}” is ready.',
+      save: 'Save…',
+      notSaved: 'Couldn’t save “{name}”.',
+      fileNotSaved: 'Couldn’t save the file.',
+      ok: 'OK',
+    },
     leave: {
       title: 'Your latest changes aren’t saved yet',
       body: 'OpenBook couldn’t save them in time. If you leave now, they may be lost.',
