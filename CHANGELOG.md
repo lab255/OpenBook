@@ -1,3 +1,14 @@
+## 4.10.1 (2027-01-02)
+
+### 🩹 Fixes
+
+- a library's new owner is confirmed in the app, and requests end with their answer ([#589](https://github.com/lab255/OpenBook/pull/589))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.10.0 (2027-01-01)
 
 ### 🚀 Features
